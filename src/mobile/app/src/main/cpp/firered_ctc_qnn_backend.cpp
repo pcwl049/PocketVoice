@@ -184,7 +184,7 @@ bool FireRedCtcQnnBackend::init(const std::string& modelPath,
     im.env = Ort::Env{ORT_LOGGING_LEVEL_WARNING, "fire_red_ctc_qnn", &FireRedOrtLogSink, &im.epStatus};
     im.opts = Ort::SessionOptions{};
     im.opts.SetIntraOpNumThreads(2);
-    im.opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+    im.opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_EXTENDED);
 
     // Optional session config used by qwen3/paraformer pipelines; keep defaults.
 
@@ -234,7 +234,7 @@ bool FireRedCtcQnnBackend::init(const std::string& modelPath,
             LOGE("QNN session failed (%s); retrying CPU-only", e.what());
             im.opts = Ort::SessionOptions{};
             im.opts.SetIntraOpNumThreads(2);
-            im.opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+            im.opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_EXTENDED);
             try {
                 im.session = new Ort::Session(im.env, modelPath.c_str(), im.opts);
             } catch (const Ort::Exception& e2) {
@@ -338,18 +338,24 @@ bool FireRedCtcQnnBackend::recognize(const float* fbank, int frames,
         Ort::MemoryInfo memInfo = Ort::MemoryInfo::CreateCpu(
             OrtArenaAllocator, OrtMemTypeDefault);
 
-        // Bucket the time axis to multiples of 32 frames: the QNN HTP graph
-        // is prepared per input shape, so a handful of buckets keeps the
-        // per-utterance graph warm-up cost at zero after the first call per
-        // bucket (verified lossless: padded run matches exact-T argmax 1.0).
+        // Static-shape QNN graph: the model was re-exported with a fixed
+        // time axis (HTP_STATIC_T_FRAMES). Pad with silence to exactly that
+        // length and report the real frame count via x_lens; the audio is
+        // cropped at decode time (log_probs_len), so trailing pad stays blank.
+        // Audio longer than the fixed window is truncated at the tail.
         const int64_t realT = frames;
-        int64_t T = (realT + 31) & ~int64_t(31);
+        constexpr int64_t T = 1024;
         std::vector<float> xBuf;
         const float* feedData = fbank;
         if (T != realT) {
+            size_t copyN = (realT < T ? realT : T);
             xBuf.assign(static_cast<size_t>(T) * 80, 0.0f);
-            std::memcpy(xBuf.data(), fbank,
-                        static_cast<size_t>(realT) * 80 * sizeof(float));
+            std::memcpy(xBuf.data(), fbank, copyN * 80 * sizeof(float));
+            if (realT > T) {
+                LOGE("FireRed QNN: audio %lld frames exceeds static window %lld, "
+                     "truncating tail",
+                     static_cast<long long>(realT), static_cast<long long>(T));
+            }
             feedData = xBuf.data();
         }
 
@@ -359,8 +365,8 @@ bool FireRedCtcQnnBackend::recognize(const float* fbank, int frames,
             memInfo, const_cast<float*>(feedData), static_cast<size_t>(T) * 80,
             xShape.data(), xShape.size());
 
-        // x_lens [1] int64 (real frame count)
-        std::vector<int64_t> lens{realT};
+        // x_lens [1] int64 (real frame count, clamped to the static window)
+        std::vector<int64_t> lens{realT < T ? realT : T};
         std::array<int64_t, 1> lenShape{1};
         Ort::Value lenScalar = Ort::Value::CreateTensor<int64_t>(
             memInfo, lens.data(), 1, lenShape.data(), lenShape.size());

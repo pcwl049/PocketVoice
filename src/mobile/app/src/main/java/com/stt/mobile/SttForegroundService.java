@@ -18,6 +18,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 
 public class SttForegroundService extends Service {
     private static final String TAG = "PocketVoiceService";
@@ -36,6 +37,7 @@ public class SttForegroundService extends Service {
     private static final String POLICY_RESCUE = "rescue";
     private static final String POLICY_FIRERED = "firered";
     private static final String POLICY_FIRERED_QNN = "firered_qnn";
+    private static final String POLICY_ZIPFORMER_QNN = "zipformer_qnn";
 
     private static volatile boolean running = false;
     private PowerManager.WakeLock wakeLock;
@@ -93,6 +95,11 @@ public class SttForegroundService extends Service {
             } else if (modelDir.endsWith("sensevoice")) {
                 // libmodel.so cannot be dlopened from /sdcard; copy to internal storage.
                 modelDir = prepareSenseVoiceQnnModelDir(modelDir);
+            } else if (modelDir.contains("zipformer")
+                    && new File(modelDir, "libmodel.so").exists()) {
+                // Accept versioned/experimental Zipformer directories too; all
+                // QNN model-libs still need to be copied off /sdcard before dlopen.
+                modelDir = prepareZipformerQnnModelDir(modelDir);
             }
         }
         if (runtimeDir == null || runtimeDir.isEmpty()) {
@@ -194,6 +201,7 @@ public class SttForegroundService extends Service {
         File qwen3Qnn = new File(root, "qwen3-asr-0.6b-qnn");
         File qwen3QnnTokenizer = new File(qwen3Qnn, "tokenizer");
         File zipformer = new File(root, "zipformer-ctc");
+        File zipformerQnn = new File(root, "zipformer-ctc-qnn");
         File paraformer = new File(root, "paraformer");
         File paraformerQnn = new File(root, "paraformer-qnn");
         File paraformerOffline = new File(root, "paraformer-offline");
@@ -213,6 +221,14 @@ public class SttForegroundService extends Service {
                 && new File(fireRedAsr2CtcQnn, "tokens.txt").exists()) {
             Log.i(TAG, "Using firered_qnn backend policy -> fire-red-asr2-ctc-qnn (QDQ model.onnx, ORT QNN EP)");
             return fireRedAsr2CtcQnn.getAbsolutePath();
+        }
+
+        if (POLICY_ZIPFORMER_QNN.equals(policy)
+                && (new File(zipformerQnn, "libmodel.so").exists()
+                    || new File(zipformerQnn, "model.bin").exists())
+                && new File(zipformerQnn, "tokens.txt").exists()) {
+            Log.i(TAG, "Using zipformer_qnn backend policy -> zipformer-ctc-qnn (libmodel.so, HTP)");
+            return zipformerQnn.getAbsolutePath();
         }
 
 
@@ -317,7 +333,8 @@ public class SttForegroundService extends Service {
         String value = preferences().getString(PREF_BACKEND_POLICY, POLICY_AUTO);
         if (POLICY_STANDARD.equals(value) || POLICY_FAST.equals(value)
                 || POLICY_MIXED.equals(value) || POLICY_RESCUE.equals(value)
-                || POLICY_FIRERED.equals(value) || POLICY_FIRERED_QNN.equals(value)) {
+                || POLICY_FIRERED.equals(value) || POLICY_FIRERED_QNN.equals(value)
+                || POLICY_ZIPFORMER_QNN.equals(value)) {
             return value;
         }
         return POLICY_AUTO;
@@ -350,6 +367,66 @@ public class SttForegroundService extends Service {
             } catch (IOException e) {
                 Log.e(TAG, "Failed to copy SenseVoice QNN model " + name, e);
             }
+        }
+        return internalDir.getAbsolutePath();
+    }
+
+    private String prepareZipformerQnnModelDir(String modelDir) {
+        File externalDir = new File(modelDir);
+        File externalLib = new File(externalDir, "libmodel.so");
+        if (!externalLib.exists()) {
+            return modelDir;
+        }
+        File internalDir = new File(getFilesDir(), "zipformer-ctc-qnn");
+        if (!internalDir.exists() && !internalDir.mkdirs()) {
+            Log.e(TAG, "Zipformer QNN dir unavailable: " + internalDir.getAbsolutePath());
+            return modelDir;
+        }
+
+        File internalLib = new File(internalDir, "libmodel.so");
+        File fingerprintFile = new File(internalDir, "libmodel.so.meta");
+        String fingerprint = modelFingerprint(externalLib);
+        boolean modelChanged = !internalLib.exists()
+                || internalLib.length() != externalLib.length()
+                || !fingerprint.equals(readSmallFile(fingerprintFile));
+        if (modelChanged) {
+            File contextBinary = new File(internalDir, "model.bin");
+            if (contextBinary.exists()) {
+                if (!contextBinary.delete()) {
+                    Log.w(TAG, "Failed to delete stale Zipformer QNN context binary: "
+                            + contextBinary.getAbsolutePath());
+                } else {
+                    Log.i(TAG, "Deleted stale Zipformer QNN context binary");
+                }
+            }
+        }
+
+        String[] modelFiles = new String[] {
+                "libmodel.so",
+                "model.bin",
+                "tokens.txt"
+        };
+
+        boolean libSynced = !modelChanged;
+        for (String name : modelFiles) {
+            File source = new File(externalDir, name);
+            File target = new File(internalDir, name);
+            if (!source.exists()) continue;
+            if (target.exists() && target.length() == source.length()
+                    && (!"libmodel.so".equals(name) || !modelChanged)) {
+                continue;
+            }
+            try {
+                copyFile(source, target);
+                if ("libmodel.so".equals(name)) {
+                    libSynced = true;
+                }
+            } catch (IOException e) {
+                Log.e(TAG, "Failed to copy Zipformer QNN model " + name, e);
+            }
+        }
+        if (libSynced && internalLib.exists() && internalLib.length() == externalLib.length()) {
+            writeSmallFile(fingerprintFile, fingerprint);
         }
         return internalDir.getAbsolutePath();
     }
@@ -525,5 +602,38 @@ public class SttForegroundService extends Service {
         }
         target.setReadable(true, true);
         target.setExecutable(true, true);
+    }
+
+    private static String modelFingerprint(File file) {
+        return file.length() + ":" + file.lastModified();
+    }
+
+    private static String readSmallFile(File file) {
+        if (!file.exists() || file.length() > 128) {
+            return "";
+        }
+        byte[] data = new byte[(int) file.length()];
+        try (FileInputStream in = new FileInputStream(file)) {
+            int total = 0;
+            while (total < data.length) {
+                int read = in.read(data, total, data.length - total);
+                if (read < 0) {
+                    break;
+                }
+                total += read;
+            }
+            return total == 0 ? "" : new String(data, 0, total, StandardCharsets.US_ASCII);
+        } catch (IOException e) {
+            Log.w(TAG, "Failed to read model metadata " + file.getAbsolutePath(), e);
+            return "";
+        }
+    }
+
+    private static void writeSmallFile(File file, String value) {
+        try (FileOutputStream out = new FileOutputStream(file)) {
+            out.write(value.getBytes(StandardCharsets.US_ASCII));
+        } catch (IOException e) {
+            Log.w(TAG, "Failed to write model metadata " + file.getAbsolutePath(), e);
+        }
     }
 }

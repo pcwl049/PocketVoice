@@ -8,6 +8,14 @@ const cmake = fs.readFileSync(
   "utf8",
 );
 const buildScript = fs.readFileSync(path.join(root, "scripts/build_mobile_apk.bat"), "utf8");
+const linuxCpuBuildScript = fs.readFileSync(
+  path.join(root, "scripts/build_mobile_apk_linux.sh"),
+  "utf8",
+);
+const linuxQnnBuildScript = fs.readFileSync(
+  path.join(root, "scripts/build_mobile_apk_qnn_linux.sh"),
+  "utf8",
+);
 const pushQnnModelScript = fs.readFileSync(
   path.join(root, "scripts/push_sensevoice_qnn_model.bat"),
   "utf8",
@@ -18,6 +26,13 @@ const engineHeader = fs.readFileSync(
 );
 const engineSource = fs.readFileSync(
   path.join(root, "src/mobile/app/src/main/cpp/stt_engine.cpp"),
+  "utf8",
+);
+const zipformerQnnSource = fs.readFileSync(
+  path.join(
+    root,
+    "third_party/sherpa-onnx-src/sherpa-onnx/csrc/qnn/offline-zipformer-ctc-model-qnn.cc",
+  ),
   "utf8",
 );
 const jniBridge = fs.readFileSync(
@@ -32,6 +47,18 @@ const mainActivity = fs.readFileSync(
   path.join(root, "src/mobile/app/src/main/java/com/stt/mobile/MainActivity.java"),
   "utf8",
 );
+const composeUiPath = path.join(
+  root,
+  "src/mobile/app/src/main/kotlin/com/stt/mobile/ComposeUi.kt",
+);
+const composeUi = fs.readFileSync(composeUiPath, "utf8");
+const composeHostPath = path.join(
+  root,
+  "src/mobile/app/src/main/java/com/stt/mobile/ComposeUiHost.java",
+);
+const composeHost = fs.readFileSync(composeHostPath, "utf8");
+const appBuildGradlePath = path.join(root, "src/mobile/app/build.gradle");
+const appBuildGradle = fs.readFileSync(appBuildGradlePath, "utf8");
 const foregroundServicePath = path.join(root, "src/mobile/app/src/main/java/com/stt/mobile/SttForegroundService.java");
 const foregroundService = fs.existsSync(foregroundServicePath) ? fs.readFileSync(foregroundServicePath, "utf8") : "";
 const manifest = fs.readFileSync(
@@ -57,17 +84,25 @@ assert(
 assert(
   buildScript.includes('set "USE_QNN=1"') &&
     buildScript.includes("--cpu") &&
-    buildScript.includes("-DSTT_USE_QNN=ON") &&
-    buildScript.includes("%BUILD_DIR%\\lib\\arm64-v8a\\libQnn*.so") &&
+    buildScript.includes("gradlew.bat") &&
+    buildScript.includes(":app:assembleDebug") &&
+    buildScript.includes("-PsttUseQnn=%CMAKE_QNN_ARG%") &&
+    buildScript.includes("src\\main\\jniLibs") &&
+    buildScript.includes("libQnn*.so") &&
     buildScript.includes("sensevoice-act16-fixed-prompt-expanded-preserve-layout-restrict") &&
     buildScript.includes("models\\sensevoice\\libmodel.so") &&
-    buildScript.includes("lib/arm64-v8a/libmodel.so") &&
-    buildScript.includes("assets/ui/index.html") &&
-    buildScript.includes("SttForegroundService.java") &&
-    buildScript.includes("*.flat") &&
-    buildScript.includes("libc++_shared.so") &&
     buildScript.includes("STT_SKIP_QNN_LIBMODEL_REPAIR"),
-  "APK build script should default to QNN, allow CPU fallback, and package QNN runtime/model libraries",
+  "APK build script should build the Kotlin/Compose app through Gradle and stage QNN runtime/model libraries",
+);
+assert(
+  linuxCpuBuildScript.includes(":app:assembleDebug") &&
+    linuxCpuBuildScript.includes("-PsttUseQnn=false") &&
+    linuxCpuBuildScript.includes("rm -rf \"$APP_DIR/src/main/jniLibs\"") &&
+    linuxQnnBuildScript.includes(":app:assembleDebug") &&
+    linuxQnnBuildScript.includes("-PsttUseQnn=true") &&
+    linuxQnnBuildScript.includes("libQnnHtp.so") &&
+    linuxQnnBuildScript.includes("STT_SKIP_QNN_LIBMODEL_REPAIR"),
+  "Linux Android build scripts should use the Compose Gradle build and stage the correct CPU/QNN libraries",
 );
 assert(
   engineHeader.includes("SenseVoiceQnn"),
@@ -102,25 +137,65 @@ assert(
   "MainActivity should prefer the SenseVoice QNN model directory when a context or model library is present",
 );
 assert(
-    mainActivity.includes("new WebView") &&
+    mainActivity.includes("extends ComponentActivity") &&
     mainActivity.includes("APP_BACKGROUND") &&
-    mainActivity.includes("addJavascriptInterface") &&
-    mainActivity.includes("@JavascriptInterface") &&
-    mainActivity.includes("file:///android_asset/ui/index.html") &&
+    mainActivity.includes("ComposeUi.createView") &&
+    mainActivity.includes("new ComposeUiHost") &&
+    mainActivity.includes("getSnapshotJson") &&
+    mainActivity.includes("setContentView") &&
     mainActivity.includes("SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN") &&
     mainActivity.includes("SYSTEM_UI_FLAG_IMMERSIVE_STICKY") &&
     mainActivity.includes("setDecorFitsSystemWindows(false)") &&
     mainActivity.includes("setNavigationBarContrastEnforced(false)") &&
     mainActivity.includes("LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES") &&
     mainActivity.includes("onWindowFocusChanged") &&
-    mainActivity.includes("setVerticalScrollBarEnabled(false)") &&
-    mainActivity.includes("MATCH_PARENT") &&
-    mainActivity.includes("setUseWideViewPort(false)") &&
-    mainActivity.includes("setSupportZoom(false)") &&
-    mainActivity.includes("setBuiltInZoomControls(false)") &&
-    mainActivity.includes("setDisplayZoomControls(false)") &&
-    mainActivity.includes("getSnapshot"),
-  "MainActivity should load the local WebView UI, prevent page zoom, and expose the STT JavaScript bridge",
+    !mainActivity.includes("new WebView") &&
+    !mainActivity.includes("addJavascriptInterface") &&
+    !mainActivity.includes("@JavascriptInterface") &&
+    !mainActivity.includes("file:///android_asset/ui/index.html"),
+  "MainActivity should host the Compose UI and keep the fullscreen/inset behavior without a WebView bridge",
+);
+assert(
+  composeHost.includes("getSnapshotJson") &&
+    composeHost.includes("setBackendPolicy") &&
+    composeHost.includes("importModelPack"),
+  "ComposeUiHost should define the controller boundary used by the Compose UI",
+);
+assert(
+  fs.existsSync(composeUiPath) &&
+    composeUi.includes("androidx.compose") &&
+    composeUi.includes("ComposeView") &&
+    composeUi.includes("LaunchedEffect") &&
+    composeUi.includes("delay(500)") &&
+    composeUi.includes("ModalBottomSheet") &&
+    composeUi.includes("rememberModalBottomSheetState") &&
+    composeUi.includes("Zipformer（实验性）") &&
+    composeUi.includes("host.start()") &&
+    composeUi.includes("host.stop()") &&
+    composeUi.includes("host.setCacheEnabled") &&
+    composeUi.includes("host.clearLog") &&
+    composeUi.includes("host.setBackendPolicy") &&
+    composeUi.includes("host.importModelPack"),
+  "Compose UI should render the dashboard, poll runtime state, expose every controller action, and mark Zipformer experimental",
+);
+assert(
+  composeUi.includes("rememberInfiniteTransition") &&
+    composeUi.includes("collectIsPressedAsState") &&
+    composeUi.includes("AnimatedContent") &&
+    composeUi.includes("AnimatedVisibility") &&
+    composeUi.includes("slideInVertically") &&
+    composeUi.includes("infiniteRepeatable"),
+  "Compose UI should retain ambient, press, transcript, metric, log, and sheet animations",
+);
+assert(
+  appBuildGradle.includes("org.jetbrains.kotlin.android") &&
+    appBuildGradle.includes("compose true") &&
+    appBuildGradle.includes("kotlinCompilerExtensionVersion '1.5.1'") &&
+    appBuildGradle.includes("compose-bom:2023.08.00") &&
+    appBuildGradle.includes("activity-compose:1.8.0") &&
+    appBuildGradle.includes("jniLibs.srcDirs") &&
+    appBuildGradle.includes("STT_USE_QNN"),
+  "Android Gradle configuration should compile Kotlin/Compose and preserve the QNN CMake switch",
 );
 assert(
   mainActivity.includes("Manifest.permission.POST_NOTIFICATIONS") &&
@@ -145,7 +220,12 @@ assert(
     foregroundService.includes("START_STICKY") &&
     foregroundService.includes("MainActivity.nativeInit") &&
     foregroundService.includes("MainActivity.nativeStart") &&
-    foregroundService.includes("MainActivity.nativeStop"),
+    foregroundService.includes("MainActivity.nativeStop") &&
+    foregroundService.includes("libmodel.so.meta") &&
+    foregroundService.includes("modelFingerprint") &&
+    foregroundService.includes("modelChanged") &&
+    foregroundService.includes('modelDir.contains("zipformer")') &&
+    foregroundService.includes("Deleted stale Zipformer QNN context binary"),
   "SttForegroundService should keep the native STT server alive with a foreground notification and partial wake lock",
 );
 assert(
@@ -174,7 +254,7 @@ assert(
     androidStyles.includes("windowNoTitle") &&
     androidStyles.includes("windowFullscreen") &&
     androidStyles.includes("NoActionBar"),
-  "Android WebView activity should use a no-title fullscreen theme",
+  "Android Compose activity should use a no-title fullscreen theme",
 );
 assert(fs.existsSync(uiIndexPath), "WebView UI should include index.html asset");
 assert(fs.existsSync(uiStylesPath), "WebView UI should include styles.css asset");
@@ -195,7 +275,7 @@ assert(
 );
 assert(
   uiStyles.includes("prefers-reduced-motion") &&
-    uiStyles.includes("room-light-a") &&
+    (uiStyles.includes("room-light-a") || uiStyles.includes(".ambient")) &&
     uiStyles.includes("background: var(--bg)") &&
     uiStyles.includes("width: 100%") &&
     uiStyles.includes("overflow-wrap: anywhere") &&
@@ -215,7 +295,7 @@ assert(
     uiApp.includes("setInterval") &&
     uiApp.includes("500") &&
     uiApp.includes('status === "stopped"') &&
-    uiApp.includes("\\u7b49\\u5f85"),
+    (uiApp.includes("\\u7b49\\u5f85") || uiApp.includes("等待")),
   "WebView JS should poll the STT bridge snapshot for status updates",
 );
 assert(
@@ -260,6 +340,13 @@ assert(
     pushQnnModelScript.includes("STT_SENSEVOICE_QNN_LIBMODEL") &&
     pushQnnModelScript.includes("STT_SENSEVOICE_QNN_LIBMODEL_FIRST"),
   "SenseVoice QNN push script should support libmodel.so first-run context generation and push vtcm tuning",
+);
+assert(
+  zipformerQnnSource.includes("kOverlapFrames") &&
+    zipformerQnnSource.includes("fixed QNN windows") &&
+    zipformerQnnSource.includes("valid_output_frames") &&
+    !zipformerQnnSource.includes("Truncate it to"),
+  "Zipformer QNN must stitch fixed-window logits instead of truncating long utterances",
 );
 
 const qnnSuite = fs.readFileSync(path.join(root, "scripts/test_qnn_pc_wav_suite.bat"), "utf8");

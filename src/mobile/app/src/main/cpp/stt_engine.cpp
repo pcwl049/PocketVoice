@@ -510,9 +510,9 @@ static int readQnnVtcmMb(const std::string& modelDir) {
     int fileValue = readPositiveIntFile(modelDir + "/qnn_vtcm_mb.txt");
     if (fileValue > 0) return fileValue;
     const char* raw = std::getenv("STT_QNN_VTCM_MB");
-    if (!raw || !*raw) return 16;
+    if (!raw || !*raw) return 8;
     int value = std::atoi(raw);
-    if (value <= 0) return 16;
+    if (value <= 0) return 8;
     return value;
 }
 
@@ -533,7 +533,7 @@ static std::string readQnnDspArch(const std::string& modelDir) {
     if (!fileValue.empty()) return fileValue;
     const char* raw = std::getenv("STT_QNN_DSP_ARCH");
     if (raw && *raw) return std::string(raw);
-    return "v79";
+    return "v73";
 }
 
 static int clampCpuFallbackThreads(int value) {
@@ -676,10 +676,14 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
     LOGI("  paraformer qnn libpredictor.so: %s", fileExists(modelDir + "/libpredictor.so") ? "exists" : "MISSING");
     LOGI("  paraformer qnn libdecoder.so: %s", fileExists(modelDir + "/libdecoder.so") ? "exists" : "MISSING");
 
+    bool isZipformerDir = modelDir.find("zipformer") != std::string::npos;
     bool hasSenseVoiceContext = fileExists(senseVoiceQnnPath);
     bool hasSenseVoiceLib = fileExists(senseVoiceQnnLibPath);
-    bool useSenseVoiceQnn = (hasSenseVoiceContext || hasSenseVoiceLib) && fileExists(tokensPath);
+    bool useSenseVoiceQnn = !isZipformerDir && (hasSenseVoiceContext || hasSenseVoiceLib) && fileExists(tokensPath);
     bool useZipformer = fileExists(zipformerPath) && fileExists(tokensPath) && fileExists(bbpePath);
+    // Zipformer-CTC QNN: single libmodel.so + tokens.txt (official asr-models-qnn package)
+    std::string zipformerQnnLib = modelDir + "/libmodel.so";
+    bool useZipformerCtcQnn = isZipformerDir && fileExists(zipformerQnnLib) && fileExists(tokensPath);
     bool useParaformer = fileExists(encoderPath) && fileExists(decoderPath) && fileExists(tokensPath);
     bool useQwen3Asr = fileExists(qwen3CpuConvFrontendPath) && fileExists(qwen3CpuEncoderPath) && fileExists(qwen3CpuDecoderPath) && fileExists(qwen3CpuTokenizerPath);
     bool useQwen3AsrQnn = (fileExists(qwen3QnnDecoderLibPath) || (!qwen3QnnRuntimeDecoderLibPath.empty() && fileExists(qwen3QnnRuntimeDecoderLibPath))) &&
@@ -846,6 +850,76 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
         LOGI("QNN backend lib: %s", qnnBackendLib.c_str());
         LOGI("QNN system lib: %s", qnnSystemLib.c_str());
         LOGI("QNN context binary: %s", hasSenseVoiceContext ? senseVoiceQnnPath.c_str() : "not present; init from libmodel.so");
+        LOGI("Creating offline QNN recognizer...");
+        m_impl->offlineRecognizer = SherpaOnnxCreateOfflineRecognizer(&config);
+        if (!m_impl->offlineRecognizer) {
+            LOGE("Failed to create offline QNN recognizer");
+            return false;
+        }
+        m_initialized = true;
+        LOGI("Initialized OK, backend=%s", m_backendName.c_str());
+        return true;
+    }
+
+    if (useZipformerCtcQnn) {
+        m_backendType = BackendType::ZipformerCtcQnn;
+        m_backendName = "zipformer_ctc_qnn";
+
+        std::string htpExtensionsLib = qnnLibDir.empty()
+            ? "libQnnHtpNetRunExtensions.so"
+            : (qnnLibDir + "/libQnnHtpNetRunExtensions.so");
+        std::string qnnBackendLib = qnnLibDir.empty()
+            ? "libQnnHtp.so"
+            : (qnnLibDir + "/libQnnHtp.so");
+        if (!fileExists(qnnBackendLib)) {
+            qnnBackendLib = modelDir + "/libQnnHtp.so";
+        }
+        if (!fileExists(qnnBackendLib)) {
+            qnnBackendLib = "libQnnHtp.so";
+        }
+        std::string qnnSystemLib = qnnLibDir.empty()
+            ? "libQnnSystem.so"
+            : (qnnLibDir + "/libQnnSystem.so");
+        if (!fileExists(qnnSystemLib)) {
+            qnnSystemLib = modelDir + "/libQnnSystem.so";
+        }
+        if (!fileExists(qnnSystemLib)) {
+            qnnSystemLib = "libQnnSystem.so";
+        }
+        std::string htpConfigPath = modelDir + "/htp_config.json";
+        if (writeQnnHtpConfig(htpConfigPath, modelDir)) {
+            setenv("SHERPA_ONNX_QNN_HTP_EXTENSIONS_LIB", htpExtensionsLib.c_str(), 1);
+            setenv("SHERPA_ONNX_QNN_HTP_EXTENSIONS_CONFIG", htpConfigPath.c_str(), 1);
+            unsetenv("SHERPA_ONNX_QNN_HTP_SIGNED_PD");
+            LOGI("QNN HTP extensions lib: %s", htpExtensionsLib.c_str());
+            LOGI("QNN HTP config: %s", htpConfigPath.c_str());
+        } else {
+            LOGE("Failed to write QNN HTP config: %s", htpConfigPath.c_str());
+        }
+
+        SherpaOnnxOfflineRecognizerConfig config;
+        memset(&config, 0, sizeof(config));
+        config.feat_config.sample_rate = 16000;
+        config.feat_config.feature_dim = 80;
+        config.model_config.zipformer_ctc.model = zipformerQnnLib.c_str();
+#if defined(SHERPA_C_API_HAS_QNN_FIELDS)
+        config.model_config.zipformer_ctc.qnn_backend_lib = qnnBackendLib.c_str();
+        // Context binary fast path: sherpa saves/loads model.bin via
+        // CreateContextBinary once libmodel.so has been initialized.
+        // NB: keep the std::string alive while the recognizer is created —
+        // a temporary's c_str() would dangle past the statement.
+        std::string zipformerContextBinaryPath = modelDir + "/model.bin";
+        config.model_config.zipformer_ctc.qnn_context_binary = zipformerContextBinaryPath.c_str();
+        config.model_config.zipformer_ctc.qnn_system_lib = qnnSystemLib.c_str();
+#endif
+        config.model_config.tokens = tokensPath.c_str();
+        config.model_config.num_threads = 1;
+        config.model_config.provider = "qnn";
+        config.model_config.debug = 0;
+        config.decoding_method = "greedy_search";
+
+        LOGI("Selected backend: %s", m_backendName.c_str());
+        LOGI("QNN model lib: %s", zipformerQnnLib.c_str());
         LOGI("Creating offline QNN recognizer...");
         m_impl->offlineRecognizer = SherpaOnnxCreateOfflineRecognizer(&config);
         if (!m_impl->offlineRecognizer) {
@@ -1261,6 +1335,36 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
             }
             LOGI("Result: \"%s\"", result.text.c_str());
             LOGI("JSON: %s", res->json ? res->json : "null");
+            SherpaOnnxDestroyOfflineRecognizerResult(res);
+        } else {
+            LOGI("Result is null");
+        }
+        SherpaOnnxDestroyOfflineStream(stream);
+        return result;
+    }
+
+    if (m_backendType == BackendType::ZipformerCtcQnn) {
+        if (!m_impl->offlineRecognizer) return result;
+
+        const SherpaOnnxOfflineStream* stream = SherpaOnnxCreateOfflineStream(m_impl->offlineRecognizer);
+        if (!stream) return result;
+
+        SherpaOnnxAcceptWaveformOffline(stream, 16000, samples, static_cast<int32_t>(numSamples));
+
+        const auto decodeStart = std::chrono::steady_clock::now();
+        SherpaOnnxDecodeOfflineStream(m_impl->offlineRecognizer, stream);
+        const auto decodeEnd = std::chrono::steady_clock::now();
+        const long decodeMs = static_cast<long>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(decodeEnd - decodeStart).count());
+        const long audioMs = static_cast<long>(numSamples * 1000 / 16000);
+
+        const SherpaOnnxOfflineRecognizerResult* res = SherpaOnnxGetOfflineStreamResult(stream);
+
+        if (res) {
+            result.success = true;
+            if (res->text) result.text = res->text;
+            LOGI("Result: \"%s\"", result.text.c_str());
+            LOGI("Decode time: %ld ms (audio %ld ms)", decodeMs, audioMs);
             SherpaOnnxDestroyOfflineRecognizerResult(res);
         } else {
             LOGI("Result is null");

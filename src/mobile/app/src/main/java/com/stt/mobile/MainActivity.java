@@ -1,6 +1,5 @@
 package com.stt.mobile;
 
-import android.annotation.SuppressLint;
 import android.Manifest;
 import android.app.Activity;
 import android.content.BroadcastReceiver;
@@ -17,10 +16,7 @@ import android.util.Log;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
-import android.view.ViewGroup;
-import android.webkit.JavascriptInterface;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
+import androidx.activity.ComponentActivity;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -34,7 +30,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-public class MainActivity extends Activity {
+public class MainActivity extends ComponentActivity {
     private static final String TAG = "PocketVoice";
     private static final int PORT = 27000;
     private static final int MAX_LOG_ROWS = 200;
@@ -50,19 +46,20 @@ public class MainActivity extends Activity {
     private static final String POLICY_RESCUE = "rescue";
     private static final String POLICY_FIRERED = "firered";
     private static final String POLICY_FIRERED_QNN = "firered_qnn";
+    private static final String POLICY_ZIPFORMER_QNN = "zipformer_qnn";
 
     private final Handler handler = new Handler();
     private final Object logLock = new Object();
     private final List<String> logs = new ArrayList<>();
     private boolean started = false;
-    private WebView webView;
-    private String modelDir = "";
+    private volatile String modelDir = "";
     private String qnnRuntimeDir = "";
-    private String lastError = "";
+    private volatile String lastError = "";
     private String lastLoggedStatus = "";
-    private String lastImportStatus = "";
-    private boolean recognitionCacheEnabled = false;
+    private volatile String lastImportStatus = "";
+    private volatile boolean recognitionCacheEnabled = false;
     private volatile boolean stopping = false;
+    private boolean pendingPolicyRestart = false;
     private static MainActivity activeInstance = null;
 
     static {
@@ -75,38 +72,52 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         activeInstance = this;
 
         configureSystemBars();
         modelDir = resolveModelDir();
-        webView = new WebView(this);
-        webView.setLayoutParams(new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
-        webView.setBackgroundColor(APP_BACKGROUND);
-        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        webView.setVerticalScrollBarEnabled(false);
-        webView.setHorizontalScrollBarEnabled(false);
-        WebSettings settings = webView.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(false);
-        settings.setAllowFileAccess(true);
-        settings.setAllowContentAccess(false);
-        settings.setUseWideViewPort(false);
-        settings.setLoadWithOverviewMode(false);
-        settings.setSupportZoom(false);
-        settings.setBuiltInZoomControls(false);
-        settings.setDisplayZoomControls(false);
-        webView.addJavascriptInterface(new SttBridge(), "STT");
-        setContentView(webView);
+        setContentView(ComposeUi.createView(this, new ComposeUiHost() {
+            @Override
+            public String getSnapshotJson() {
+                return snapshotJson();
+            }
+
+            @Override
+            public void start() {
+                runOnUiThread(() -> startServer());
+            }
+
+            @Override
+            public void stop() {
+                runOnUiThread(() -> stopServer());
+            }
+
+            @Override
+            public void setCacheEnabled(boolean enabled) {
+                MainActivity.this.setCacheEnabled(enabled);
+            }
+
+            @Override
+            public void clearLog() {
+                MainActivity.this.clearLog();
+            }
+
+            @Override
+            public void setBackendPolicy(String policy) {
+                runOnUiThread(() -> applyBackendPolicy(policy));
+            }
+
+            @Override
+            public void importModelPack() {
+                runOnUiThread(() -> openModelPackPicker());
+            }
+        }));
 
         addLog("Model path: " + modelDir);
         addLog("Ready");
 
-        webView.loadUrl("file:///android_asset/ui/index.html");
         requestNotificationPermissionIfNeeded();
         handler.postDelayed(statusChecker, 1000);
         maybeAutoStart(getIntent());
@@ -307,6 +318,7 @@ public class MainActivity extends Activity {
         File qwen3 = new File(root, "qwen3-asr-0.6b");
         File qwen3Qnn = new File(root, "qwen3-asr-0.6b-qnn");
         File zipformer = new File(root, "zipformer-ctc");
+        File zipformerQnn = new File(root, "zipformer-ctc-qnn");
         File paraformer = new File(root, "paraformer");
         File qwen3QnnTokenizer = new File(qwen3Qnn, "tokenizer");
         File paraformerQnn = new File(root, "paraformer-qnn");
@@ -327,6 +339,14 @@ public class MainActivity extends Activity {
                 && new File(fireRedAsr2CtcQnn, "tokens.txt").exists()) {
             Log.i(TAG, "Using firered_qnn backend policy -> fire-red-asr2-ctc-qnn (QDQ model.onnx, ORT QNN EP)");
             return fireRedAsr2CtcQnn.getAbsolutePath();
+        }
+
+        if (POLICY_ZIPFORMER_QNN.equals(policy)
+                && (new File(zipformerQnn, "libmodel.so").exists()
+                    || new File(zipformerQnn, "model.bin").exists())
+                && new File(zipformerQnn, "tokens.txt").exists()) {
+            Log.i(TAG, "Using zipformer_qnn backend policy -> zipformer-ctc-qnn (libmodel.so, HTP)");
+            return zipformerQnn.getAbsolutePath();
         }
 
 
@@ -427,7 +447,8 @@ public class MainActivity extends Activity {
         String value = preferences().getString(PREF_BACKEND_POLICY, POLICY_AUTO);
         if (POLICY_STANDARD.equals(value) || POLICY_FAST.equals(value)
                 || POLICY_MIXED.equals(value) || POLICY_RESCUE.equals(value)
-                || POLICY_FIRERED.equals(value) || POLICY_FIRERED_QNN.equals(value)) {
+                || POLICY_FIRERED.equals(value) || POLICY_FIRERED_QNN.equals(value)
+                || POLICY_ZIPFORMER_QNN.equals(value)) {
             return value;
         }
         return POLICY_AUTO;
@@ -437,11 +458,36 @@ public class MainActivity extends Activity {
         String normalized = POLICY_AUTO;
         if (POLICY_STANDARD.equals(policy) || POLICY_FAST.equals(policy)
                 || POLICY_MIXED.equals(policy) || POLICY_RESCUE.equals(policy)
-                || POLICY_FIRERED.equals(policy) || POLICY_FIRERED_QNN.equals(policy)) {
+                || POLICY_FIRERED.equals(policy) || POLICY_FIRERED_QNN.equals(policy)
+                || POLICY_ZIPFORMER_QNN.equals(policy)) {
             normalized = policy;
         }
         preferences().edit().putString(PREF_BACKEND_POLICY, normalized).apply();
         addLog("Backend policy: " + normalized);
+    }
+
+    private void setCacheEnabled(boolean enabled) {
+        recognitionCacheEnabled = enabled;
+        nativeSetRecognitionCacheEnabled(enabled);
+        addLog("Cache: " + (enabled ? "on" : "off"));
+    }
+
+    private void clearLog() {
+        synchronized (logLock) {
+            logs.clear();
+        }
+        addLog("Log cleared");
+    }
+
+    private void applyBackendPolicy(String policy) {
+        String before = getBackendPolicy();
+        setBackendPolicy(policy);
+        modelDir = resolveModelDir();
+        if (started && !before.equals(getBackendPolicy())) {
+            addLog("Restarting to apply backend policy...");
+            pendingPolicyRestart = true;
+            stopServer();
+        }
     }
 
     private String prepareQnnRuntimeDir() {
@@ -604,6 +650,47 @@ public class MainActivity extends Activity {
         return internalDir.getAbsolutePath();
     }
 
+    /**
+     * Prepare Zipformer-CTC QNN model directory.
+     * Copies libmodel.so from external storage to internal storage because
+     * Android linker does not allow dlopen from /sdcard/.
+     * @return Path to internal Zipformer QNN model directory, or original modelDir if not applicable
+     */
+    private String prepareZipformerQnnModelDir() {
+        if (!modelDir.endsWith("zipformer-ctc-qnn")) {
+            return modelDir;
+        }
+        File externalDir = new File(modelDir);
+        if (!new File(externalDir, "libmodel.so").exists()) {
+            return modelDir;
+        }
+        File internalDir = new File(getFilesDir(), "zipformer-ctc-qnn");
+        if (!internalDir.exists() && !internalDir.mkdirs()) {
+            addLog("Zipformer QNN dir unavailable: " + internalDir.getAbsolutePath());
+            return modelDir;
+        }
+
+        String[] modelFiles = new String[] {
+                "libmodel.so",
+                "model.bin",
+                "tokens.txt"
+        };
+
+        for (String name : modelFiles) {
+            File source = new File(externalDir, name);
+            File target = new File(internalDir, name);
+            if (!source.exists()) continue;
+            if (target.exists() && target.length() == source.length()) continue;
+            try {
+                copyFile(source, target);
+            } catch (IOException e) {
+                addLog("Zipformer QNN copy failed: " + name);
+                Log.e(TAG, "Failed to copy Zipformer QNN model " + name, e);
+            }
+        }
+        return internalDir.getAbsolutePath();
+    }
+
     private String prepareParaformerQnnModelDir() {
         if (!modelDir.endsWith("paraformer-qnn")) {
             return modelDir;
@@ -691,7 +778,14 @@ public class MainActivity extends Activity {
             } else if (modelDir.contains("fire-red-asr2-ctc")) {
                 fallbackBackend = "fire_red_asr2_ctc";
             }
-            json.put("backend", runtime.optString("backend", fallbackBackend));
+            String runtimeBackend = runtime.optString("backend", "");
+            if (runtimeBackend.isEmpty() || runtimeBackend.equalsIgnoreCase("unknown")) {
+                runtimeBackend = fallbackBackend;
+            }
+            json.put(
+                    "backend",
+                    runtimeBackend
+            );
             json.put("cpuFallback", runtime.optBoolean("cpuFallback", false));
             json.put("backendPolicy", getBackendPolicy());
             json.put("modelDir", modelDir);
@@ -742,9 +836,6 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         handler.removeCallbacks(statusChecker);
-        if (webView != null) {
-            webView.destroy();
-        }
         if (activeInstance == this) activeInstance = null;
         super.onDestroy();
     }
@@ -787,6 +878,10 @@ public class MainActivity extends Activity {
     }
 
     private void startServer() {
+        if (stopping) {
+            addLog("Start ignored while the server is stopping");
+            return;
+        }
         modelDir = resolveModelDir();
         if (modelDir.endsWith("qwen3-asr-0.6b-qnn")) {
             qnnRuntimeDir = prepareQwen3QnnRuntimeDir();
@@ -799,6 +894,10 @@ public class MainActivity extends Activity {
         } else if (modelDir.endsWith("sensevoice")) {
             // libmodel.so cannot be dlopened from /sdcard; copy to internal storage.
             modelDir = prepareSenseVoiceQnnModelDir();
+            qnnRuntimeDir = prepareQnnRuntimeDir();
+        } else if (modelDir.endsWith("zipformer-ctc-qnn")) {
+            // libmodel.so cannot be dlopened from /sdcard; copy to internal storage.
+            modelDir = prepareZipformerQnnModelDir();
             qnnRuntimeDir = prepareQnnRuntimeDir();
         } else if (modelDir.contains("fire-red-asr2-ctc")) {
             // libmodel.so cannot be dlopened from /sdcard; copy to internal storage.
@@ -827,6 +926,14 @@ public class MainActivity extends Activity {
                 addLog("Server stopped");
                 addLog("Status: stopped");
                 lastLoggedStatus = "stopped";
+                if (pendingPolicyRestart) {
+                    pendingPolicyRestart = false;
+                    handler.postDelayed(() -> {
+                        if (!started && !stopping) {
+                            startServer();
+                        }
+                    }, 100);
+                }
             });
         }, "stt-stop");
         stopThread.start();
@@ -840,61 +947,6 @@ public class MainActivity extends Activity {
                 return;
             }
             activeInstance.runOnUiThread(() -> activeInstance.startServer());
-        }
-    }
-
-    public class SttBridge {
-        @JavascriptInterface
-        public void start() {
-            runOnUiThread(() -> startServer());
-        }
-
-        @JavascriptInterface
-        public void stop() {
-            runOnUiThread(() -> stopServer());
-        }
-
-        @JavascriptInterface
-        public String getSnapshot() {
-            return snapshotJson();
-        }
-
-        @JavascriptInterface
-        public void setCacheEnabled(boolean enabled) {
-            recognitionCacheEnabled = enabled;
-            nativeSetRecognitionCacheEnabled(enabled);
-            addLog("Cache: " + (enabled ? "on" : "off"));
-        }
-
-        @JavascriptInterface
-        public void clearLog() {
-            synchronized (logLock) {
-                logs.clear();
-            }
-            addLog("Log cleared");
-        }
-
-        @JavascriptInterface
-        public void setBackendPolicy(String policy) {
-            runOnUiThread(() -> {
-                String before = getBackendPolicy();
-                MainActivity.this.setBackendPolicy(policy);
-                modelDir = resolveModelDir();
-                if (started && !before.equals(getBackendPolicy())) {
-                    addLog("Restarting to apply backend policy...");
-                    stopServer();
-                    handler.postDelayed(() -> {
-                        if (!started && !stopping) {
-                            startServer();
-                        }
-                    }, 900);
-                }
-            });
-        }
-
-        @JavascriptInterface
-        public void importModelPack() {
-            runOnUiThread(() -> openModelPackPicker());
         }
     }
 

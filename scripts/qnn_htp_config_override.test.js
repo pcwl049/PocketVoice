@@ -3,10 +3,9 @@ const fs = require("fs");
 const path = require("path");
 
 // The sherpa QNN path (SenseVoice QNN / Paraformer QNN) writes an HTP backend
-// extensions config at init time. soc_id/dsp_arch used to be hardcoded to
-// 85/v79 (SM8750 arch), which cannot initialize on devices whose HTP arch
-// differs (e.g. SM8735 = soc 85 but v73). The writer must keep the defaults
-// but allow per-model overrides via files or env, mirroring qnn_vtcm_mb.txt.
+// extensions config at init time. soc_id/dsp_arch must match the target device
+// by default (SM8735 = soc 85 / v73) while still allowing per-model overrides
+// via files or env, mirroring qnn_vtcm_mb.txt.
 const engineSource = fs.readFileSync(
   path.join(__dirname, "..", "src", "mobile", "app", "src", "main", "cpp", "stt_engine.cpp"),
   "utf8",
@@ -25,8 +24,10 @@ assert(
   "HTP config writer must not hardcode soc_id/dsp_arch literals",
 );
 assert(
-  /return 85;/.test(engineSource) && /return "v79";/.test(engineSource),
-  "Default soc_id=85 and dsp_arch=v79 must be preserved for backward compatibility",
+  /return 85;/.test(engineSource) &&
+    /return "v73";/.test(engineSource) &&
+    /if \(!raw \|\| !\*raw\) return 8;/.test(engineSource),
+  "Default soc_id=85, dsp_arch=v73, and vtcm_mb=8 must match SM8735",
 );
 assert(
   engineSource.includes("readQnnSocId(modelDir)") &&

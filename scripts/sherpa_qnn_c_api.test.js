@@ -42,9 +42,9 @@ assert(
   "C API offline SenseVoice config should expose QNN backend, context, and system libraries",
 );
 assert(
-  source.includes("sense_voice.qnn_config.backend_lib") &&
-    source.includes("sense_voice.qnn_config.context_binary") &&
-    source.includes("sense_voice.qnn_config.system_lib"),
+  source.includes("model_config.sense_voice.qnn_config.backend_lib") &&
+    source.includes("model_config.sense_voice.qnn_config.context_binary") &&
+    source.includes("model_config.sense_voice.qnn_config.system_lib"),
   "C API should map QNN fields to the internal QNN config",
 );
 assert(

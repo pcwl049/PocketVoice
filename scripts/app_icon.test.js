@@ -194,7 +194,12 @@ const adaptiveIcon = fs.readFileSync(path.join(root, "src/mobile/app/src/main/re
 assert(adaptiveIcon.includes("<adaptive-icon") && adaptiveIcon.includes("@drawable/ic_launcher_foreground"), "Android v26 icon should use adaptive icon resources");
 
 const buildMobile = fs.readFileSync(buildMobilePath, "utf8");
-assert(buildMobile.includes("*.flat") && !buildMobile.includes("values_*.arsc.flat"), "APK build should link all compiled resources, including launcher icons");
+assert(
+  buildMobile.includes("gradlew.bat") &&
+    buildMobile.includes(":app:assembleDebug") &&
+    buildMobile.includes("app-debug.apk"),
+  "APK build should delegate resource/icon packaging to the Gradle Android build",
+);
 
 const resourceHeader = fs.readFileSync(resourceHeaderPath, "utf8");
 const resourceScript = fs.readFileSync(resourceScriptPath, "utf8");
