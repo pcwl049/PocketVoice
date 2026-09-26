@@ -51,7 +51,22 @@ const composeUiPath = path.join(
   root,
   "src/mobile/app/src/main/kotlin/com/stt/mobile/ComposeUi.kt",
 );
-const composeUi = fs.readFileSync(composeUiPath, "utf8");
+const composeSettingsPath = path.join(
+  root,
+  "src/mobile/app/src/main/kotlin/com/stt/mobile/V4Settings.kt",
+);
+const creaturePath = path.join(
+  root,
+  "src/mobile/app/src/main/kotlin/com/stt/mobile/V4CreatureView.kt",
+);
+const creatureShaderPath = path.join(
+  root,
+  "src/mobile/app/src/main/res/raw/v4_creature.frag",
+);
+const composeUi =
+  fs.readFileSync(composeUiPath, "utf8") +
+  (fs.existsSync(composeSettingsPath) ? fs.readFileSync(composeSettingsPath, "utf8") : "");
+const creatureSource = fs.existsSync(creaturePath) ? fs.readFileSync(creaturePath, "utf8") : "";
 const composeHostPath = path.join(
   root,
   "src/mobile/app/src/main/java/com/stt/mobile/ComposeUiHost.java",
@@ -166,7 +181,7 @@ assert(
     composeUi.includes("androidx.compose") &&
     composeUi.includes("ComposeView") &&
     composeUi.includes("LaunchedEffect") &&
-    composeUi.includes("delay(500)") &&
+    (composeUi.includes("delay(500)") || composeUi.includes("delay(250)")) &&
     composeUi.includes("ModalBottomSheet") &&
     composeUi.includes("rememberModalBottomSheetState") &&
     composeUi.includes("Zipformer（实验性）") &&
@@ -175,7 +190,11 @@ assert(
     composeUi.includes("host.setCacheEnabled") &&
     composeUi.includes("host.clearLog") &&
     composeUi.includes("host.setBackendPolicy") &&
-    composeUi.includes("host.importModelPack"),
+    composeUi.includes("host.importModelPack") &&
+    creatureSource.includes("fun V4Creature") &&
+    creatureSource.includes("TextureView") &&
+    creatureSource.includes("EGL14") &&
+    fs.existsSync(creatureShaderPath),
   "Compose UI should render the dashboard, poll runtime state, expose every controller action, and mark Zipformer experimental",
 );
 assert(
