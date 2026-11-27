@@ -1,295 +1,196 @@
+<div align="center">
+
 # PocketVoice
 
-PocketVoice 是给 VRChat ChatBox 使用的本地离线语音转文字工具。
+**面向 VRChat ChatBox 的全离线双端语音转文字桥接工具**
+
+PC 负责收音与 VAD 分段 · 手机 NPU 负责本地离线 ASR · 毫秒级直推 VRChat OSC ChatBox
+
+[![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C?logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/23)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Android%20arm64-2ea44f)](#源码构建)
+[![NPU](https://img.shields.io/badge/Qualcomm-QNN%20HTP%20%2F%20QAIRT%202.52-3253DC)](#qnn--htp-兼容性)
+[![UI](https://img.shields.io/badge/Android%20UI-Jetpack%20Compose-4285F4?logo=jetpackcompose&logoColor=white)](#android-端)
+[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](#许可证)
+
+</div>
+
+---
 
 ```text
-Windows 收音 -> VAD/分段 -> USB/TCP -> Android 本地识别 -> OSC ChatBox
+Windows PC (WASAPI + FireRedVAD / Silero)
+    │  USB ADB Forward / TCP (27000) · 二进制分帧协议 (wire_codec)
+    ▼
+Android 端 (Qualcomm QNN HTP / ONNX Runtime / CPU Fallback)
+    │  返回识别文本 + 情绪 + 事件 + Segment ID
+    ▼
+Windows PC (过滤 / 格式化 / 队列去重) ──► VRChat OSC (/chatbox/input & /typing)
 ```
 
-截至 **2026 年 9 月 7 日**，项目处于预览阶段：
+## 核心特性
 
-- Android 控制面板已经从 WebView 迁移到 Jetpack Compose。
-- SenseVoice QNN 是当前默认的生产路径。
-- Zipformer QNN 保留为明确标注的实验性路径：`Zipformer（实验性）`。
-- 模型、QNN/QAIRT SDK 和第三方二进制库不放入 Git 仓库，需要单独准备。
+- **完全离线，把算力卸载到手机 NPU**：无需云端 API、不占 PC 显卡/CPU 算力，手机端通过 Qualcomm QNN HTP 在 DSP 上跑本地 ASR 模型。
+- **现代 C++23 双端架构**：PC 端（MSVC `/std:c++23`）与 Android Native（NDK r29 / Clang 21 `-std=c++23`）共享基于 `std::span<const std::byte>` + `std::expected` 的强边界协议编解码器（`src/common/wire_codec.h`）与类型安全配置解析器（`src/common/config.h`）。
+- **多后端与自动兜底**：支持 SenseVoice QNN（默认生产）、FireRedASR2-CTC QNN / CPU、Paraformer QNN / XNNPACK、Qwen3-ASR 等多种路线，模型缺失或 NPU 初始化失败时自动平滑回退 CPU。
+- **QAIRT 2.52.1 HTP 特性适配**：兼容 QAIRT 2.52.1 编译并向下兼容已部署的 QNN 2.x（如 2.32 / 2.44）运行时；FireRed QNN Direct 路径支持版本化 Context Binary 缓存与可选 HTP 图优化（DLBC 权重压缩、VTCM retention、cached weights）。
+- **开箱即用的双端控制面**：
+  - **Windows 端**：WASAPI 麦克风 / 播放回环采集、FireRedVAD（内置 Silero VAD 兜底）、预滚缓冲、WebView2 状态页（默认 `http://127.0.0.1:8766/`）、ChatBox 过滤/情绪 emoji/防重复/自动清空队列。
+  - **Android 端**：Jetpack Compose V4 面板、前台常驻服务（`PARTIAL_WAKE_LOCK` + `START_STICKY`）、SAF ZIP 模型包安全导入、后端策略热切换、音频内容哈希缓存。
 
-完整的历史变更见 [`CHANGELOG.md`](CHANGELOG.md)。
+> 完整历史变更见 [`CHANGELOG.md`](CHANGELOG.md)。大型模型文件、QAIRT SDK 与第三方二进制库不纳入 Git 仓库，需按下方指引单独准备。
 
-## 当前功能
+---
 
-### Windows PC 端
+## 快速上手（预览包）
 
-- 使用 WASAPI 采集默认录音设备，也可以在控制页面或命令行选择具体录音设备。
-- 支持 Windows 播放回环模式，用系统播放音频作为输入。
-- 默认使用 FireRedVAD；模型不可用时回退到 Silero VAD。
-- 支持预滚缓冲、语音起止检测、最短/最长语音段限制、静音结束判定和多段合并。
-- 通过 ADB USB forward 与 Android 的 TCP `27000` 端口通信。
-- 接收 Android 返回的文本、情绪、事件和 segment id。
-- 通过 OSC `/chatbox/input` 发送 ChatBox 文本，并发送 `/chatbox/typing` 输入状态。
-- 支持文本过滤、格式化、情绪 emoji、长度限制、重复文本去重、发送队列、暂停/恢复、自动清空和手动清空。
-- 自带本地 WebView2 状态页和 HTTP 控制接口，默认地址为 `http://127.0.0.1:8766/`。
-- 状态页显示手机连接、OSC、Typing、ChatBox 队列、最近文本、情绪、音频设备和事件日志。
+1. **安装手机端**：在 Android 设备（`arm64-v8a`）安装 `app-signed.apk`（或发布包内的 Android APK）。
+2. **导入模型**：打开 App → **高级 → 导入模型包**，选择对应后端的 ZIP 模型包（默认推荐 SenseVoice QNN），或手动部署到 `/sdcard/Android/data/com.stt.mobile/files/models/<模型目录>/`。
+3. **启动手机服务**：确认界面识别到的实际后端，点击启动（监听 `TCP 27000`）。
+4. **连接电脑**：USB 连接手机并开启 USB 调试，在 Windows 运行 `stt_pc.exe`（自动通过 ADB 建立端口转发）。
+5. **打开 VRChat**：在游戏内开启 **OSC** 与 **ChatBox**，在 PC 控制页选择录音设备（或播放回环）即可开始说话。
 
-常用 PC 参数：
-
-```text
---audio-loopback       使用 Windows 播放回环
---audio-device-id ID   指定录音设备
---list-audio-devices   列出可用录音设备后退出
---chatbox-dry-run      不实际发送 OSC，只打印 ChatBox 结果
---simulate-input       使用模拟输入
---no-webview            仅运行后台和 HTTP 状态服务
-```
-
-### Android 端
-
-- 使用 Jetpack Compose 渲染深色全屏控制面板，不再依赖 Android WebView 页面或 JavaScript bridge。
-- 状态面板显示服务状态、实际识别后端、TCP 端口、最近文本、识别耗时、音频长度、模型路径、缓存命中和最近日志。
-- 支持开始/停止服务、清空日志、后端策略选择、模型包导入和识别缓存开关。
-- 设置面板使用 Material 3 bottom sheet；策略切换会停止服务、重新解析模型并自动重启。
-- 通过 Storage Access Framework 选择 ZIP 模型包，解压时会清理路径并阻止目录穿越。
-- QNN model library 无法直接从外部存储 `dlopen` 时，会复制到应用内部目录。
-- 使用前台服务、低重要性常驻通知、`PARTIAL_WAKE_LOCK` 和 `START_STICKY` 保持识别服务运行。
-- Android 13 及以上请求通知权限；应用服务使用 `dataSync` 前台服务类型。
-- 运行状态每 500ms 从 native runtime snapshot 轮询，停止状态以 native 服务完成为准。
-
-界面动画包括：
-
-- 背景光晕缓慢漂移。
-- 状态圆点呼吸动画。
-- 按钮按压缩放反馈。
-- 最近识别文本淡入和上移。
-- 识别指标更新动画。
-- 日志行和设置面板的进入动画。
+---
 
 ## Android 识别后端
 
-App 的「高级 -> 后端策略」提供以下策略。**策略是选择偏好，界面上的“实际使用”才是最终生效的 backend**；模型缺失或 QNN 初始化失败时，代码可能使用 CPU fallback。
+在 App「高级 → 后端策略」中可切换偏好策略。**界面显示的“实际使用”为最终生效后端**，缺失模型或 NPU 不可用时会自动尝试回退。
 
-| 策略 | UI 名称 | 主要后端 | 模型目录和基本文件 | 状态 |
-|---|---|---|---|---|
-| `auto` | 自动 | 按可用模型自动选择 | 见下方模型目录 | 默认策略 |
-| `standard` | 标准中文 | SenseVoice QNN | `models/sensevoice/`：`tokens.txt` + `model.bin` 或 `libmodel.so` | 当前默认生产路径 |
-| `firered` | FireRed 精准 | FireRedASR2-CTC CPU | `models/fire-red-asr2-ctc/`：`model.int8.onnx` + `tokens.txt` | CPU 路径 |
-| `firered_qnn` | FireRed NPU | FireRedASR2-CTC QNN | `models/fire-red-asr2-ctc-qnn/`：`model.onnx` + `tokens.txt`；可带 `libmodel.so` | HTP 路径，model-lib 优先 |
-| `fast` | 极速 | Paraformer QNN | `models/paraformer-qnn/`：`libencoder.so`、`libpredictor.so`、`libdecoder.so`、`tokens.txt` | QNN 路径 |
-| `mixed` | 兼顾中英 | Paraformer XNNPACK，失败时 CPU | `models/paraformer-offline/`：`model.int8.onnx` 或 `model.onnx` + `tokens.txt` | CPU/XNNPACK 路径 |
+| 策略 | UI 名称 | 推理后端 | 模型目录与必需文件 | 说明 |
+| :--- | :--- | :--- | :--- | :--- |
+| `auto` | 自动 | 自动探测可用模型 | 按优先级扫描 `models/` | 默认策略 |
+| `standard` | 标准中文 | **SenseVoice QNN** | `models/sensevoice/`：`tokens.txt` + `libmodel.so` 或 `model.bin` | **当前默认生产路径**，支持 `language=auto`、ITN、情绪与事件标签 |
+| `firered_qnn` | FireRed NPU | **FireRedASR2-CTC QNN** | `models/fire-red-asr2-ctc-qnn/`：`libmodel.so` 或 `model.onnx` + `tokens.txt`（可选 `cmvn.txt`） | HTP 路径，`libmodel.so` 优先，失败回退 ORT QNN EP / CPU |
+| `firered` | FireRed 精准 | FireRedASR2-CTC CPU | `models/fire-red-asr2-ctc/`：`model.int8.onnx` + `tokens.txt` | 高精度 CPU 路径 |
+| `fast` | 极速 | Paraformer QNN | `models/paraformer-qnn/`：`libencoder.so`、`libpredictor.so`、`libdecoder.so`、`tokens.txt` | HTP 分段 CIF 路径 |
+| `mixed` | 兼顾中英 | Paraformer XNNPACK | `models/paraformer-offline/`：`model.int8.onnx` 或 `model.onnx` + `tokens.txt` | XNNPACK 加速，失败回退 CPU |
 | `rescue` | 兼容兜底 | Qwen3-ASR CPU | `models/qwen3-asr-0.6b/`：`conv_frontend.onnx`、`encoder.int8.onnx`、`decoder.int8.onnx`、`tokenizer/` | 兼容兜底路径 |
-| `zipformer_qnn` | **Zipformer（实验性）** | Zipformer-CTC QNN | `models/zipformer-ctc-qnn/`：`libmodel.so` 或 `model.bin` + `tokens.txt` | 仅建议真机测试，不建议生产使用 |
+| `zipformer_qnn` | Zipformer（实验性） | Zipformer-CTC QNN | `models/zipformer-ctc-qnn/`：`libmodel.so` 或 `model.bin` + `tokens.txt` | 实验性路径，不建议用于生产 |
 
-代码还保留以下自动识别/兼容路径：
+> 代码同时保留 Zipformer-CTC CPU（`models/zipformer-ctc/`）、传统 Paraformer CPU 与 Qwen3-ASR QNN（实验性，默认关闭启动诊断探针，需调试时通过 `-PsttQwenProbes=true` 开启）。
 
-- Zipformer-CTC CPU：`models/zipformer-ctc/`，需要 `model.int8.onnx`、`bbpe.model` 和 `tokens.txt`。
-- 传统 Paraformer CPU：模型目录中存在 `encoder.int8.onnx`、`decoder.int8.onnx` 和 `tokens.txt`。
-- Qwen3-ASR QNN：代码已实现，但当前存在 HTP KV cache 兼容问题，自动选择时仅作为最后的尝试路径，不建议作为生产配置。
+---
 
-### 模型和后端注意事项
-
-- SenseVoice 配置启用 `language=auto` 和 ITN，并从返回 JSON 中读取情绪/事件信息。
-- Paraformer 是 CIF/非 CTC 解码路径，不能按 Zipformer/FireRed 的逐帧 CTC 规则处理。
-- FireRedASR2-CTC 使用独立的 CTC 前端和 greedy 解码；QNN 版本支持静态 QDQ 模型和 QAIRT model-lib。
-- FireRed QNN 会优先尝试 `libmodel.so` model-lib；初始化失败时再尝试 ORT QNN EP。
-- Paraformer XNNPACK 初始化失败时回退 CPU，并在运行状态中标记 CPU fallback。
-- 识别缓存默认关闭；开启后按音频内容 hash 缓存，最多保留有限条目，关闭缓存会清空已有缓存。
-
-## QNN/HTP 兼容性
-
-QNN APK 目前主要针对 Qualcomm Android 的有限测试环境。SM8735 的默认 HTP 配置为：
+## PC 端命令行参数
 
 ```text
-soc_id: 85
-dsp_arch: v73
-vtcm_mb: 8
+--audio-loopback       使用 Windows 系统播放回环作为输入
+--audio-device-id ID   指定录音设备 ID
+--list-audio-devices   列出可用录音设备并退出
+--chatbox-dry-run      仅输出格式化结果，不向 VRChat 发送 OSC
+--simulate-input       使用模拟音频输入进行联调
+--no-webview           仅运行后台采集与 HTTP 状态接口（默认 http://127.0.0.1:8766/）
 ```
 
-不要把 `v79` 作为 SM8735 配置使用。不同 SoC 必须匹配设备实际 HTP 架构和对应的 Skel/Stub 库。每个模型目录可以放置以下覆盖文件：
+---
+
+## QNN / HTP 兼容性与可选调优
+
+默认目标平台为 Qualcomm SM8735（骁龙 8s Gen 4）：
 
 ```text
-qnn_soc_id.txt
-qnn_dsp_arch.txt
-qnn_vtcm_mb.txt
+soc_id: 85   |   dsp_arch: v73   |   vtcm_mb: 8
 ```
 
-也可以使用以下环境变量覆盖：
+不同芯片必须在模型目录中放置覆盖文件（`qnn_soc_id.txt` / `qnn_dsp_arch.txt` / `qnn_vtcm_mb.txt`）或通过环境变量（`STT_QNN_SOC_ID` / `STT_QNN_DSP_ARCH` / `STT_QNN_VTCM_MB`）调整，**切勿在 SM8735 上使用 `v79`**。
 
-```text
-STT_QNN_SOC_ID
-STT_QNN_DSP_ARCH
-STT_QNN_VTCM_MB
+### 运行时库要求
+QNN 推理需要匹配设备架构与 SDK 版本的运行时库：`libQnnHtp.so`、`libQnnSystem.so`、`libQnnHtpNetRunExtensions.so`、`libQnnHtpV*Stub.so`，以及与版本严格匹配的 `libQnnHtpV*Skel.so`（通常取自设备 `/vendor/lib/rfsa/adsp/` 或对应 QNN 版本包）。
+
+### FireRed QNN Direct 高级选项（默认关闭）
+在 FireRed Direct 模型目录下放置 `qnn_ep_options.json` 可按需开启缓存与 QAIRT 2.52.1 HTP 图优化（建议在目标机型实测验证后再启用）：
+
+```json
+{
+  "context_binary_cache": true,
+  "dlbc_weights": false,
+  "vtcm_retention": false,
+  "cached_weights": false
+}
 ```
 
-QNN 运行时通常需要：
+- `context_binary_cache`：启用版本化 Context Binary 缓存（按模型指纹 + QNN 版本 + SoC/DSP + 图选项绑定，不匹配或损坏自动重建），显著缩短二次冷启动耗时。
+- `dlbc_weights` / `vtcm_retention` / `cached_weights`：对应 QAIRT 2.52.1 `QnnHtpGraph.h` 的权重带宽压缩、跨推理 VTCM 保留与 TCM 权重钉住选项。
 
-- `libQnnHtp.so`
-- `libQnnSystem.so`
-- `libQnnHtpNetRunExtensions.so`
-- 与设备 HTP 架构匹配的 `libQnnHtpV*Stub.so`
-- 设备供应商提供的 `libQnnHtpV*Skel.so`
-
-QNN model-lib 的 Skel 通常应来自设备 vendor 路径，例如 `/vendor/lib/rfsa/adsp/`，不能简单用另一代 HTP 架构的库替代。
-
-## 使用前需要
-
-- Windows 电脑。
-- Android 手机，建议使用 arm64-v8a。
-- USB 数据线和可用的 ADB。
-- VRChat，并开启 OSC / ChatBox。
-- PocketVoice 预览包。
-- 已准备好的 Android 模型包；QNN 后端还需要匹配的 QNN runtime 和 HTP 库。
-
-## 预览版使用流程
-
-1. 解压 PocketVoice 预览包。
-2. 在手机上安装 `PocketVoice-Android.apk`。
-3. 使用 Android App 的「高级 -> 导入模型包」导入包含顶层目录的 ZIP，或按模型目录要求手动部署。
-4. 使用 USB 连接手机和电脑，并允许 USB 调试。
-5. 打开手机端 PocketVoice，确认实际 backend 后启动服务。
-6. 在电脑上运行 `PocketVoice.exe`。
-7. 在 PC 控制页面选择录音设备，或使用默认设备/播放回环。
-8. 进入 VRChat，确认 OSC / ChatBox 已开启。
+---
 
 ## 源码构建
 
-源码构建需要准备本地依赖。大型 SDK、模型和第三方二进制库不放入 Git 仓库。
+### Windows PC 端
 
-### PC
-
-需要：
-
-- Visual Studio 2022 或 Build Tools，包含 C++ 工具链。
-- Windows SDK。
-- WebView2 NuGet 包。
-- sherpa-onnx Windows 依赖。
-- FireRedVAD 模型目录；没有 FireRedVAD 时准备 Silero VAD fallback。
-
-构建：
+**依赖**：
+- Visual Studio 2022 / 2026 Build Tools（支持 C++23，已验证 MSVC 14.52 / `cl 19.52`）+ Windows SDK
+- `Microsoft.Web.WebView2` NuGet 包（位于 `%USERPROFILE%\.nuget\packages\microsoft.web.webview2\`）
+- `sherpa-onnx` Windows x64 共享库（默认 `third_party\sherpa-onnx-v1.12.39-win-x64-shared-MD-Release`）
+- `models\silero_vad.onnx`（编译期嵌入 `stt_pc.exe` 作为兜底）与可选 `models\fireredvad\`
 
 ```powershell
 scripts\build_pc.bat
+# 产物：build\pc\stt_pc.exe
 ```
 
-如果自动检测 Visual Studio 失败，可以手动设置：
+> 若未自动探测到 MSVC / Windows SDK，可手动设置 `VS_DIR`、`MSVC_VER`、`WIN_SDK`、`WIN_SDK_VER`。
+
+### Android 端
+
+**依赖**：
+- Android SDK（Platform 34 + Build-Tools）
+- Android NDK（推荐 **r29** / Clang 21，完整支持 C++23；向下兼容 r27c）
+- `sherpa-onnx` Android `arm64-v8a` 预编译库（`third_party/lib/android/arm64-v8a[-qnn]`）
+- QNN 构建需配置 Qualcomm QAIRT SDK（已验证 **2.52.1** 与 **2.44.0**）
 
 ```powershell
-$env:VS_DIR = "<Visual Studio installation path>"
-$env:MSVC_VER = "14.xx.xxxxx"
-$env:WIN_SDK = "<Windows SDK root>"
-$env:WIN_SDK_VER = "10.0.xxxxx.0"
-scripts\build_pc.bat
-```
+$env:ANDROID_HOME     = "<Android SDK 路径>"
+$env:ANDROID_NDK_ROOT = "<Android NDK 路径>"
+$env:QNN_SDK_ROOT     = "<QAIRT SDK 路径>"
+$env:ADB              = "$env:ANDROID_HOME\platform-tools\adb.exe"
 
-输出：
-
-```text
-build\pc\stt_pc.exe
-```
-
-### Android APK
-
-需要：
-
-- Android SDK、build-tools 和 Android 34 platform。
-- Android NDK，推荐 r27c 或项目可用的兼容版本。
-- sherpa-onnx Android arm64 库。
-- QNN 构建还需要 Qualcomm QAIRT/QNN SDK 和对应的 runtime 库。
-
-建议设置：
-
-```powershell
-$env:ANDROID_HOME = "<Android SDK path>"
-$env:ANDROID_NDK_ROOT = "<Android NDK path>"
-$env:QNN_SDK_ROOT = "<QAIRT or QNN SDK path>"
-$env:ADB = "$env:ANDROID_HOME\platform-tools\adb.exe"
-```
-
-Windows 构建脚本默认构建 QNN APK，使用 `--cpu` 构建 CPU APK：
-
-```powershell
+# 构建 QNN APK（默认）
 scripts\build_mobile_apk.bat
+
+# 构建纯 CPU APK
 scripts\build_mobile_apk.bat --cpu
+
+# 产物：build\mobile-apk\app-signed.apk
 ```
 
-Linux 环境也提供对应脚本：
+Linux 环境对应脚本：
 
 ```bash
-scripts/build_mobile_apk_linux.sh
-scripts/build_mobile_apk_qnn_linux.sh
+scripts/build_mobile_apk_linux.sh       # build/mobile-linux/PocketVoice-Android-cpu.apk
+scripts/build_mobile_apk_qnn_linux.sh   # build/mobile-linux/PocketVoice-Android-qnn.apk
 ```
 
-输出目录：
+---
 
-```text
-build/mobile-apk/app-signed.apk
-build/mobile-linux/PocketVoice-Android-cpu.apk
-build/mobile-linux/PocketVoice-Android-qnn.apk
-```
-
-Android 构建使用 Gradle wrapper，Compose 和 native CMake 由 `src/mobile/app/build.gradle` 统一构建；QNN 开关通过 `-PsttUseQnn=true/false` 传入。
-
-### QNN 和模型工具
+## 测试与验证
 
 ```powershell
-scripts\build_qnn_android.bat
-scripts\push_sensevoice_qnn_model.bat
-scripts\push_zipformer_ctc_model.bat
-scripts\package_model_packs.ps1
-```
-
-QNN SDK 路径应通过 `QNN_SDK_ROOT` 或 `QNN_SDK` 提供。不要把 SDK、模型或本机绝对路径写入源码、提交或发布包之外的文档。
-
-## 测试和验收
-
-快速静态检查：
-
-```powershell
+# 静态检查与快速回归
 scripts\verify_release.bat --static-only
-```
 
-跳过 QNN 设备测试但运行其他回归：
-
-```powershell
+# 跳过 QNN 真机的完整回归
 scripts\verify_release.bat --no-qnn
+
+# PC 核心 C++23 原生单元测试（协议编解码 / 配置解析 / 音频队列 / 嵌入 VAD 等）
+scripts\test_wire_codec.bat
+scripts\test_config.bat
+scripts\test_runtime_state.bat
+scripts\test_embedded_vad_model.bat
+
+# 真机单条 WAV 端到端测试（需 adb forward tcp:27000 tcp:27000）
+node scripts\send_wav_to_phone.js test_audio\zh-intro.wav 127.0.0.1 27000
 ```
 
-完整发布验证会包含静态检查、PC CPU/WAV 回归、QNN startup smoke 和 QNN Android WAV 测试；QNN 测试需要设备、模型、SDK 和 ADB。
+---
 
-常用单项检查：
+## 已知限制
 
-```powershell
-node scripts\verify_release.test.js
-node scripts\mobile_qnn_integration.test.js
-node scripts\qnn_startup_smoke.test.js
-node scripts\test_mobile_qnn_backends.test.js
-```
+- **异步启动**：Android 前台服务调用 `nativeStart()` 后界面会先显示运行中，模型加载与 `TCP 27000` 监听在后台 native 线程完成，初始化结果以随后刷新的状态与日志为准。
+- **队列策略**：Android native 识别队列容量为 1，推理忙碌时新到达的音频段会被丢弃并记录 `Audio queue full`，避免积压导致延迟雪崩。
+- **端口对齐**：Android 端固定监听 `27000`；PC 端通过 `config.json`（`network.port`）配置连接与 ADB forward 端口，运行前需保证两端一致。
+- **设备差异**：QNN HTP 的实际可用性与延迟高度依赖目标 SoC、vendor Skel、QAIRT 版本与模型转换参数的匹配，切勿跳过真机 WAV 验收直接发布新组合。
 
-真机 QNN 验收脚本：
-
-```powershell
-scripts\test_qnn_startup_smoke.bat
-scripts\test_qnn_pc_wav_suite.bat
-```
-
-跨平台的后端切换/基准脚本：
-
-```bash
-scripts/test_mobile_qnn_backends.sh
-```
-
-该脚本会检查模型文件、启动 native server、建立 `tcp:27000` forward、等待 `Initialized OK`，并支持 `standard -> sensevoice_qnn` 与 `fast -> paraformer_qnn` 的基准路径。由于 HyperOS 的限制，它的策略切换需要 root 修改应用 preferences，并执行 `chown`/`restorecon`。
-
-开发阶段已在 SM8735 Android 环境完成 SenseVoice QNN 启动、TCP `27000` 通信、Compose 页面状态同步以及开始/停止、设置、模型导入选择器和动画的视觉检查；其他 SoC、模型包和 QNN 版本仍需单独验收。
-
-## 验收边界和已知限制
-
-- Android 服务启动是异步的：foreground service 在调用 `nativeStart()` 后会先记录为运行中，而模型初始化和 TCP server 启动仍在 native 线程中进行。模型缺失、QNN 初始化失败或端口启动失败时，页面可能短暂显示“启动中/监听中”，应以随后出现的错误状态和日志为准。
-- Android native 识别队列容量为 1。识别线程忙碌时，新的音频请求会被丢弃并记录 `Audio queue full`，不会无限堆积。
-- `rescue` 策略主要控制 Java 层的模型目录选择；如果 `qwen3-asr-0.6b` 旁边同时存在完整的 `qwen3-asr-0.6b-qnn` 包，native 自动探测可能仍优先尝试 Qwen3 QNN。因此它不是严格的“强制 CPU”开关。
-- `test_mobile_qnn_backends.sh` 的 QNN runtime/Skel 缺失目前以 warning 为主；活动 backend 与预期不一致时也会告警后继续，并不是所有失败都会让脚本退出非零。
-- 该脚本默认只验收 `standard -> sensevoice_qnn` 和 `fast -> paraformer_qnn`，不覆盖 FireRed、Zipformer、Qwen3 或所有 Compose 控件。
-- Android pressure suite 支持 `--min-responses`。将其设置为小于发送数量时可以用于诊断部分响应，但不能当作“所有请求均成功”的完整验收。
-- QNN 相关的实际结果受设备 SoC、vendor Skel、QNN/QAIRT 版本、模型转换参数和运行时库组合影响；源码中的静态检查不能替代目标设备上的完整 WAV/压力测试。
-- Android native server 当前固定监听 `27000`；PC 端使用 `config.json`/`src/common/config.h` 的 `network.port` 并据此建立 ADB forward。当前通用配置默认值是 `18080`，发布或运行前必须确认 PC 端口、ADB forward 和 Android 端口一致。
+---
 
 ## 许可证
 
-PocketVoice 采用 Apache License 2.0。二进制包内包含的第三方组件和模型文件遵循各自许可证，详见 `THIRD_PARTY_NOTICES.txt` 及 `licenses/`。
+本项目采用 **Apache License 2.0** 开源。第三方依赖与预训练模型遵循各自协议，详见 [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt) 与 [`licenses/`](licenses/)。
