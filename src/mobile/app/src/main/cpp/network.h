@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+#include <memory>
 #include <string>
 #include <functional>
 #include <thread>
@@ -12,15 +14,16 @@ namespace stt {
 
 struct AudioData {
     std::vector<float> samples;
-    uint32_t sample_rate;
-    uint16_t channels;
+    uint32_t sample_rate = 16000;
+    uint16_t channels = 1;
     uint32_t segment_id = 0;
-    bool is_final;
+    bool is_final = false;
+    bool is_cancel = false;
 };
 
 class NetworkServer {
 public:
-    using AudioCallback = std::function<void(const AudioData&)>;
+    using AudioCallback = std::function<void(AudioData)>;
     using ErrorCallback = std::function<void(const std::string&)>;
     
     NetworkServer();
@@ -43,18 +46,21 @@ private:
     void notifySegmentSent(uint32_t segmentId);
     
     struct Impl;
-    Impl* m_impl = nullptr;
+    std::unique_ptr<Impl> m_impl;
+    std::mutex m_callbackMutex;
     
     std::atomic<bool> m_running{false};
     std::thread m_acceptThread;
     std::thread m_clientThread;
     std::mutex m_clientMutex;
+    std::mutex m_sendMutex;
     
     AudioCallback m_audioCallback;
     ErrorCallback m_errorCallback;
     
     int m_port = 18080;
     int m_clientSocket = -1;
+    uint64_t m_connectionGeneration = 0;
     std::mutex m_responseMutex;
     std::condition_variable m_responseCv;
     uint32_t m_pendingFinalSegmentId = 0;

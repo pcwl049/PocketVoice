@@ -1,17 +1,27 @@
 #pragma once
 
 #include <string>
-#include <vector>
-#include <functional>
+#include <cstddef>
+#include <expected>
+#include <memory>
+#include <span>
 
 namespace stt {
 
-struct RecognizeResult {
+struct RecognizedSpeech {
     std::string text;
     std::string emotion = "NEUTRAL";
     std::string event = "Speech";
+};
+
+// Legacy pointer/count API; new callers use recognize(span).
+struct RecognizeResult : RecognizedSpeech {
     bool success = false;
 };
+
+enum class RecognitionError { InvalidAudio, NotInitialized, BackendFailure };
+// A successful decode with no speech has an empty text, not an error.
+using RecognitionOutcome = std::expected<RecognizedSpeech, RecognitionError>;
 
 struct SenseVoiceMetadata {
     std::string emotion = "NEUTRAL";
@@ -38,17 +48,20 @@ class SttEngine {
 public:
     SttEngine();
     ~SttEngine();
+    SttEngine(const SttEngine&) = delete;
+    SttEngine& operator=(const SttEngine&) = delete;
     
     bool init(const std::string& modelDir, const std::string& qnnLibDir);
     
-    RecognizeResult recognize(const float* samples, size_t numSamples);
+    [[nodiscard]] RecognitionOutcome recognize(std::span<const float> audio);
+    [[nodiscard]] RecognizeResult recognize(const float* samples, std::size_t numSamples);
     bool isInitialized() const;
     BackendType backendType() const;
     const std::string& backendName() const;
     
 private:
     struct Impl;
-    Impl* m_impl = nullptr;
+    std::unique_ptr<Impl> m_impl;
     bool m_initialized = false;
     BackendType m_backendType = BackendType::Unknown;
     std::string m_backendName = "unknown";

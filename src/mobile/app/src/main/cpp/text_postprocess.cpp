@@ -1,9 +1,12 @@
 #include "text_postprocess.h"
 
+#include <algorithm>
+#include <string_view>
+
 namespace stt {
 namespace {
 
-bool replaceAll(std::string& text, const std::string& from, const std::string& to) {
+bool replaceAll(std::string& text, std::string_view from, std::string_view to) {
     bool changed = false;
     size_t pos = 0;
     while ((pos = text.find(from, pos)) != std::string::npos) {
@@ -14,21 +17,14 @@ bool replaceAll(std::string& text, const std::string& from, const std::string& t
     return changed;
 }
 
-void applyRule(std::string& text, std::vector<std::string>& rules, const std::string& rule, const std::string& from, const std::string& to) {
+void applyRule(std::string& text, std::vector<std::string>& rules, std::string_view rule, std::string_view from, std::string_view to) {
     if (replaceAll(text, from, to)) {
-        rules.push_back(rule);
+        rules.emplace_back(rule);
     }
 }
 
-bool containsAny(const std::string& text, const std::vector<std::string>& needles) {
-    for (const auto& needle : needles) {
-        if (text.find(needle) != std::string::npos) return true;
-    }
-    return false;
-}
-
-bool hasVrchatContext(const std::string& text) {
-    return containsAny(text, {
+bool hasVrchatContext(std::string_view text) {
+    static constexpr std::string_view needles[] = {
         "VRChat",
         "Quest",
         "Booth",
@@ -37,7 +33,8 @@ bool hasVrchatContext(const std::string& text) {
         "半身追踪",
         "动捕",
         "世界加载",
-    });
+    };
+    return std::ranges::any_of(needles, [text](auto needle) { return text.contains(needle); });
 }
 
 }  // namespace

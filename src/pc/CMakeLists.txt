@@ -1,15 +1,33 @@
 cmake_minimum_required(VERSION 3.20)
 project(stt_pc VERSION 1.0.0 LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 20)
+# CMake 4.3 still maps the MSVC C++23 feature level to /std:c++latest.
+# Request the actual dialect supported by this toolset, not C++26 drafts.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND MSVC_VERSION GREATER_EQUAL 1943)
+    if(MSVC_VERSION GREATER_EQUAL 1952)
+        set(CMAKE_CXX23_STANDARD_COMPILE_OPTION "/std:c++23")
+    else()
+        set(CMAKE_CXX23_STANDARD_COMPILE_OPTION "/std:c++23preview")
+    endif()
+    set(CMAKE_CXX23_EXTENSION_COMPILE_OPTION "${CMAKE_CXX23_STANDARD_COMPILE_OPTION}")
+endif()
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
 
 set(SHERPA_ONNX_INCLUDE_DIR "${CMAKE_SOURCE_DIR}/../../third_party/sherpa-onnx-v1.12.39-win-x64-shared-MD-Release/include" CACHE PATH "sherpa-onnx include directory")
 set(SHERPA_ONNX_LIB_DIR "${CMAKE_SOURCE_DIR}/../../third_party/sherpa-onnx-v1.12.39-win-x64-shared-MD-Release/lib" CACHE PATH "sherpa-onnx lib directory")
 set(WEBVIEW2_DIR "$ENV{USERPROFILE}/.nuget/packages/microsoft.web.webview2/1.0.3967.48" CACHE PATH "Microsoft.Web.WebView2 NuGet package directory")
 
+find_path(NLOHMANN_JSON_INCLUDE_DIR nlohmann/json.hpp
+    HINTS ENV NLOHMANN_JSON_INCLUDE_DIR
+        "${CMAKE_SOURCE_DIR}/../../build/qnn-android/_deps/json-src/include"
+        "${CMAKE_SOURCE_DIR}/../../third_party/sherpa-onnx-src/build-android-arm64-v8a/_deps/json-src/include"
+    REQUIRED)
+
 include_directories(
+    ${NLOHMANN_JSON_INCLUDE_DIR}
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/../common
     ${SHERPA_ONNX_INCLUDE_DIR}
@@ -24,6 +42,7 @@ link_directories(${SHERPA_ONNX_LIB_DIR})
 link_directories(${WEBVIEW2_DIR}/build/native/x64)
 
 set(COMMON_SOURCES
+    ../common/wire_codec.h
     ../common/protocol.h
     ../common/config.h
 )

@@ -7,14 +7,24 @@ namespace stt {
 AudioJobQueue::AudioJobQueue(size_t capacity)
     : m_capacity(capacity) {}
 
-bool AudioJobQueue::tryPush(AudioData audio) {
-    std::lock_guard<std::mutex> lock(m_mutex);
+bool AudioJobQueue::tryPush(AudioData&& audio) {
+    return pushIfSpace(std::move(audio));
+}
+
+bool AudioJobQueue::tryPush(const AudioData& audio) {
+    return pushIfSpace(audio);
+}
+
+template <class T>
+bool AudioJobQueue::pushIfSpace(T&& audio) {
+    std::unique_lock lock(m_mutex);
     if (m_stopped || m_queue.size() >= m_capacity) {
         ++m_droppedJobs;
         return false;
     }
 
-    m_queue.push_back(std::move(audio));
+    m_queue.push_back(std::forward<T>(audio));
+    lock.unlock();
     m_cv.notify_one();
     return true;
 }
@@ -35,8 +45,10 @@ bool AudioJobQueue::waitPop(AudioData& audio) {
 }
 
 void AudioJobQueue::stop() {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    m_stopped = true;
+    {
+        std::lock_guard lock(m_mutex);
+        m_stopped = true;
+    }
     m_cv.notify_all();
 }
 

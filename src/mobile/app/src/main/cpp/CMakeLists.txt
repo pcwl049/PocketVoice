@@ -1,8 +1,10 @@
 cmake_minimum_required(VERSION 3.22.1)
 project("stt_native")
 
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+option(STT_QWEN_STARTUP_PROBES "Run experimental Qwen decoder diagnostics at startup" OFF)
 option(STT_USE_QNN "Link against sherpa-onnx QNN Android libraries" OFF)
 
 set(SHERPA_ONNX_DIR "${CMAKE_SOURCE_DIR}/../../../../../../third_party")
@@ -47,20 +49,9 @@ set_target_properties(onnxruntime PROPERTIES
     IMPORTED_LOCATION ${SHERPA_ONNX_ANDROID_LIB_DIR}/libonnxruntime.so
 )
 
-add_library(stt_native SHARED
-    audio_job_queue.cpp
-    audio_job_queue.h
-    stt_engine.cpp
-    stt_engine.h
-    qwen3_tokenizer.cpp
-    qwen3_tokenizer.h
-    network.cpp
-    network.h
-    text_postprocess.cpp
-    text_postprocess.h
-    runtime_state.cpp
-    runtime_state.h
-    jni_bridge.cpp
+# Preserve the vendor sources' established dialect. The C KissFFT sources
+# retain the NDK C toolchain defaults; no C++ flags are injected into C.
+add_library(stt_vendor_objects OBJECT
     ${KALDI_NATIVE_FBANK_SRC_DIR}/csrc/feature-fbank.cc
     ${KALDI_NATIVE_FBANK_SRC_DIR}/csrc/feature-functions.cc
     ${KALDI_NATIVE_FBANK_SRC_DIR}/csrc/feature-mfcc.cc
@@ -77,8 +68,31 @@ add_library(stt_native SHARED
     ${SHERPA_ONNX_DIR}/sherpa-onnx-src/sherpa-onnx/csrc/math.cc
     ${SHERPA_ONNX_DIR}/sherpa-onnx-src/sherpa-onnx/csrc/qwen-asr-tokenizer.cc
 )
+set_target_properties(stt_vendor_objects PROPERTIES
+    CXX_STANDARD 20
+    CXX_EXTENSIONS ON
+    POSITION_INDEPENDENT_CODE ON
+)
+
+add_library(stt_native SHARED
+    audio_job_queue.cpp
+    audio_job_queue.h
+    stt_engine.cpp
+    stt_engine.h
+    qwen3_tokenizer.cpp
+    qwen3_tokenizer.h
+    network.cpp
+    network.h
+    text_postprocess.cpp
+    text_postprocess.h
+    runtime_state.cpp
+    runtime_state.h
+    jni_bridge.cpp
+    $<TARGET_OBJECTS:stt_vendor_objects>
+)
 
 if(STT_USE_QNN)
+    target_compile_definitions(stt_native PRIVATE STT_QWEN_STARTUP_PROBES=$<BOOL:${STT_QWEN_STARTUP_PROBES}>)
     target_sources(stt_native PRIVATE
         qwen3_qnn_backend.cpp
         qwen3_qnn_backend.h
@@ -90,8 +104,14 @@ if(STT_USE_QNN)
 endif()
 
 # Optional QNN SDK headers for qwen3_qnn_backend.cpp local development.
-if(DEFINED ENV{QNN_SDK_ROOT} AND EXISTS "$ENV{QNN_SDK_ROOT}/include/QNN")
-    set(QNN_SDK_DIR "$ENV{QNN_SDK_ROOT}")
+set(QNN_SDK_ROOT "$ENV{QNN_SDK_ROOT}" CACHE PATH "Qualcomm QNN SDK root")
+set(QAIRT_SDK_ROOT "$ENV{QAIRT_SDK_ROOT}" CACHE PATH "Alternative Qualcomm AI Runtime SDK root")
+if(QNN_SDK_ROOT)
+    set(QNN_SDK_DIR "${QNN_SDK_ROOT}")
+else()
+    set(QNN_SDK_DIR "${QAIRT_SDK_ROOT}")
+endif()
+if(STT_USE_QNN AND QNN_SDK_DIR AND EXISTS "${QNN_SDK_DIR}/include/QNN")
     set(QNN_INCLUDE_DIR "${QNN_SDK_DIR}/include/QNN")
     set(QNN_SAMPLE_INCLUDE_DIR "${QNN_SDK_DIR}/examples/QNN/SampleApp/SampleApp/src")
     target_include_directories(stt_native PRIVATE

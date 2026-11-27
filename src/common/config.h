@@ -3,7 +3,12 @@
 #include <string>
 #include <unordered_map>
 #include <fstream>
-#include <sstream>
+#include <cmath>
+#include <expected>
+#include <limits>
+#include <string_view>
+#include <type_traits>
+#include <nlohmann/json.hpp>
 
 namespace stt {
 
@@ -93,96 +98,96 @@ struct Config {
     LogConfig log;
 };
 
-inline std::string trim(const std::string& s) {
-    size_t start = s.find_first_not_of(" \t\r\n");
-    if (start == std::string::npos) return "";
-    size_t end = s.find_last_not_of(" \t\r\n");
-    return s.substr(start, end - start + 1);
-}
+// Absent keys retain their own defaults. Present keys must have the expected
+// JSON type and range; errors identify the rejected field.
+using ConfigResult = std::expected<Config, std::string>;
 
-inline std::string loadFile(const std::string& path) {
-    std::ifstream file(path);
-    if (!file.is_open()) return "";
-    std::stringstream ss;
-    ss << file.rdbuf();
-    return ss.str();
-}
+inline ConfigResult parseConfig(std::string_view input) {
+    using Json = nlohmann::json;
+    const auto root = Json::parse(input.begin(), input.end(), nullptr, false);
+    if (!root.is_object()) return std::unexpected("expected a JSON object");
 
-inline Config loadConfig(const std::string& path) {
     Config cfg;
-    std::string content = loadFile(path);
-    if (content.empty()) return cfg;
-    
-    // Find value within a section scope to avoid key collision
-    auto parseInSection = [](const std::string& c, const std::string& section, const std::string& key) -> std::string {
-        std::string secKey = std::string("\"") + section + "\"";
-        std::string valKey = std::string("\"") + key + "\"";
-        size_t secPos = c.find(secKey);
-        if (secPos == std::string::npos) return "";
-        size_t valPos = c.find(valKey, secPos);
-        if (valPos == std::string::npos) return "";
-        size_t colon = c.find(':', valPos);
-        if (colon == std::string::npos) return "";
-        size_t start = c.find_first_not_of(" \t\r\n", colon + 1);
-        if (start == std::string::npos) return "";
-        size_t end = c.find_first_of(",\n\r}", start);
-        if (end == std::string::npos) end = c.length();
-        std::string v = c.substr(start, end - start);
-        // trim
-        if (!v.empty() && v.front() == '"') v = v.substr(1);
-        if (!v.empty() && v.back() == '"') v = v.substr(0, v.length() - 1);
-        return v;
+    std::string error;
+    const auto section = [&](const Json* parent, const char* key) -> const Json* {
+        if (!parent) return nullptr;
+        const auto it = parent->find(key);
+        if (it == parent->end()) return nullptr;
+        if (!it->is_object()) {
+            if (error.empty()) error = std::string(key) + ": expected an object";
+            return nullptr;
+        }
+        return &*it;
     };
-    
-    auto parseInSectionFloat = [&](const std::string& sec, const std::string& k, float def) {
-        std::string v = parseInSection(content, sec, k);
-        return v.empty() ? def : std::stof(v);
+    const auto field = [&](const Json* parent, const char* path, const char* key, auto& out,
+                           double low = 0., double high = (std::numeric_limits<int>::max)()) {
+        if (!parent || !error.empty()) return;
+        const auto it = parent->find(key);
+        if (it == parent->end()) return;
+        using T = std::remove_cvref_t<decltype(out)>;
+        if constexpr (std::is_same_v<T, std::string>) {
+            if (it->is_string()) { out = it->get<std::string>(); return; }
+        } else if constexpr (std::is_same_v<T, bool>) {
+            if (it->is_boolean()) { out = it->get<bool>(); return; }
+        } else {
+            if (std::is_integral_v<T> ? it->is_number_integer() : it->is_number()) {
+                const auto n = it->get<double>();
+                if (std::isfinite(n) && n >= low && n <= high) {
+                    out = static_cast<T>(n);
+                    return;
+                }
+            }
+        }
+        error = std::string(path) + "." + key + ": invalid type or value";
     };
-    auto parseInSectionInt = [&](const std::string& sec, const std::string& k, int def) {
-        std::string v = parseInSection(content, sec, k);
-        return v.empty() ? def : std::stoi(v);
-    };
-    auto parseInSectionBool = [&](const std::string& sec, const std::string& k, bool def) {
-        std::string v = parseInSection(content, sec, k);
-        if (v == "true") return true;
-        if (v == "false") return false;
-        return def;
-    };
-    auto parseInSectionString = [&](const std::string& sec, const std::string& k, const std::string& def) {
-        std::string v = parseInSection(content, sec, k);
-        return v.empty() ? def : v;
-    };
-    
-    // Top-level values
-    cfg.vad.silence_threshold = parseInSectionFloat("vad", "silence_threshold", cfg.vad.silence_threshold);
-    cfg.vad.backend = parseInSectionString("vad", "backend", cfg.vad.backend);
-    cfg.vad.model = parseInSectionString("vad", "model", cfg.vad.model);
-    cfg.vad.fallback_model = parseInSectionString("vad", "fallback_model", cfg.vad.fallback_model);
-    cfg.vad.speech_threshold = parseInSectionFloat("vad", "speech_threshold", cfg.vad.silence_threshold);
-    cfg.vad.end_silence_duration = parseInSectionFloat("vad", "end_silence_duration", cfg.vad.end_silence_duration);
-    cfg.vad.min_speech_duration = parseInSectionFloat("vad", "min_speech_duration", cfg.vad.min_speech_duration);
-    cfg.vad.max_speech_duration = parseInSectionFloat("vad", "max_speech_duration", cfg.vad.max_speech_duration);
-    
-    cfg.merge.window = parseInSectionFloat("merge", "window", cfg.merge.window);
-    cfg.merge.max_segments = parseInSectionInt("merge", "max_segments", cfg.merge.max_segments);
-    cfg.merge.max_total_duration = parseInSectionFloat("merge", "max_total_duration", cfg.merge.max_total_duration);
-    cfg.merge.inter_segment_silence = parseInSectionFloat("merge", "inter_segment_silence", cfg.merge.inter_segment_silence);
-    cfg.merge.separator = parseInSectionString("merge", "separator", cfg.merge.separator);
-    
-    cfg.osc.listen.port = parseInSectionInt("listen", "port", cfg.osc.listen.port);
-    cfg.osc.send.port = parseInSectionInt("send", "port", cfg.osc.send.port);
-    cfg.osc.send.ip = parseInSectionString("send", "ip", cfg.osc.send.ip);
-    cfg.osc.send.send_emotion = parseInSectionBool("send", "send_emotion", cfg.osc.send.send_emotion);
-    
-    cfg.network.mode = parseInSectionString("network", "mode", cfg.network.mode);
-    cfg.network.host = parseInSectionString("network", "host", cfg.network.host);
-    cfg.network.port = parseInSectionInt("network", "port", cfg.network.port);
-    
-    cfg.display.max_text_length = parseInSectionInt("display", "max_text_length", cfg.display.max_text_length);
-    cfg.display.show_emotion_icon = parseInSectionBool("display", "show_emotion_icon", cfg.display.show_emotion_icon);
-    cfg.display.chatbox_clear_delay_ms = parseInSectionInt("display", "chatbox_clear_delay_ms", cfg.display.chatbox_clear_delay_ms);
-    
+    const auto vad = section(&root, "vad");
+    field(vad, "vad", "backend", cfg.vad.backend);
+    field(vad, "vad", "model", cfg.vad.model);
+    field(vad, "vad", "fallback_model", cfg.vad.fallback_model);
+    field(vad, "vad", "silence_threshold", cfg.vad.silence_threshold, 0, 1);
+    field(vad, "vad", "speech_threshold", cfg.vad.speech_threshold, 0, 1);
+    field(vad, "vad", "end_silence_duration", cfg.vad.end_silence_duration, 0, 3600);
+    field(vad, "vad", "min_speech_duration", cfg.vad.min_speech_duration, 0, 3600);
+    field(vad, "vad", "max_speech_duration", cfg.vad.max_speech_duration, 0, 3600);
+    const auto merge = section(&root, "merge");
+    field(merge, "merge", "window", cfg.merge.window, 0, 3600);
+    field(merge, "merge", "max_segments", cfg.merge.max_segments, 1);
+    field(merge, "merge", "max_total_duration", cfg.merge.max_total_duration, 0, 3600);
+    field(merge, "merge", "inter_segment_silence", cfg.merge.inter_segment_silence, 0, 3600);
+    field(merge, "merge", "separator", cfg.merge.separator);
+    const auto osc = section(&root, "osc");
+    const auto listen = section(osc, "listen");
+    const auto send = section(osc, "send");
+    field(listen, "osc.listen", "port", cfg.osc.listen.port, 1, 65535);
+    field(send, "osc.send", "port", cfg.osc.send.port, 1, 65535);
+    field(send, "osc.send", "ip", cfg.osc.send.ip);
+    field(send, "osc.send", "send_emotion", cfg.osc.send.send_emotion);
+    const auto network = section(&root, "network");
+    field(network, "network", "mode", cfg.network.mode);
+    field(network, "network", "host", cfg.network.host);
+    field(network, "network", "port", cfg.network.port, 1, 65535);
+    const auto display = section(&root, "display");
+    field(display, "display", "max_text_length", cfg.display.max_text_length, 1);
+    field(display, "display", "show_emotion_icon", cfg.display.show_emotion_icon);
+    field(display, "display", "chatbox_clear_delay_ms", cfg.display.chatbox_clear_delay_ms);
+    if (!error.empty()) return std::unexpected(std::move(error));
     return cfg;
 }
 
+inline ConfigResult tryLoadConfig(const std::string& path) {
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file) return std::unexpected("cannot open " + path);
+    const auto size = file.tellg();
+    if (size < 0 || size > 1024 * 1024) return std::unexpected("invalid config file size");
+    file.seekg(0);
+    std::string contents(static_cast<size_t>(size), '\0');
+    if (!file.read(contents.data(), static_cast<std::streamsize>(size)))
+        return std::unexpected("cannot read " + path);
+    return parseConfig(contents);
 }
+
+inline Config loadConfig(const std::string& path) {
+    return tryLoadConfig(path).value_or(Config{});
+}
+
+} // namespace stt

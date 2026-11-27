@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <string>
 #include <vector>
 #include <cstdint>
@@ -99,6 +100,8 @@ public:
      * Path 2: Generate context binary and introspect with QnnSystemContext_getMetadata.
      * @return true if audit completed (both paths attempted)
      */
+    // Opt in via qnn_ep_options.json: {"encoding_audit":true} in the model directory.
+    // Runs at most once per initialized session.
     bool auditRuntimeEncodings();
 
     /**
@@ -158,7 +161,7 @@ public:
 
 private:
     struct Impl;
-    Impl* m_impl = nullptr;
+    std::unique_ptr<Impl> m_impl;
     bool m_initialized = false;
     std::string m_backendName = "qwen3_asr_qnn";
 };

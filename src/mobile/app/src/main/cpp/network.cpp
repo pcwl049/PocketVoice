@@ -1,7 +1,9 @@
 #include "network.h"
-#include "protocol.h"
+#include "wire_codec.h"
 #include <android/log.h>
-#include <cstring>
+#include <cerrno>
+#include <fcntl.h>
+#include <chrono>
 #include <unistd.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -18,11 +20,10 @@ struct NetworkServer::Impl {
     int serverSocket = -1;
 };
 
-NetworkServer::NetworkServer() : m_impl(new Impl()) {}
+NetworkServer::NetworkServer() : m_impl(std::make_unique<Impl>()) {}
 
 NetworkServer::~NetworkServer() {
     stop();
-    delete m_impl;
 }
 
 bool NetworkServer::start(int port) {
@@ -45,12 +46,14 @@ bool NetworkServer::start(int port) {
     if (bind(m_impl->serverSocket, (sockaddr*)&addr, sizeof(addr)) < 0) {
         LOGE("Failed to bind port %d", port);
         close(m_impl->serverSocket);
+        m_impl->serverSocket = -1;
         return false;
     }
     
     if (listen(m_impl->serverSocket, 1) < 0) {
         LOGE("Failed to listen");
         close(m_impl->serverSocket);
+        m_impl->serverSocket = -1;
         return false;
     }
     
@@ -63,34 +66,20 @@ bool NetworkServer::start(int port) {
 
 void NetworkServer::stop() {
     m_running = false;
-
+    m_responseCv.notify_all();
+    // Accept owns the client-thread handle until it exits. Interrupt both sockets
+    // without closing/reusing their descriptors while a reader can still use them.
+    if (m_impl->serverSocket >= 0) shutdown(m_impl->serverSocket, SHUT_RDWR);
+    {
+        std::lock_guard lock(m_clientMutex);
+        if (m_clientSocket >= 0) shutdown(m_clientSocket, SHUT_RDWR);
+    }
+    if (m_acceptThread.joinable()) m_acceptThread.join();
     if (m_impl->serverSocket >= 0) {
-        shutdown(m_impl->serverSocket, SHUT_RDWR);
         close(m_impl->serverSocket);
         m_impl->serverSocket = -1;
     }
-
-    int clientSocket = -1;
-    {
-        std::lock_guard<std::mutex> lock(m_clientMutex);
-        if (m_clientSocket >= 0) {
-            clientSocket = m_clientSocket;
-            m_clientSocket = -1;
-        }
-    }
-    if (clientSocket >= 0) {
-        shutdown(clientSocket, SHUT_RDWR);
-        close(clientSocket);
-    }
-
-    if (m_clientThread.joinable()) {
-        m_clientThread.join();
-    }
-    
-    if (m_acceptThread.joinable()) {
-        m_acceptThread.join();
-    }
-    
+    if (m_clientThread.joinable()) m_clientThread.join();
     LOGI("Server stopped");
 }
 
@@ -99,11 +88,13 @@ bool NetworkServer::isRunning() const {
 }
 
 void NetworkServer::setAudioCallback(AudioCallback callback) {
-    m_audioCallback = callback;
+    std::lock_guard lock(m_callbackMutex);
+    m_audioCallback = std::move(callback);
 }
 
 void NetworkServer::setErrorCallback(ErrorCallback callback) {
-    m_errorCallback = callback;
+    std::lock_guard lock(m_callbackMutex);
+    m_errorCallback = std::move(callback);
 }
 
 void NetworkServer::acceptThread() {
@@ -130,30 +121,51 @@ void NetworkServer::acceptThread() {
             std::lock_guard<std::mutex> lock(m_clientMutex);
             if (m_clientSocket >= 0) {
                 shutdown(m_clientSocket, SHUT_RDWR);
-                close(m_clientSocket);
-                m_clientSocket = -1;
             }
         }
 
         if (m_clientThread.joinable()) {
+            {
+                std::lock_guard lock(m_responseMutex);
+                m_waitingFinalResponse = false;
+            }
+            m_responseCv.notify_all();
             m_clientThread.join();
         }
 
         {
             std::lock_guard<std::mutex> lock(m_clientMutex);
+            if (!m_running) {
+                close(clientSocket);
+                break;
+            }
+            ++m_connectionGeneration;
             m_clientSocket = clientSocket;
         }
 
+        {
+            std::lock_guard lock(m_responseMutex);
+            m_waitingFinalResponse = false;
+            m_pendingFinalSegmentId = 0;
+        }
         m_clientThread = std::thread(&NetworkServer::clientThread, this, clientSocket);
     }
 }
 
 void NetworkServer::clientThread(int clientSocket) {
-    uint8_t headerBuf[8];
+    uint8_t headerBuf[wire::headerSize];
+    const auto readAll = [&](std::span<uint8_t> out) {
+        while (!out.empty()) {
+            const auto n = recv(clientSocket, out.data(), out.size(), 0);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) return false;
+            out = out.subspan(static_cast<size_t>(n));
+        }
+        return true;
+    };
     
     while (m_running && clientSocket >= 0) {
-        int received = recv(clientSocket, (char*)headerBuf, 8, MSG_WAITALL);
-        if (received <= 0) {
+        if (!readAll(headerBuf)) {
             bool shouldWaitForResponse = false;
             uint32_t pendingSegmentId = 0;
             {
@@ -173,125 +185,57 @@ void NetworkServer::clientThread(int clientSocket) {
             break;
         }
         
-        MessageHeader header;
-        header.magic = (headerBuf[0] << 8) | headerBuf[1];
-        header.type = headerBuf[2];
-        header.flags = headerBuf[3];
-        header.length = (headerBuf[4] << 24) | (headerBuf[5] << 16) | 
-                        (headerBuf[6] << 8) | headerBuf[7];
-        
-        if (header.magic != MAGIC) {
-            LOGE("Invalid magic: 0x%04X", header.magic);
-            continue;
-        }
-        
-        if (header.type == static_cast<uint8_t>(MessageType::Audio)) {
-            std::vector<uint8_t> payload(header.length);
-            received = recv(clientSocket, (char*)payload.data(), header.length, MSG_WAITALL);
-            
-            if (received > 0 && payload.size() >= 6) {
-                AudioData audio;
-                
-                size_t offset = 0;
-                audio.sample_rate = (payload[offset] << 24) | (payload[offset+1] << 16) |
-                                    (payload[offset+2] << 8) | payload[offset+3];
-                offset += 4;
-                
-                audio.channels = (payload[offset] << 8) | payload[offset+1];
-                offset += 2;
-                
-                size_t sampleBytes = payload.size() - offset;
-                if (header.flags & FLAG_HAS_SEGMENT_ID) {
-                    if (sampleBytes < 4) {
-                        LOGE("Audio payload missing segment id");
-                        continue;
-                    }
-                    sampleBytes -= 4;
-                    const size_t idOffset = offset + sampleBytes;
-                    audio.segment_id = (payload[idOffset] << 24) | (payload[idOffset+1] << 16) |
-                                       (payload[idOffset+2] << 8) | payload[idOffset+3];
-                }
-
-                size_t numSamples = sampleBytes / sizeof(float);
-                audio.samples.resize(numSamples);
-                memcpy(audio.samples.data(), payload.data() + offset, numSamples * sizeof(float));
-                
-                audio.is_final = header.flags & FLAG_FINAL;
-                if (audio.is_final) {
-                    markPendingFinalSegment(audio.segment_id);
-                }
-                
-                if (m_audioCallback) {
-                    m_audioCallback(audio);
-                }
-            }
-        }
+        const auto header = wire::decodeHeader(wire::asBytes(headerBuf));
+        if (!header || header->type == static_cast<uint8_t>(MessageType::Text)) break;
+        std::vector<uint8_t> payload(header->length);
+        if (!readAll(payload)) break;
+        if (header->type != static_cast<uint8_t>(MessageType::Audio)) continue;
+        auto message = wire::decodeAudio(*header, wire::asBytes(payload));
+        if (!message) break;
+        AudioData audio{std::move(message->samples), message->sample_rate, message->channels,
+                        message->segment_id, message->isFinal(), message->isCancel()};
+        if (audio.is_final) markPendingFinalSegment(audio.segment_id);
+        AudioCallback callback;
+        { std::lock_guard lock(m_callbackMutex); callback = m_audioCallback; }
+        if (callback) callback(std::move(audio));
     }
-    
+
     closeClientIfCurrent(clientSocket);
 }
 
 bool NetworkServer::sendText(const std::string& text, const std::string& emotion, const std::string& event, uint32_t segmentId) {
-    std::lock_guard<std::mutex> lock(m_clientMutex);
-    if (m_clientSocket < 0) return false;
-    
-    std::vector<uint8_t> buffer;
-    
-    uint32_t textLen = text.size();
-    buffer.push_back((textLen >> 24) & 0xFF);
-    buffer.push_back((textLen >> 16) & 0xFF);
-    buffer.push_back((textLen >> 8) & 0xFF);
-    buffer.push_back(textLen & 0xFF);
-    
-    buffer.insert(buffer.end(), text.begin(), text.end());
-    
-    uint8_t emotionCode = 0;
-    if (emotion == "HAPPY" || emotion == "<|HAPPY|>") emotionCode = 1;
-    else if (emotion == "SAD" || emotion == "<|SAD|>") emotionCode = 2;
-    else if (emotion == "ANGRY" || emotion == "<|ANGRY|>") emotionCode = 3;
-    else if (emotion == "FEAR" || emotion == "<|FEAR|>") emotionCode = 4;
-    else if (emotion == "SURPRISE" || emotion == "<|SURPRISE|>") emotionCode = 5;
-    else if (emotion == "DISGUST" || emotion == "<|DISGUST|>") emotionCode = 6;
-    else if (emotion == "NEUTRAL" || emotion == "<|NEUTRAL|>") emotionCode = 7;
-    buffer.push_back(emotionCode);
-    
-    uint8_t eventCode = 0;
-    if (event == "Speech" || event == "<|Speech|>") eventCode = 1;
-    else if (event == "Music" || event == "<|Music|>") eventCode = 2;
-    else if (event == "Noise" || event == "<|Noise|>") eventCode = 3;
-    buffer.push_back(eventCode);
-
-    buffer.push_back((segmentId >> 24) & 0xFF);
-    buffer.push_back((segmentId >> 16) & 0xFF);
-    buffer.push_back((segmentId >> 8) & 0xFF);
-    buffer.push_back(segmentId & 0xFF);
-    
-    MessageHeader header;
-    header.magic = MAGIC;
-    header.type = static_cast<uint8_t>(MessageType::Text);
-    header.flags = 0;
-    if (!emotion.empty()) header.flags |= 0x01;
-    if (!event.empty()) header.flags |= 0x02;
-    header.flags |= FLAG_HAS_SEGMENT_ID;
-    header.length = buffer.size();
-    
-    std::vector<uint8_t> packet;
-    packet.push_back(header.magic >> 8);
-    packet.push_back(header.magic & 0xFF);
-    packet.push_back(header.type);
-    packet.push_back(header.flags);
-    packet.push_back((header.length >> 24) & 0xFF);
-    packet.push_back((header.length >> 16) & 0xFF);
-    packet.push_back((header.length >> 8) & 0xFF);
-    packet.push_back(header.length & 0xFF);
-    
-    packet.insert(packet.end(), buffer.begin(), buffer.end());
-    
-    int sent = send(m_clientSocket, (const char*)packet.data(), packet.size(), 0);
-    if (sent == (int)packet.size()) {
-        notifySegmentSent(segmentId);
+    auto eventCode = AudioEvent::Unknown;
+    if (event == "Speech" || event == "<|Speech|>") eventCode = AudioEvent::Speech;
+    else if (event == "Music" || event == "<|Music|>") eventCode = AudioEvent::Music;
+    else if (event == "Noise" || event == "<|Noise|>") eventCode = AudioEvent::Noise;
+    const uint8_t flags = FLAG_HAS_SEGMENT_ID | (emotion.empty() ? 0 : 1) | (event.empty() ? 0 : 2);
+    auto packet = wire::encodeText(text, parseEmotion(emotion), eventCode, flags, segmentId);
+    if (!packet) return false;
+    // Do not hold the ownership mutex inside send(): shutdown on stop/reconnect
+    // must be able to wake a blocked writer. Pin the socket with a private fd.
+    std::lock_guard sendLock(m_sendMutex);
+    struct PinnedFd {
+        int fd = -1;
+        ~PinnedFd() { if (fd >= 0) close(fd); }
+    } socket;
+    uint64_t generation;
+    {
+        std::lock_guard lock(m_clientMutex);
+        if (m_clientSocket < 0) return false;
+        generation = m_connectionGeneration;
+        socket.fd = fcntl(m_clientSocket, F_DUPFD_CLOEXEC, 0);
     }
-    return sent == (int)packet.size();
+    if (socket.fd < 0) return false;
+    std::span<const uint8_t> remaining{*packet};
+    while (!remaining.empty()) {
+        const auto n = send(socket.fd, remaining.data(), remaining.size(), MSG_NOSIGNAL);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) { shutdown(socket.fd, SHUT_RDWR); return false; }
+        remaining = remaining.subspan(static_cast<size_t>(n));
+    }
+    std::lock_guard lock(m_clientMutex);
+    if (generation == m_connectionGeneration) notifySegmentSent(segmentId);
+    return true;
 }
 
 void NetworkServer::closeClientIfCurrent(int clientSocket) {

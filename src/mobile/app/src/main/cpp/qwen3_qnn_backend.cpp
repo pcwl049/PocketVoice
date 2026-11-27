@@ -17,6 +17,7 @@
 #include "onnxruntime_cxx_api.h"
 
 // QNN headers - real C API from QAIRT SDK
+#include "qnn_common_helpers.h"
 #include "QnnInterface.h"
 #include "QnnTypes.h"
 #include "QnnBackend.h"
@@ -106,7 +107,7 @@ static void qnnLogCallback(const char* fmt, QnnLog_Level_t level, uint64_t times
     }
 }
 
-struct Qwen3QnnBackend::Impl {
+struct Qwen3QnnBackend::Impl : qnn::TensorOps {
     // Library handles
     void* qnnHtpLib = nullptr;
     void* qnnSystemLib = nullptr;
@@ -114,11 +115,13 @@ struct Qwen3QnnBackend::Impl {
 
     // QNN interface (function pointers)
     const QnnInterface_t* qnnInterfaceHandle = nullptr;
-    QNN_INTERFACE_VER_TYPE qnnInterface;  // the actual function pointer table
+    QNN_INTERFACE_VER_TYPE qnnInterface{};  // the actual function pointer table
 
     // QNN System interface
-    const QnnSystemInterface_t* qnnSystemInterfaceHandle = nullptr;
-    QNN_SYSTEM_INTERFACE_VER_TYPE qnnSystemInterface;
+    std::string qnnLibDir;
+    bool auditEnabled = false;
+    bool auditDone = false;
+    QNN_SYSTEM_INTERFACE_VER_TYPE qnnSystemInterface{};
 
     // composeGraphs from model.so
     ComposeGraphsFnHandleType_t composeGraphsFn = nullptr;
@@ -244,10 +247,6 @@ struct Qwen3QnnBackend::Impl {
     }
 
     // Get tensor name (handles versioned Qnn_Tensor_t)
-    static const char* tensorName(const Qnn_Tensor_t& t) {
-        if (t.version == QNN_TENSOR_VERSION_2) return t.v2.name;
-        return t.v1.name;
-    }
     static uint32_t tensorId(const Qnn_Tensor_t& t) {
         if (t.version == QNN_TENSOR_VERSION_2) return t.v2.id;
         return t.v1.id;
@@ -255,22 +254,6 @@ struct Qwen3QnnBackend::Impl {
     static Qnn_TensorType_t tensorType(const Qnn_Tensor_t& t) {
         if (t.version == QNN_TENSOR_VERSION_2) return t.v2.type;
         return t.v1.type;
-    }
-    static Qnn_DataType_t tensorDataType(const Qnn_Tensor_t& t) {
-        if (t.version == QNN_TENSOR_VERSION_2) return t.v2.dataType;
-        return t.v1.dataType;
-    }
-    static uint32_t tensorRank(const Qnn_Tensor_t& t) {
-        if (t.version == QNN_TENSOR_VERSION_2) return t.v2.rank;
-        return t.v1.rank;
-    }
-    static uint32_t* tensorDims(const Qnn_Tensor_t& t) {
-        if (t.version == QNN_TENSOR_VERSION_2) return t.v2.dimensions;
-        return t.v1.dimensions;
-    }
-    static const Qnn_QuantizeParams_t& tensorQuantParams(const Qnn_Tensor_t& t) {
-        if (t.version == QNN_TENSOR_VERSION_2) return t.v2.quantizeParams;
-        return t.v1.quantizeParams;
     }
 
     static void logTensorEncoding(const char* tag, const Qnn_Tensor_t& t) {
@@ -347,38 +330,7 @@ struct Qwen3QnnBackend::Impl {
         }
     }
 
-    static size_t tensorElementCount(const Qnn_Tensor_t& t) {
-        size_t count = 1;
-        const uint32_t rank = tensorRank(t);
-        uint32_t* dims = tensorDims(t);
-        for (uint32_t i = 0; i < rank; ++i) {
-            count *= static_cast<size_t>(dims[i]);
-        }
-        return count;
-    }
 
-    static size_t tensorElementSize(const Qnn_Tensor_t& t) {
-        switch (tensorDataType(t)) {
-            case QNN_DATATYPE_FLOAT_32:
-            case QNN_DATATYPE_INT_32:
-            case QNN_DATATYPE_UINT_32:
-                return 4;
-            case QNN_DATATYPE_FLOAT_16:
-            case QNN_DATATYPE_UFIXED_POINT_16:
-            case QNN_DATATYPE_SFIXED_POINT_16:
-            case QNN_DATATYPE_UINT_16:
-            case QNN_DATATYPE_INT_16:
-                return 2;
-            case QNN_DATATYPE_UFIXED_POINT_8:
-            case QNN_DATATYPE_SFIXED_POINT_8:
-            case QNN_DATATYPE_UINT_8:
-            case QNN_DATATYPE_INT_8:
-            case QNN_DATATYPE_BOOL_8:
-                return 1;
-            default:
-                return sizeof(float);
-        }
-    }
 
     static float dequantizeValue(uint16_t raw, const Qnn_QuantizeParams_t& params) {
         if (params.encodingDefinition == QNN_DEFINITION_DEFINED &&
@@ -772,15 +724,18 @@ static std::vector<const char*> ToNamePtrs(const std::vector<std::string>& names
     return out;
 }
 
-Qwen3QnnBackend::Qwen3QnnBackend() : m_impl(new Impl()) {}
+Qwen3QnnBackend::Qwen3QnnBackend() : m_impl(std::make_unique<Impl>()) {}
 
 Qwen3QnnBackend::~Qwen3QnnBackend() {
     release();
-    delete m_impl;
 }
 
 bool Qwen3QnnBackend::init(const std::string& modelDir, const std::string& qnnLibDir) {
     using Clock = std::chrono::steady_clock;
+    release();
+    m_impl->qnnLibDir = qnnLibDir;
+    m_impl->auditEnabled = qnn::Options::read(modelDir).audit;
+    m_impl->auditDone = false;
     LOGI("=== Qwen3 QNN Backend Init ===");
     LOGI("Model dir: %s", modelDir.c_str());
     LOGI("QNN lib dir: %s", qnnLibDir.c_str());
@@ -865,7 +820,8 @@ bool Qwen3QnnBackend::init(const std::string& modelDir, const std::string& qnnLi
     }
 
     // Use the first provider
-    m_impl->qnnInterfaceHandle = providerList[0];
+    m_impl->qnnInterfaceHandle = qnn::provider(providerList, numProviders);
+    if (!m_impl->qnnInterfaceHandle) { release(); return false; }
     m_impl->qnnInterface = m_impl->qnnInterfaceHandle->QNN_INTERFACE_VER_NAME;
 
     LOGI("QNN interface obtained: backend=%u, provider=%s",
@@ -889,33 +845,6 @@ bool Qwen3QnnBackend::init(const std::string& modelDir, const std::string& qnnLi
         return false;
     }
     LOGI("All critical QNN function pointers verified");
-
-    // ============================================================
-    // Step 3: Load QNN System library
-    // ============================================================
-    std::string qnnSystemPath = qnnLibDir + "/libQnnSystem.so";
-    m_impl->qnnSystemLib = dlopen(qnnSystemPath.c_str(), RTLD_NOW | RTLD_GLOBAL);
-    if (!m_impl->qnnSystemLib) {
-        LOGW("Failed to load libQnnSystem.so: %s (non-fatal)", dlerror());
-    } else {
-        typedef Qnn_ErrorHandle_t (*QnnSystemInterface_getProvidersFn_t)(
-            const QnnSystemInterface_t*** providerList, uint32_t* numProviders);
-
-        auto getSystemProviders = (QnnSystemInterface_getProvidersFn_t)dlsym(
-            m_impl->qnnSystemLib, "QnnSystemInterface_getProviders");
-        if (getSystemProviders) {
-            const QnnSystemInterface_t** sysProviderList = nullptr;
-            uint32_t sysNumProviders = 0;
-            err = getSystemProviders(&sysProviderList, &sysNumProviders);
-            if (err == QNN_SUCCESS && sysNumProviders > 0 && sysProviderList) {
-                m_impl->qnnSystemInterfaceHandle = sysProviderList[0];
-                m_impl->qnnSystemInterface = m_impl->qnnSystemInterfaceHandle->QNN_SYSTEM_INTERFACE_VER_NAME;
-                LOGI("QNN System interface obtained");
-            } else {
-                LOGW("QnnSystemInterface_getProviders failed: err=%lu", (unsigned long)err);
-            }
-        }
-    }
 
     // ============================================================
     // Step 4: Initialize QNN logging
@@ -998,6 +927,9 @@ bool Qwen3QnnBackend::init(const std::string& modelDir, const std::string& qnnLi
     }
 
     // ============================================================
+    if (!m_impl->freeGraphInfoFn || !m_impl->qnnInterface.graphFinalize) {
+        LOGE("required graph finalize/free functions missing"); release(); return false;
+    }
     // Step 9: Compose graphs from decoder model
     // ============================================================
     LOGI("composeGraphs begin");
@@ -1035,7 +967,12 @@ bool Qwen3QnnBackend::init(const std::string& modelDir, const std::string& qnnLi
     // ============================================================
     for (uint32_t g = 0; g < m_impl->graphsCount; g++) {
         auto* gi = m_impl->graphsInfo[g];
-        if (!gi || !gi->graph) continue;
+        if (!gi || !gi->graph ||
+            !Impl::validTensors(gi->inputTensors, gi->numInputTensors) ||
+            !Impl::validTensors(gi->outputTensors, gi->numOutputTensors)) {
+            LOGE("invalid decoder graph or tensor metadata");
+            release(); return false;
+        }
 
         LOGI("graphFinalize begin: index=%u name=%s", g, gi->graphName ? gi->graphName : "?");
         const auto finalizeStart = Clock::now();
@@ -1103,8 +1040,7 @@ bool Qwen3QnnBackend::init(const std::string& modelDir, const std::string& qnnLi
 
     m_initialized = true;
 
-    LOGI("Running Gate A: Runtime Encoding Audit");
-    auditRuntimeEncodings();
+    if (m_impl->auditEnabled) auditRuntimeEncodings();
 
     LOGI("Running Gate C2: Cache Buffer Connectivity Probe");
     runCacheBufferProbe();
@@ -1301,12 +1237,7 @@ bool Qwen3QnnBackend::decodeStep(int inputToken, const float* audioFeatures,
         outputs[i] = gi->outputTensors[i];
 
         // Calculate buffer size from dimensions
-        uint32_t rank = Impl::tensorRank(outputs[i]);
-        uint32_t* dims = Impl::tensorDims(outputs[i]);
-        uint64_t elemCount = 1;
-        for (uint32_t d = 0; d < rank; d++) {
-            elemCount *= dims[d];
-        }
+        const size_t elemCount = Impl::tensorElementCount(outputs[i]);
         const uint64_t bufSize = elemCount * Impl::tensorElementSize(outputs[i]);
 
         outputBuffers[i].resize(bufSize, 0);
@@ -1762,6 +1693,8 @@ bool Qwen3QnnBackend::auditRuntimeEncodings() {
         return false;
     }
 
+    if (!m_impl->auditEnabled || m_impl->auditDone) return true;
+    m_impl->auditDone = true;
     LOGI("=== Gate A: Runtime Encoding Audit ===");
 
     auto* gi = m_impl->graphsInfo[0];
@@ -1839,13 +1772,15 @@ bool Qwen3QnnBackend::auditRuntimeEncodings() {
 
     bool path2Ok = false;
 
-    if (!m_impl->qnnInterface.contextGetBinarySize) {
+    if (!qnn::loadSystem(m_impl->qnnLibDir, m_impl->qnnSystemLib, m_impl->qnnSystemInterface)) {
+        LOGW("[Path2] System library unavailable");
+    } else if (!m_impl->qnnInterface.contextGetBinarySize) {
         LOGW("[Path2] contextGetBinarySize function pointer is null, skipping Path 2");
     } else {
         Qnn_ContextBinarySize_t binarySize = 0;
         Qnn_ErrorHandle_t err = m_impl->qnnInterface.contextGetBinarySize(
             m_impl->contextHandle, &binarySize);
-        if (err != QNN_SUCCESS || binarySize == 0) {
+        if (err != QNN_SUCCESS || binarySize == 0 || binarySize > (512ull << 20)) {
             LOGE("[Path2] contextGetBinarySize failed: err=%lu size=%lu",
                  static_cast<unsigned long>(err), static_cast<unsigned long>(binarySize));
         } else {
@@ -1862,7 +1797,7 @@ bool Qwen3QnnBackend::auditRuntimeEncodings() {
                     binaryBuffer.data(),
                     binarySize,
                     &writtenSize);
-                if (err != QNN_SUCCESS || writtenSize == 0) {
+                if (err != QNN_SUCCESS || writtenSize == 0 || writtenSize > binarySize) {
                     LOGE("[Path2] contextGetBinary failed: err=%lu written=%lu",
                          static_cast<unsigned long>(err),
                          static_cast<unsigned long>(writtenSize));
@@ -2206,7 +2141,9 @@ void Qwen3QnnBackend::dumpDiagRecords() const {
 
 void Qwen3QnnBackend::release() {
     if (m_impl) {
-        m_impl->resetCache();
+        m_impl->fullKeyCache.clear();
+        m_impl->fullValueCache.clear();
+        m_impl->diagRecords.clear();
         m_impl->release();
 
         // Close libraries
@@ -2223,6 +2160,8 @@ void Qwen3QnnBackend::release() {
             m_impl->qnnHtpLib = nullptr;
         }
     }
+    m_impl->qnnInterface = {};
+    m_impl->qnnSystemInterface = {};
     m_initialized = false;
     LOGI("Qwen3 QNN backend released");
 }

@@ -6,6 +6,7 @@
 #include <chrono>
 #include <mutex>
 #include <cstdlib>
+#include <utility>
 #include <sstream>
 #include "stt_engine.h"
 #include "network.h"
@@ -34,6 +35,7 @@ static std::atomic<bool> g_recognitionCacheEnabled{false};
 static bool isCpuFallbackBackend(const std::string& backendName) {
     return backendName == "zipformer_ctc"
         || backendName == "paraformer"
+        || backendName == "sensevoice_cpu"
         || backendName == "qwen3_asr_cpu"
         || backendName == "paraformer_xnnpack"
         || backendName == "paraformer_cpu"
@@ -42,7 +44,11 @@ static bool isCpuFallbackBackend(const std::string& backendName) {
 }
 
 static void recognizeOneAudio(stt::SttEngine& engine, stt::NetworkServer& server, const stt::AudioData& audio) {
-    float duration = (float)audio.samples.size() / audio.sample_rate;
+    if (audio.sample_rate != 16000 || audio.channels != 1) {
+        LOGE("Unsupported audio: %u Hz, %u channels", audio.sample_rate, audio.channels);
+        return;
+    }
+    const float duration = static_cast<float>(audio.samples.size()) / audio.sample_rate;
     LOGI("Audio cb: %.2f sec, %zu samples, segment=%u", duration, audio.samples.size(), audio.segment_id);
 
     if (duration < 0.3f) {
@@ -62,12 +68,13 @@ static void recognizeOneAudio(stt::SttEngine& engine, stt::NetworkServer& server
     }
 
     auto recognizeStart = std::chrono::steady_clock::now();
-    auto result = engine.recognize(audio.samples.data(), audio.samples.size());
+    auto outcome = engine.recognize(audio.samples);
     auto recognizeMs = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - recognizeStart
     ).count();
 
-    if (result.success) {
+    if (outcome) {
+        auto& result = *outcome;
         auto postprocessed = stt::postprocessRecognizedText(result.text);
         if (postprocessed.text != result.text) {
             std::ostringstream rules;
@@ -76,7 +83,7 @@ static void recognizeOneAudio(stt::SttEngine& engine, stt::NetworkServer& server
                 rules << postprocessed.appliedRules[i];
             }
             LOGI("Postprocess: \"%s\" -> \"%s\" rules=%s", result.text.c_str(), postprocessed.text.c_str(), rules.str().c_str());
-            result.text = postprocessed.text;
+            result.text = std::move(postprocessed.text);
         }
 
         g_runtimeState.recordRecognition(
@@ -93,7 +100,13 @@ static void recognizeOneAudio(stt::SttEngine& engine, stt::NetworkServer& server
             LOGI("  Empty text, not sending");
         }
     } else {
-        LOGI("Recognize failed in %lld ms", (long long)recognizeMs);
+        const char* reason = "backend failure";
+        switch (outcome.error()) {
+            case stt::RecognitionError::InvalidAudio: reason = "invalid audio"; break;
+            case stt::RecognitionError::NotInitialized: reason = "engine not initialized"; break;
+            case stt::RecognitionError::BackendFailure: break;
+        }
+        LOGE("Recognize failed in %lld ms: %s", static_cast<long long>(recognizeMs), reason);
     }
 }
 
@@ -201,17 +214,9 @@ static void runEngine() {
 
     stt::NetworkServer server;
     stt::AudioJobQueue audioQueue(1);
-    std::thread recognizerWorker([&]() {
-        stt::AudioData audio;
-        while (audioQueue.waitPop(audio)) {
-            recognizeOneAudio(engine, server, audio);
-        }
-        LOGI("Recognizer worker stopped");
-    });
-
-    server.setAudioCallback([&audioQueue](const stt::AudioData& audio) {
-        if (!audioQueue.tryPush(audio)) {
-            float duration = (float)audio.samples.size() / audio.sample_rate;
+    server.setAudioCallback([&audioQueue](stt::AudioData audio) {
+        if (!audioQueue.tryPush(std::move(audio))) {
+            const float duration = audio.sample_rate ? static_cast<float>(audio.samples.size()) / audio.sample_rate : 0.0f;
             LOGI("Audio queue full, dropping %.2f sec, %zu samples, segment=%u", duration, audio.samples.size(), audio.segment_id);
         }
     });
@@ -223,6 +228,14 @@ static void runEngine() {
         g_starting = false;
         return;
     }
+
+    std::thread recognizerWorker([&]() {
+        stt::AudioData audio;
+        while (audioQueue.waitPop(audio)) {
+            recognizeOneAudio(engine, server, audio);
+        }
+        LOGI("Recognizer worker stopped");
+    });
 
     LOGI("Server listening on port 27000");
     g_starting = false;

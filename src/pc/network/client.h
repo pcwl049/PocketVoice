@@ -4,7 +4,9 @@
 #include <functional>
 #include <thread>
 #include <atomic>
-#include <vector>
+#include <cstdint>
+#include <memory>
+#include <mutex>
 
 namespace stt {
 
@@ -13,7 +15,7 @@ struct TextResult {
     std::string emotion;
     std::string event;
     uint32_t segment_id = 0;
-    bool success;
+    bool success = false;
 };
 
 class NetworkClient {
@@ -37,7 +39,9 @@ private:
     bool sendBytes(const uint8_t* data, size_t len);
     
     struct Impl;
-    Impl* m_impl = nullptr;
+    std::unique_ptr<Impl> m_impl;
+    std::mutex m_callbackMutex;
+    std::mutex m_sendMutex;
     
     std::atomic<bool> m_running{false};
     std::atomic<bool> m_connected{false};

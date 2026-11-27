@@ -10,6 +10,7 @@
 
 #include "firered_ctc_qnn_backend.h"
 
+#include "firered_ctc_common.h"
 #include <android/log.h>
 #include <chrono>
 #include <cstring>
@@ -75,79 +76,14 @@ static QnnEpTuning loadEpTuning(const std::string& modelPath) {
     return tun;
 }
 
-struct TokenTable {
-    std::vector<std::string> id2sym;
-    bool load(const std::string& path) {
-        std::ifstream is(path);
-        if (!is.is_open()) {
-            LOGE("cannot open tokens: %s", path.c_str());
-            return false;
-        }
-        // "<token> <id>" per line; token may not contain spaces.
-        std::string line;
-        int maxId = -1;
-        std::vector<std::pair<int, std::string>> entries;
-        while (std::getline(is, line)) {
-            // Trim trailing \r
-            if (!line.empty() && line.back() == '\r') line.pop_back();
-            std::istringstream iss(line);
-            std::string sym;
-            int id = -1;
-            if (!(iss >> sym)) continue;
-            if (iss.eof()) {
-                id = std::atoi(sym.c_str());
-                sym = " ";
-            } else {
-                iss >> id;
-            }
-            maxId = std::max(maxId, id);
-            entries.emplace_back(id, sym);
-        }
-        id2sym.assign(static_cast<size_t>(maxId) + 1, "<err>");
-        for (auto& e : entries) id2sym[static_cast<size_t>(e.first)] = e.second;
-        return !id2sym.empty();
-    }
-
-    const std::string& at(int id) const {
-        if (id < 0 || static_cast<size_t>(id) >= id2sym.size()) {
-            static const std::string kErr = "<oob>";
-            return kErr;
-        }
-        return id2sym[static_cast<size_t>(id)];
-    }
-};
-
 }  // namespace
-
-// Shared between the ORT logging sink and init(): ORT's QNN EP silently falls
-// back to CPU when device/backend setup fails (GetCapability returns an empty
-// result instead of throwing), so we must watch the log for the failure marker.
-struct FireRedQnnEpStatus {
-    bool setupFailed = false;
-};
-
-// ORT logging sink: forwards warnings/errors to logcat and flags silent QNN
-// EP failures. GetAvailableProviders() only lists what the build was compiled
-// with, so it cannot tell whether HTP actually initialized.
-static void FireRedOrtLogSink(void* param, OrtLoggingLevel severity, const char* /*category*/,
-                              const char* /*logid*/, const char* /*code_location*/, const char* message) {
-    if (message == nullptr) return;
-    if (severity == ORT_LOGGING_LEVEL_ERROR || severity == ORT_LOGGING_LEVEL_WARNING
-        || severity == ORT_LOGGING_LEVEL_INFO) {
-        LOGI("ORT: %s", message);
-        if (param != nullptr && strstr(message, "QNN SetupBackend failed") != nullptr) {
-            static_cast<FireRedQnnEpStatus*>(param)->setupFailed = true;
-        }
-    }
-}
 
 struct FireRedCtcQnnBackend::Impl {
     Ort::Env env{nullptr};
     Ort::SessionOptions opts{nullptr};
-    Ort::Session* session = nullptr;
+    std::unique_ptr<Ort::Session> session;
     bool qnn = false;
-    FireRedQnnEpStatus epStatus;
-    TokenTable tokens;
+    std::vector<std::string> tokens;
     std::vector<float> cmvnMean;
     std::vector<float> cmvnInv;
     int decodeMs = 0;
@@ -160,13 +96,9 @@ struct FireRedCtcQnnBackend::Impl {
     std::string outLen = "log_probs_len";
 };
 
-FireRedCtcQnnBackend::FireRedCtcQnnBackend() : m_impl(new Impl) {}
+FireRedCtcQnnBackend::FireRedCtcQnnBackend() : m_impl(std::make_unique<Impl>()) {}
 
 FireRedCtcQnnBackend::~FireRedCtcQnnBackend() { release(); }
-
-static void trimTrailingEOF(std::string& s) {
-    while (!s.empty() && (s.back() == '\r' || s.back() == '\n')) s.pop_back();
-}
 
 bool FireRedCtcQnnBackend::init(const std::string& modelPath,
                                 const std::string& tokensPath,
@@ -175,59 +107,61 @@ bool FireRedCtcQnnBackend::init(const std::string& modelPath,
     release();
     Impl& im = *m_impl;
 
-    if (!im.tokens.load(tokensPath)) {
+    if (!firered::loadTokens(tokensPath, im.tokens)) {
         LOGE("token table load failed");
         return false;
     }
-    LOGI("tokens loaded: %zu entries", im.tokens.id2sym.size());
+    LOGI("tokens loaded: %zu entries", im.tokens.size());
 
-    im.env = Ort::Env{ORT_LOGGING_LEVEL_WARNING, "fire_red_ctc_qnn", &FireRedOrtLogSink, &im.epStatus};
+    im.env = Ort::Env{ORT_LOGGING_LEVEL_WARNING, "fire_red_ctc_qnn"};
     im.opts = Ort::SessionOptions{};
     im.opts.SetIntraOpNumThreads(2);
     im.opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_EXTENDED);
 
     // Optional session config used by qwen3/paraformer pipelines; keep defaults.
 
-    if (useHtp) {
-        // Try QNN HTP first; if unavailable, path is dropped automatically and
-        // session creation proceeds with the remaining (CPU) providers.
-        std::string backendPath = qnnLibDir.empty()
-            ? "libQnnHtp.so"
-            : (qnnLibDir + "/libQnnHtp.so");
-        std::unordered_map<std::string, std::string> qnnOpts;
-        qnnOpts["backend_path"] = backendPath;
-        qnnOpts["device_id"] = "0";
-        const QnnEpTuning tun = loadEpTuning(modelPath);
-        qnnOpts["htp_performance_mode"] =
-            tun.perfMode.empty() ? std::string("burst") : tun.perfMode;
-        if (tun.vtcmMb > 0) qnnOpts["vtcm_mb"] = std::to_string(tun.vtcmMb);
-        if (tun.rpcControlLatency > 0) qnnOpts["rpc_control_latency"] = std::to_string(tun.rpcControlLatency);
-        if (tun.rpcPollingTime > 0) qnnOpts["rpc_polling_time"] = std::to_string(tun.rpcPollingTime);
-        // SM8735: explicit soc_model + htp_arch are required by the QAIRT 2.32
-        // deviceCreate path (matching what the sherpa QNN backend passes).
-        // Read from the model dir overrides if present, else default to 85/v73.
-        {
-            std::string dir = modelPath;
-            size_t slash = dir.find_last_of("/\\");
-            if (slash != std::string::npos) dir = dir.substr(0, slash);
-            std::string dspArch = readModelArchFile(dir, "v73");
-            int socId = readModelIntFile(dir, "qnn_soc_id.txt", 85);
-            qnnOpts["soc_model"] = std::to_string(socId);
-            qnnOpts["htp_arch"] = dspArch.substr(1);  // "v73" -> "73"
-            LOGI("QNN EP soc_model=%s htp_arch=%s", qnnOpts["soc_model"].c_str(),
-                 qnnOpts["htp_arch"].c_str());
-        }
-        im.opts.AppendExecutionProvider("QNN", qnnOpts);
-        LOGI("QNN EP appended backend_path=%s mode=%s", backendPath.c_str(),
-             qnnOpts["htp_performance_mode"].c_str());
-    } else {
-        LOGI("CPU-only mode (no QNN EP)");
-    }
-
-    bool qnnSessionOk = false;
+    bool epSessionCreated = false;
     try {
-        im.session = new Ort::Session(im.env, modelPath.c_str(), im.opts);
-        qnnSessionOk = true;
+        if (useHtp) {
+            // Try QNN HTP first; if unavailable, path is dropped automatically and
+            // session creation proceeds with the remaining (CPU) providers.
+            std::string backendPath = qnnLibDir.empty()
+                ? "libQnnHtp.so"
+                : (qnnLibDir + "/libQnnHtp.so");
+            std::unordered_map<std::string, std::string> qnnOpts;
+            qnnOpts["backend_path"] = backendPath;
+            qnnOpts["device_id"] = "0";
+            const QnnEpTuning tun = loadEpTuning(modelPath);
+            qnnOpts["htp_performance_mode"] =
+                tun.perfMode.empty() ? std::string("burst") : tun.perfMode;
+            if (tun.vtcmMb > 0) qnnOpts["vtcm_mb"] = std::to_string(tun.vtcmMb);
+            if (tun.rpcControlLatency > 0) qnnOpts["rpc_control_latency"] = std::to_string(tun.rpcControlLatency);
+            if (tun.rpcPollingTime > 0) qnnOpts["rpc_polling_time"] = std::to_string(tun.rpcPollingTime);
+            // SM8735: explicit soc_model + htp_arch are required by the QAIRT 2.32
+            // deviceCreate path (matching what the sherpa QNN backend passes).
+            // Read from the model dir overrides if present, else default to 85/v73.
+            {
+                std::string dir = modelPath;
+                size_t slash = dir.find_last_of("/\\");
+                if (slash != std::string::npos) dir = dir.substr(0, slash);
+                std::string dspArch = readModelArchFile(dir, "v73");
+                int socId = readModelIntFile(dir, "qnn_soc_id.txt", 85);
+                qnnOpts["soc_model"] = std::to_string(socId);
+                qnnOpts["htp_arch"] = dspArch.substr(1);  // "v73" -> "73"
+                LOGI("QNN EP soc_model=%s htp_arch=%s", qnnOpts["soc_model"].c_str(),
+                     qnnOpts["htp_arch"].c_str());
+            }
+#if ORT_API_VERSION >= 24
+            im.opts.AddConfigEntry("session.record_ep_graph_assignment_info", "1");
+#endif
+            im.opts.AppendExecutionProvider("QNN", qnnOpts);
+            LOGI("QNN EP appended backend_path=%s mode=%s", backendPath.c_str(),
+                 qnnOpts["htp_performance_mode"].c_str());
+        } else {
+            LOGI("CPU-only mode (no QNN EP)");
+        }
+        im.session = std::make_unique<Ort::Session>(im.env, modelPath.c_str(), im.opts);
+        epSessionCreated = useHtp;
     } catch (const Ort::Exception& e) {
         if (useHtp) {
             // Retry without QNN — ephemeral device state must not block ASR.
@@ -236,7 +170,7 @@ bool FireRedCtcQnnBackend::init(const std::string& modelPath,
             im.opts.SetIntraOpNumThreads(2);
             im.opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_EXTENDED);
             try {
-                im.session = new Ort::Session(im.env, modelPath.c_str(), im.opts);
+                im.session = std::make_unique<Ort::Session>(im.env, modelPath.c_str(), im.opts);
             } catch (const Ort::Exception& e2) {
                 LOGE("CPU session also failed: %s", e2.what());
                 im.session = nullptr;
@@ -248,15 +182,28 @@ bool FireRedCtcQnnBackend::init(const std::string& modelPath,
         }
     }
 
-    // HTP is only "in use" when the QNN session was created without a fallback
-    // AND the ORT log sink saw no "QNN SetupBackend failed" marker (the QNN EP
-    // silently falls back to CPU in that case). GetAvailableProviders() only
-    // reflects what the ORT build was compiled with and must not be used here.
-    im.qnn = useHtp && qnnSessionOk && !im.epStatus.setupFailed;
-    if (useHtp && !im.qnn) {
-        LOGE("HTP unavailable (qnnSessionOk=%d qnnSetupFailed=%d); running on CPU",
-             static_cast<int>(qnnSessionOk), static_cast<int>(im.epStatus.setupFailed));
+    // ORT permits partial or total CPU fallback. Session creation and provider
+    // availability alone are not proof of graph placement.
+    im.qnn = false;
+    bool cpuOnly = !epSessionCreated;
+#if ORT_API_VERSION >= 24
+    if (epSessionCreated) {
+        try {
+            bool seenNodes = false;
+            bool onlyCpuNodes = true;
+            for (const auto& part : im.session->GetEpGraphAssignmentInfo()) {
+                if (part.GetNodes().empty()) continue;
+                seenNodes = true;
+                const auto name = part.GetEpName();
+                onlyCpuNodes &= (name == "CPUExecutionProvider");
+                im.qnn |= (name == "QNNExecutionProvider");
+            }
+            cpuOnly = seenNodes && onlyCpuNodes;
+        } catch (const Ort::Exception& e) {
+            LOGI("EP placement unavailable: %s", e.what());
+        }
     }
+#endif
     m_initialized = true;
     // Diagnostic only: which EPs this ORT build was compiled with.
     try {
@@ -321,7 +268,8 @@ bool FireRedCtcQnnBackend::init(const std::string& modelPath,
         LOGE("io name query failed: %s", e.what());
     }
 
-    m_backendName = im.qnn ? "fire_red_asr2_ctc_qnn" : "fire_red_asr2_ctc_qnn_cpu";
+    m_backendName = im.qnn ? "fire_red_asr2_ctc_qnn" :
+        (cpuOnly ? "fire_red_asr2_ctc_qnn_cpu" : "fire_red_asr2_ctc_qnn_unverified");
     LOGI("backend ready (%s)", m_backendName.c_str());
     return true;
 }
@@ -399,46 +347,10 @@ bool FireRedCtcQnnBackend::recognize(const float* fbank, int frames,
         const int64_t numFrames = shape[1];
         const int64_t vocab = shape[2];
 
-        const int64_t* lenOut = outs[1].GetTensorData<int64_t>();
-        int64_t numValid = lenOut ? lenOut[0] : numFrames;
-        if (numValid > numFrames) numValid = numFrames;
-
-        // CTC greedy decode: blank id 0, collapse repeats.
-        int prevId = -1;
-        std::vector<int> ids;
-        ids.reserve(static_cast<size_t>(numValid));
-        for (int64_t t = 0; t < numValid; ++t) {
-            const float* row = logp + t * vocab;
-            int best = 0;
-            float bestV = row[0];
-            for (int64_t k = 1; k < vocab; ++k) {
-                if (row[k] > bestV) {
-                    bestV = row[k];
-                    best = static_cast<int>(k);
-                }
-            }
-            if (best != 0 && best != prevId) ids.push_back(best);
-            prevId = best;
-        }
-
-        for (int id : ids) {
-            std::string sym = im.tokens.at(id);
-            if (sym.empty() || sym == "<blank>") continue;
-            // Strip SentencePiece word-boundary markers (U+2581 '▁',
-            // UTF-8 e2 96 81); VRChat ChatBox text has no use for them.
-            std::string cleaned;
-            for (size_t i = 0; i < sym.size();) {
-                if ((unsigned char)sym[i] == 0xe2 && i + 2 < sym.size() &&
-                    (unsigned char)sym[i + 1] == 0x96 &&
-                    (unsigned char)sym[i + 2] == 0x81) {
-                    i += 3;
-                    continue;
-                }
-                cleaned += sym[i++];
-            }
-            if (cleaned.empty()) continue;
-            text->append(cleaned);
-        }
+        if (shape[0] != 1 || numFrames <= 0 || vocab <= 0 ||
+            !outs[1].GetTensorTypeAndShapeInfo().GetElementCount()) return false;
+        const int64_t valid = std::clamp(outs[1].GetTensorData<int64_t>()[0], int64_t{0}, numFrames);
+        firered::decode(valid, vocab, [logp](size_t i) { return logp[i]; }, im.tokens, *text);
         return true;
     } catch (const Ort::Exception& e) {
         LOGE("recognize failed: %s", e.what());
@@ -464,14 +376,18 @@ bool FireRedCtcQnnBackend::cmvn(const float** mean, const float** invStd, int* d
 
 void FireRedCtcQnnBackend::release() {
     if (m_impl) {
-        delete m_impl->session;
-        m_impl->session = nullptr;
+        m_impl->session.reset();
+        m_impl->cmvnMean.clear();
+        m_impl->cmvnInv.clear();
+        m_impl->tokens.clear();
         m_impl->env = Ort::Env{nullptr};
         m_impl->opts = Ort::SessionOptions{nullptr};
+        m_impl->inX = "x"; m_impl->inLen = "x_lens";
+        m_impl->outLogits = "log_probs"; m_impl->outLen = "log_probs_len";
         m_impl->qnn = false;
         m_impl->decodeMs = 0;
-        m_impl->epStatus.setupFailed = false;
     }
+    m_backendName = "fire_red_asr2_ctc_qnn_unverified";
     m_initialized = false;
 }
 

@@ -13,6 +13,7 @@
 #include <functiondiscoverykeys_devpkey.h>
 #include <propvarutil.h>
 #include <windows.h>
+#include <wrl/client.h>
 
 #include <memory>
 #include <string>
@@ -22,13 +23,16 @@ namespace stt {
 
 namespace {
 
-template <typename T>
-static void releaseCom(T*& ptr) {
-    if (ptr) {
-        ptr->Release();
-        ptr = nullptr;
-    }
-}
+using Microsoft::WRL::ComPtr;
+
+// Declare before COM references, so their destructors run before CoUninitialize.
+struct ComApartment {
+    const HRESULT result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    ~ComApartment() { if (SUCCEEDED(result)) CoUninitialize(); }
+    ComApartment() = default;
+    ComApartment(const ComApartment&) = delete;
+    ComApartment& operator=(const ComApartment&) = delete;
+};
 
 static std::string hresultText(const char* action, HRESULT hr) {
     char buffer[128];
@@ -56,8 +60,9 @@ static std::string wideToUtf8(const wchar_t* value) {
     if (!value || !*value) return "";
     int bytes = WideCharToMultiByte(CP_UTF8, 0, value, -1, nullptr, 0, nullptr, nullptr);
     if (bytes <= 1) return "";
-    std::string out((size_t)bytes - 1, '\0');
+    std::string out(static_cast<size_t>(bytes), '\0');
     WideCharToMultiByte(CP_UTF8, 0, value, -1, out.data(), bytes, nullptr, nullptr);
+    out.pop_back(); // exclude the converted terminator
     return out;
 }
 
@@ -74,7 +79,7 @@ static std::string deviceId(IMMDevice* device) {
 
 static std::string deviceFriendlyName(IMMDevice* device) {
     if (!device) return "";
-    IPropertyStore* store = nullptr;
+    ComPtr<IPropertyStore> store;
     PROPVARIANT value;
     PropVariantInit(&value);
     std::string result;
@@ -84,7 +89,6 @@ static std::string deviceFriendlyName(IMMDevice* device) {
         result = wideToUtf8(value.pwszVal);
     }
     PropVariantClear(&value);
-    releaseCom(store);
     return result;
 }
 
@@ -92,8 +96,9 @@ static std::wstring utf8ToWide(const std::string& value) {
     if (value.empty()) return L"";
     int chars = MultiByteToWideChar(CP_UTF8, 0, value.c_str(), -1, nullptr, 0);
     if (chars <= 1) return L"";
-    std::wstring out((size_t)chars - 1, L'\0');
+    std::wstring out(static_cast<size_t>(chars), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, value.c_str(), -1, out.data(), chars);
+    out.pop_back(); // exclude the converted terminator
     return out;
 }
 
@@ -138,24 +143,24 @@ void WasapiCapture::setLastError(const std::string& error) {
 
 std::vector<WasapiCapture::AudioInputDevice> WasapiCapture::listInputDevices() {
     std::vector<AudioInputDevice> devices;
-    HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    const bool comInitialized = SUCCEEDED(hr);
-    if (!comInitialized) {
+    ComApartment apartment;
+    HRESULT hr = apartment.result;
+    if (FAILED(hr)) {
         return devices;
     }
 
-    IMMDeviceEnumerator* enumerator = nullptr;
-    IMMDeviceCollection* collection = nullptr;
-    IMMDevice* defaultDevice = nullptr;
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    ComPtr<IMMDeviceCollection> collection;
+    ComPtr<IMMDevice> defaultDevice;
     std::string defaultId;
 
     do {
         hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-                              __uuidof(IMMDeviceEnumerator), reinterpret_cast<void**>(&enumerator));
+                              __uuidof(IMMDeviceEnumerator), reinterpret_cast<void**>(enumerator.GetAddressOf()));
         if (FAILED(hr)) break;
 
         if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eCapture, eConsole, &defaultDevice))) {
-            defaultId = deviceId(defaultDevice);
+            defaultId = deviceId(defaultDevice.Get());
         }
 
         hr = enumerator->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &collection);
@@ -165,40 +170,34 @@ std::vector<WasapiCapture::AudioInputDevice> WasapiCapture::listInputDevices() {
         if (FAILED(collection->GetCount(&count))) break;
 
         for (UINT i = 0; i < count; ++i) {
-            IMMDevice* device = nullptr;
+            ComPtr<IMMDevice> device;
             if (FAILED(collection->Item(i, &device))) continue;
 
             AudioInputDevice info;
-            info.id = deviceId(device);
-            info.name = deviceFriendlyName(device);
+            info.id = deviceId(device.Get());
+            info.name = deviceFriendlyName(device.Get());
             if (info.name.empty()) info.name = "Audio input";
             info.is_default = !defaultId.empty() && info.id == defaultId;
             devices.push_back(std::move(info));
-
-            releaseCom(device);
         }
     } while (false);
 
-    releaseCom(defaultDevice);
-    releaseCom(collection);
-    releaseCom(enumerator);
-    CoUninitialize();
     return devices;
 }
 
 void WasapiCapture::run(SamplesCallback callback, Mode mode, std::string selectedDeviceId) {
-    HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    const bool comInitialized = SUCCEEDED(hr);
-    if (!comInitialized) {
+    ComApartment apartment;
+    HRESULT hr = apartment.result;
+    if (FAILED(hr)) {
         setLastError(hresultText("CoInitializeEx", hr));
         m_running = false;
         return;
     }
 
-    IMMDeviceEnumerator* enumerator = nullptr;
-    IMMDevice* device = nullptr;
-    IAudioClient* audioClient = nullptr;
-    IAudioCaptureClient* captureClient = nullptr;
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    ComPtr<IMMDevice> device;
+    ComPtr<IAudioClient> audioClient;
+    ComPtr<IAudioCaptureClient> captureClient;
     WAVEFORMATEX* mixFormat = nullptr;
     HANDLE samplesReady = nullptr;
     HANDLE avrtHandle = nullptr;
@@ -206,7 +205,7 @@ void WasapiCapture::run(SamplesCallback callback, Mode mode, std::string selecte
 
     do {
         hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-                              __uuidof(IMMDeviceEnumerator), reinterpret_cast<void**>(&enumerator));
+                              __uuidof(IMMDeviceEnumerator), reinterpret_cast<void**>(enumerator.GetAddressOf()));
         if (FAILED(hr)) {
             setLastError(hresultText("CoCreateInstance(MMDeviceEnumerator)", hr));
             break;
@@ -228,7 +227,7 @@ void WasapiCapture::run(SamplesCallback callback, Mode mode, std::string selecte
             }
         }
 
-        hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&audioClient));
+        hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(audioClient.GetAddressOf()));
         if (FAILED(hr)) {
             setLastError(hresultText("Activate(IAudioClient)", hr));
             break;
@@ -268,7 +267,7 @@ void WasapiCapture::run(SamplesCallback callback, Mode mode, std::string selecte
             break;
         }
 
-        hr = audioClient->GetService(__uuidof(IAudioCaptureClient), reinterpret_cast<void**>(&captureClient));
+        hr = audioClient->GetService(__uuidof(IAudioCaptureClient), reinterpret_cast<void**>(captureClient.GetAddressOf()));
         if (FAILED(hr)) {
             setLastError(hresultText("GetService(IAudioCaptureClient)", hr));
             break;
@@ -283,7 +282,7 @@ void WasapiCapture::run(SamplesCallback callback, Mode mode, std::string selecte
         };
         const size_t sourceFrameBytes = bytesPerSample(sourceFormat.sample_type) * (size_t)sourceFormat.channels;
 
-        std::string captureName = deviceFriendlyName(device);
+        std::string captureName = deviceFriendlyName(device.Get());
         pcLogf(PcLogLevel::Info,
                "Audio",
                "WASAPI %s started: %s, %d Hz, %d channel(s)",
@@ -357,11 +356,7 @@ void WasapiCapture::run(SamplesCallback callback, Mode mode, std::string selecte
     if (avrtHandle) AvRevertMmThreadCharacteristics(avrtHandle);
     if (samplesReady) CloseHandle(samplesReady);
     if (mixFormat) CoTaskMemFree(mixFormat);
-    releaseCom(captureClient);
-    releaseCom(audioClient);
-    releaseCom(device);
-    releaseCom(enumerator);
-    CoUninitialize();
+
     m_running = false;
 }
 

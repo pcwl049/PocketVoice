@@ -13,7 +13,9 @@ class AudioJobQueue {
 public:
     explicit AudioJobQueue(size_t capacity);
 
-    bool tryPush(AudioData audio);
+    // A rejected job is not moved from; the producer can still inspect it.
+    bool tryPush(AudioData&& audio);
+    bool tryPush(const AudioData& audio);
     bool waitPop(AudioData& audio);
     void stop();
     void clear();
@@ -22,6 +24,7 @@ public:
     size_t droppedJobs() const;
 
 private:
+    template <class T> bool pushIfSpace(T&& audio);
     const size_t m_capacity;
     mutable std::mutex m_mutex;
     std::condition_variable m_cv;

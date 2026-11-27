@@ -10,7 +10,9 @@ static constexpr size_t kMaxHistory = 8;
 static constexpr size_t kMaxCacheEntries = 24;
 
 static int64_t nowMs() {
-    auto now = std::chrono::steady_clock::now().time_since_epoch();
+    // The value is rendered by Android as wall-clock age, so use epoch time
+    // rather than steady_clock's process/boot-relative duration.
+    auto now = std::chrono::system_clock::now().time_since_epoch();
     return std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
 }
 
@@ -34,9 +36,9 @@ int RuntimeState::audioMs(size_t numSamples, uint32_t sampleRate) {
 
 CachedRecognition RuntimeState::findCached(const float* samples, size_t numSamples) {
     if (!samples || numSamples == 0) return {};
-    const uint64_t key = hashAudio(samples, numSamples);
     std::lock_guard<std::mutex> lock(m_mutex);
     if (!m_cacheEnabled) return {};
+    const uint64_t key = hashAudio(samples, numSamples);
     auto it = m_cache.find(key);
     if (it == m_cache.end()) return {};
     return {true, it->second};

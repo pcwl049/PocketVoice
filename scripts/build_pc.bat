@@ -10,6 +10,7 @@ echo ============================================================
 echo.
 
 call "%~dp0env.bat"
+call "%~dp0..\src\pc\msvc_env.bat"
 
 if "%VS_DIR%"=="" (
   echo [Error] Visual Studio C++ tools were not found.
@@ -17,7 +18,7 @@ if "%VS_DIR%"=="" (
   goto :error
 )
 if "%MSVC_VER%"=="" (
-  echo [Error] MSVC toolset was not found under %VS_DIR%\VC\Tools\MSVC.
+  echo [Error] MSVC toolset was not found under "%VS_DIR%\VC\Tools\MSVC".
   goto :error
 )
 if "%WIN_SDK_VER%"=="" (
@@ -26,13 +27,12 @@ if "%WIN_SDK_VER%"=="" (
 )
 
 set "BUILD_DIR=%ROOT_DIR%\build\pc"
-set "SHERPA_DIR=%ROOT_DIR%\third_party\sherpa-onnx-v1.12.39-win-x64-shared-MD-Release"
+if not defined SHERPA_DIR set "SHERPA_DIR=%ROOT_DIR%\third_party\sherpa-onnx-v1.12.39-win-x64-shared-MD-Release"
 set "WEBVIEW2_PACKAGES=%USERPROFILE%\.nuget\packages\microsoft.web.webview2"
 
 set "CL_PATH=%VS_DIR%\VC\Tools\MSVC\%MSVC_VER%\bin\Hostx64\x64\cl.exe"
 set "LINK_PATH=%VS_DIR%\VC\Tools\MSVC\%MSVC_VER%\bin\Hostx64\x64\link.exe"
 set "RC_PATH=%WIN_SDK%\bin\%WIN_SDK_VER%\x64\rc.exe"
-set "WEBVIEW2_DIR="
 
 if exist "%WEBVIEW2_PACKAGES%" (
   for /f "delims=" %%D in ('dir /b /ad /o-n "%WEBVIEW2_PACKAGES%"') do (
@@ -49,11 +49,15 @@ if not defined WEBVIEW2_DIR (
 if not exist "%BUILD_DIR%" mkdir "%BUILD_DIR%"
 if not exist "%BUILD_DIR%\obj" mkdir "%BUILD_DIR%\obj"
 
-set "INCLUDE=%WEBVIEW2_DIR%\build\native\include;%ROOT_DIR%\build\qnn-android\headers;%SHERPA_DIR%\include;%SHERPA_DIR%\include\sherpa-onnx\c-api;%VS_DIR%\VC\Tools\MSVC\%MSVC_VER%\include;%WIN_SDK%\Include\%WIN_SDK_VER%\ucrt;%WIN_SDK%\Include\%WIN_SDK_VER%\um;%WIN_SDK%\Include\%WIN_SDK_VER%\shared;%WIN_SDK%\Include\%WIN_SDK_VER%\winrt"
+set "INCLUDE=%NLOHMANN_JSON_INCLUDE_DIR%;%WEBVIEW2_DIR%\build\native\include;%ROOT_DIR%\build\qnn-android\headers;%SHERPA_DIR%\include;%SHERPA_DIR%\include\sherpa-onnx\c-api;%VS_DIR%\VC\Tools\MSVC\%MSVC_VER%\include;%WIN_SDK%\Include\%WIN_SDK_VER%\ucrt;%WIN_SDK%\Include\%WIN_SDK_VER%\um;%WIN_SDK%\Include\%WIN_SDK_VER%\shared;%WIN_SDK%\Include\%WIN_SDK_VER%\winrt"
 
 set "LIB=%WEBVIEW2_DIR%\build\native\x64;%SHERPA_DIR%\lib;%VS_DIR%\VC\Tools\MSVC\%MSVC_VER%\lib\x64;%WIN_SDK%\Lib\%WIN_SDK_VER%\ucrt\x64;%WIN_SDK%\Lib\%WIN_SDK_VER%\um\x64"
 
-set CXXFLAGS=/std:c++20 /EHsc /W3 /O2 /utf-8 /c
+if not exist "%NLOHMANN_JSON_INCLUDE_DIR%\nlohmann\json.hpp" (
+  echo [Error] nlohmann/json.hpp missing. Set NLOHMANN_JSON_INCLUDE_DIR to its include root.
+  goto :error
+)
+set CXXFLAGS=%POCKETVOICE_CXX_STD% /EHsc /W3 /O2 /utf-8 /c
 
 echo [1/5] Compiling common files...
 

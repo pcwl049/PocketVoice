@@ -6,6 +6,7 @@ plugins {
 android {
     namespace 'com.stt.mobile'
     compileSdk 34
+    ndkVersion '29.0.14206865'
     
     defaultConfig {
         applicationId "com.stt.mobile"
@@ -20,9 +21,9 @@ android {
         
         externalNativeBuild {
             cmake {
-                cppFlags "-std=c++20"
                 def useQnn = project.findProperty('sttUseQnn') == 'true'
-                arguments "-DSTT_USE_QNN=${useQnn ? 'ON' : 'OFF'}"
+                def qwenProbes = project.findProperty('sttQwenProbes') == 'true'
+                arguments "-DSTT_QWEN_STARTUP_PROBES=${qwenProbes ? 'ON' : 'OFF'}", "-DSTT_USE_QNN=${useQnn ? 'ON' : 'OFF'}"
             }
         }
     }

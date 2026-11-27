@@ -46,7 +46,7 @@ struct MessageHeader {
 };
 
 struct AudioMessage {
-    MessageHeader header;
+    MessageHeader header{};
     uint32_t sample_rate;
     uint16_t channels;
     uint32_t segment_id;
@@ -72,7 +72,7 @@ struct AudioMessage {
 };
 
 struct TextMessage {
-    MessageHeader header;
+    MessageHeader header{};
     uint32_t segment_id;
     std::string text;
     Emotion emotion;

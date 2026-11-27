@@ -1,6 +1,6 @@
 #include "client.h"
 #include "../pc_logger.h"
-#include "../../common/protocol.h"
+#include "../../common/wire_codec.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -14,25 +14,28 @@ namespace stt {
 
 struct NetworkClient::Impl {
     SOCKET socket = INVALID_SOCKET;
+    bool winsockReady = false;
 };
 
-NetworkClient::NetworkClient() : m_impl(new Impl()) {}
+NetworkClient::NetworkClient() : m_impl(std::make_unique<Impl>()) {}
 
 NetworkClient::~NetworkClient() {
     disconnect();
-    delete m_impl;
+    if (m_impl->winsockReady) WSACleanup();
 }
 
 bool NetworkClient::connect(const std::string& host, int port) {
+    disconnect();
     m_host = host;
     m_port = port;
     
     WSADATA wsaData;
-    if (WSAStartup(MAKEWORD(2, 2), &wsaData) != 0) {
+    if (!m_impl->winsockReady && WSAStartup(MAKEWORD(2, 2), &wsaData) != 0) {
         pcLog(PcLogLevel::Error, "Network", "WSAStartup failed");
         return false;
     }
     
+    m_impl->winsockReady = true;
     m_impl->socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (m_impl->socket == INVALID_SOCKET) {
         pcLog(PcLogLevel::Error, "Network", "Failed to create socket");
@@ -68,16 +71,19 @@ void NetworkClient::disconnect() {
 
     m_running = false;
     
-    if (m_impl->socket != INVALID_SOCKET) {
-        closesocket(m_impl->socket);
-        m_impl->socket = INVALID_SOCKET;
-    }
+    m_connected = false;
+    // Keep the handle alive until the receiver exits. shutdown wakes blocking I/O.
+    if (m_impl->socket != INVALID_SOCKET) shutdown(m_impl->socket, SD_BOTH);
     
     if (m_receiveThread.joinable()) {
         m_receiveThread.join();
     }
     
-    m_connected = false;
+    {
+        std::lock_guard lock(m_sendMutex);
+        if (m_impl->socket != INVALID_SOCKET) closesocket(m_impl->socket);
+        m_impl->socket = INVALID_SOCKET;
+    }
     pcLog(PcLogLevel::Info, "Network", "Disconnected");
 }
 
@@ -86,129 +92,76 @@ bool NetworkClient::isConnected() const {
 }
 
 void NetworkClient::sendAudio(const float* samples, size_t numSamples, bool isFinal, uint32_t segmentId) {
-    if (!m_connected || m_impl->socket == INVALID_SOCKET) return;
-    
-    AudioMessage msg;
-    msg.samples.assign(samples, samples + numSamples);
-    msg.segment_id = segmentId;
-    msg.setFinal(isFinal);
-    msg.setHasSegmentId(true);
-    msg.header.length = 4 + 2 + (uint32_t)(numSamples * sizeof(float)) + 4;
-    
-    std::vector<uint8_t> buffer;
-    buffer.reserve(8 + msg.header.length);
-    
-    buffer.push_back(msg.header.magic >> 8);
-    buffer.push_back(msg.header.magic & 0xFF);
-    buffer.push_back(msg.header.type);
-    buffer.push_back(msg.header.flags);
-    
-    buffer.push_back((msg.header.length >> 24) & 0xFF);
-    buffer.push_back((msg.header.length >> 16) & 0xFF);
-    buffer.push_back((msg.header.length >> 8) & 0xFF);
-    buffer.push_back(msg.header.length & 0xFF);
-    
-    buffer.push_back((msg.sample_rate >> 24) & 0xFF);
-    buffer.push_back((msg.sample_rate >> 16) & 0xFF);
-    buffer.push_back((msg.sample_rate >> 8) & 0xFF);
-    buffer.push_back(msg.sample_rate & 0xFF);
-    
-    buffer.push_back(msg.channels >> 8);
-    buffer.push_back(msg.channels & 0xFF);
-    
-    const uint8_t* sampleData = reinterpret_cast<const uint8_t*>(samples);
-    buffer.insert(buffer.end(), sampleData, sampleData + numSamples * sizeof(float));
-
-    buffer.push_back((msg.segment_id >> 24) & 0xFF);
-    buffer.push_back((msg.segment_id >> 16) & 0xFF);
-    buffer.push_back((msg.segment_id >> 8) & 0xFF);
-    buffer.push_back(msg.segment_id & 0xFF);
-    
-    sendBytes(buffer.data(), buffer.size());
+    if (!m_connected || (numSamples && !samples)) return;
+    auto packet = wire::encodeAudio({samples, numSamples}, 16000, 1,
+                                    FLAG_HAS_SEGMENT_ID | (isFinal ? FLAG_FINAL : 0), segmentId);
+    if (!packet) {
+        pcLog(PcLogLevel::Warning, "Network", "Audio exceeds wire frame limit");
+        return;
+    }
+    sendBytes(packet->data(), packet->size());
 }
 
 void NetworkClient::setTextCallback(TextCallback callback) {
-    m_textCallback = callback;
+    std::lock_guard lock(m_callbackMutex);
+    m_textCallback = std::move(callback);
 }
 
 void NetworkClient::setErrorCallback(ErrorCallback callback) {
-    m_errorCallback = callback;
+    std::lock_guard lock(m_callbackMutex);
+    m_errorCallback = std::move(callback);
 }
 
 void NetworkClient::receiveThread() {
-    uint8_t headerBuf[8];
-    
+    uint8_t headerBuf[wire::headerSize];
+    const auto readAll = [&](std::span<uint8_t> out) {
+        while (!out.empty()) {
+            const int n = recv(m_impl->socket, reinterpret_cast<char*>(out.data()),
+                               static_cast<int>(out.size()), 0);
+            if (n <= 0) return false;
+            out = out.subspan(static_cast<size_t>(n));
+        }
+        return true;
+    };
     while (m_running && m_connected) {
-        int received = recv(m_impl->socket, (char*)headerBuf, 8, MSG_WAITALL);
-        if (received <= 0) {
-            if (m_running) {
-                pcLog(PcLogLevel::Warning, "Network", "Connection lost");
-                if (m_errorCallback) {
-                    m_errorCallback("Connection lost");
-                }
-            }
-            m_connected = false;
-            break;
-        }
-        
-        MessageHeader header;
-        header.magic = (headerBuf[0] << 8) | headerBuf[1];
-        header.type = headerBuf[2];
-        header.flags = headerBuf[3];
-        header.length = (headerBuf[4] << 24) | (headerBuf[5] << 16) | (headerBuf[6] << 8) | headerBuf[7];
-        
-        if (header.magic != MAGIC) {
-            pcLogf(PcLogLevel::Warning, "Network", "Invalid magic: 0x%04X", header.magic);
-            continue;
-        }
-        
-        if (header.type == static_cast<uint8_t>(MessageType::Text)) {
-            std::vector<uint8_t> payload(header.length);
-            received = recv(m_impl->socket, (char*)payload.data(), header.length, MSG_WAITALL);
-            
-            if (received > 0 && payload.size() >= 6) {
-                TextResult result;
-                result.success = true;
-                
-                size_t offset = 0;
-                uint32_t textLen = (payload[offset] << 24) | (payload[offset+1] << 16) | 
-                                   (payload[offset+2] << 8) | payload[offset+3];
-                offset += 4;
-                
-                if (offset + textLen <= payload.size()) {
-                    result.text = std::string(payload.begin() + offset, 
-                                             payload.begin() + offset + textLen);
-                    offset += textLen;
-                }
-                
-                if (offset < payload.size()) {
-                    result.emotion = emotionToString(static_cast<Emotion>(payload[offset]));
-                }
-                offset++;
-                
-                if (offset < payload.size()) {
-                    result.event = payload[offset] == 1 ? "Speech" : "Other";
-                }
-                offset++;
-
-                if ((header.flags & FLAG_HAS_SEGMENT_ID) && offset + 4 <= payload.size()) {
-                    result.segment_id = (payload[offset] << 24) | (payload[offset+1] << 16) |
-                                        (payload[offset+2] << 8) | payload[offset+3];
-                }
-                
-                if (m_textCallback) {
-                    m_textCallback(result);
-                }
-            }
-        }
+        if (!readAll(headerBuf)) break;
+        const auto header = wire::decodeHeader(wire::asBytes(headerBuf));
+        if (!header || header->type == static_cast<uint8_t>(MessageType::Audio)) break;
+        std::vector<uint8_t> payload(header->length);
+        if (!readAll(payload)) break;
+        if (header->type != static_cast<uint8_t>(MessageType::Text)) continue;
+        auto message = wire::decodeText(*header, wire::asBytes(payload));
+        if (!message) break;
+        TextResult result{std::move(message->text), emotionToString(message->emotion),
+                          message->event == AudioEvent::Speech ? "Speech" : "Other",
+                          message->segment_id, true};
+        TextCallback callback;
+        { std::lock_guard lock(m_callbackMutex); callback = m_textCallback; }
+        if (callback) callback(result);
+    }
+    m_connected = false;
+    if (m_running) {
+        ErrorCallback callback;
+        { std::lock_guard lock(m_callbackMutex); callback = m_errorCallback; }
+        pcLog(PcLogLevel::Warning, "Network", "Connection lost or invalid frame");
+        if (callback) callback("Connection lost");
     }
 }
 
 bool NetworkClient::sendBytes(const uint8_t* data, size_t len) {
-    if (m_impl->socket == INVALID_SOCKET) return false;
-    
-    int sent = send(m_impl->socket, (const char*)data, (int)len, 0);
-    return sent == (int)len;
+    std::lock_guard lock(m_sendMutex);
+    if (!m_connected || m_impl->socket == INVALID_SOCKET) return false;
+    while (len) {
+        const int sent = send(m_impl->socket, reinterpret_cast<const char*>(data), static_cast<int>(len), 0);
+        if (sent <= 0) {
+            m_connected = false;
+            shutdown(m_impl->socket, SD_BOTH);
+            return false;
+        }
+        data += sent;
+        len -= static_cast<size_t>(sent);
+    }
+    return true;
 }
 
 }

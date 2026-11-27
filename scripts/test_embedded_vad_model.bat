@@ -2,6 +2,7 @@
 setlocal
 
 call "%~dp0env.bat"
+call "%~dp0..\src\pc\msvc_env.bat"
 set "BUILD_DIR=%ROOT_DIR%\build\pc-tests"
 
 set "CL_PATH=%VS_DIR%\VC\Tools\MSVC\%MSVC_VER%\bin\Hostx64\x64\cl.exe"
@@ -15,7 +16,7 @@ set "LIB=%VS_DIR%\VC\Tools\MSVC\%MSVC_VER%\lib\x64;%WIN_SDK%\Lib\%WIN_SDK_VER%\u
 "%RC_PATH%" /nologo /fo "%BUILD_DIR%\pc_resources_test.res" "%ROOT_DIR%\src\pc\pc_resources.rc"
 if errorlevel 1 exit /b 1
 
-"%CL_PATH%" /std:c++20 /EHsc /W3 /O2 /utf-8 ^
+"%CL_PATH%" %POCKETVOICE_CXX_STD% /EHsc /W3 /O2 /utf-8 ^
   /I"%ROOT_DIR%\src\pc" ^
   "%ROOT_DIR%\tests\pc\embedded_vad_model_test.cpp" ^
   "%ROOT_DIR%\src\pc\embedded_vad_model.cpp" ^

@@ -1,12 +1,18 @@
 #include "stt_engine.h"
 #if STT_USE_QNN
-#include "firered_ctc_qnn_backend.h"
-#include "fire_red_qnn_model_lib_backend.h"
 #include "qwen3_qnn_backend.h"
 #include "qwen3_tokenizer.h"
 #endif
+#if STT_USE_QNN
+#include "firered_ctc_qnn_backend.h"
+#include "fire_red_qnn_model_lib_backend.h"
 #include "kaldi-native-fbank/csrc/online-feature.h"
 #include "sherpa-onnx/csrc/math.h"
+#endif
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <utility>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -15,10 +21,10 @@
 #include <thread>
 #include <chrono>
 #include <array>
-#include <unistd.h>
 #include <vector>
 #ifndef STT_ENGINE_METADATA_ONLY
 #include <android/log.h>
+#include <unistd.h>
 #endif
 
 #ifndef STT_ENGINE_METADATA_ONLY
@@ -334,14 +340,14 @@ static std::vector<int64_t> cleanQwen3GeneratedIds(
     return cleaned;
 }
 
-static std::string generateQwen3Text(
+static std::expected<std::string, RecognitionError> generateQwen3Text(
     Qwen3QnnBackend& backend,
     Qwen3Tokenizer& tokenizer,
     const std::vector<int64_t>& promptIds,
     const std::vector<float>& audioFeatures,
     std::vector<int>* generatedTokenIds) {
     if (promptIds.empty()) {
-        return "";
+        return std::unexpected(RecognitionError::BackendFailure);
     }
 
     const int contextLen = static_cast<int>(promptIds.size());
@@ -365,7 +371,7 @@ static std::string generateQwen3Text(
     for (size_t i = 1; i < promptIds.size(); ++i) {
         if (!backend.decodeStep(currentToken, audioFeatures.data(), audioFeatures.size(), logits.data())) {
             LOGE("Qwen3 prompt prefill failed at token index %zu", i - 1);
-            break;
+            return std::unexpected(RecognitionError::BackendFailure);
         }
         currentToken = static_cast<int>(promptIds[i]);
     }
@@ -390,7 +396,7 @@ static std::string generateQwen3Text(
 
         if (!backend.decodeStep(currentToken, audioFeatures.data(), audioFeatures.size(), logits.data())) {
             LOGE("Qwen3 generation failed at step %d", step);
-            break;
+            return std::unexpected(RecognitionError::BackendFailure);
         }
 
         const int nextId = backend.getLastArgmax();
@@ -471,11 +477,15 @@ SenseVoiceMetadata parseSenseVoiceMetadata(const std::string& json) {
 struct SttEngine::Impl {
     const SherpaOnnxOnlineRecognizer* recognizer = nullptr;
     const SherpaOnnxOfflineRecognizer* offlineRecognizer = nullptr;
+    ~Impl() {
+        if (recognizer) SherpaOnnxDestroyOnlineRecognizer(recognizer);
+        if (offlineRecognizer) SherpaOnnxDestroyOfflineRecognizer(offlineRecognizer);
+    }
 #if STT_USE_QNN
-    stt::Qwen3QnnBackend* qwen3QnnBackend = nullptr;
-    stt::Qwen3Tokenizer* qwen3Tokenizer = nullptr;
-    stt::FireRedCtcQnnBackend* fireRedCtcQnn = nullptr;
-    stt::FireRedQnnModelLibBackend* fireRedModelLib = nullptr;
+    std::unique_ptr<Qwen3QnnBackend> qwen3QnnBackend;
+    std::unique_ptr<Qwen3Tokenizer> qwen3Tokenizer;
+    std::unique_ptr<FireRedCtcQnnBackend> fireRedCtcQnn;
+    std::unique_ptr<FireRedQnnModelLibBackend> fireRedModelLib;
 #endif
 };
 
@@ -602,25 +612,15 @@ static bool writeQnnHtpConfig(const std::string& path, const std::string& modelD
     return os.good();
 }
 
-SttEngine::SttEngine() : m_impl(new Impl()) {}
-
-SttEngine::~SttEngine() {
-    if (m_impl->recognizer) {
-        SherpaOnnxDestroyOnlineRecognizer(m_impl->recognizer);
-    }
-    if (m_impl->offlineRecognizer) {
-        SherpaOnnxDestroyOfflineRecognizer(m_impl->offlineRecognizer);
-    }
-#if STT_USE_QNN
-    delete m_impl->qwen3QnnBackend;
-    delete m_impl->qwen3Tokenizer;
-    delete m_impl->fireRedCtcQnn;
-    delete m_impl->fireRedModelLib;
-#endif
-    delete m_impl;
-}
+SttEngine::SttEngine() = default;
+SttEngine::~SttEngine() = default;
 
 bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) {
+    // Reinitialization releases all handles from the previous model or failed attempt.
+    m_initialized = false;
+    m_backendType = BackendType::Unknown;
+    m_backendName = "unknown";
+    m_impl = std::make_unique<Impl>();
     std::string senseVoiceQnnPath = modelDir + "/model.bin";
     std::string senseVoiceQnnLibPath = modelDir + "/libmodel.so";
     std::string packagedSenseVoiceQnnLibPath = qnnLibDir.empty() ? "libmodel.so" : (qnnLibDir + "/libmodel.so");
@@ -748,11 +748,10 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
         const std::string fireRedModelLib = modelDir + "/libmodel.so";
         if (fileExists(fireRedModelLib)) {
             LOGI("FireRed QNN model-lib found: %s", fireRedModelLib.c_str());
-            m_impl->fireRedModelLib = new stt::FireRedQnnModelLibBackend();
+            m_impl->fireRedModelLib = std::make_unique<FireRedQnnModelLibBackend>();
             if (!m_impl->fireRedModelLib->init(modelDir, qnnLibDir)) {
                 LOGE("FireRed QNN model-lib init failed; falling back to ORT EP");
-                delete m_impl->fireRedModelLib;
-                m_impl->fireRedModelLib = nullptr;
+                m_impl->fireRedModelLib.reset();
             } else {
                 m_backendName = m_impl->fireRedModelLib->backendName();
                 m_initialized = true;
@@ -763,11 +762,10 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
             LOGI("FireRed QNN model-lib not present; using ORT QNN EP path");
         }
 
-        m_impl->fireRedCtcQnn = new stt::FireRedCtcQnnBackend();
+        m_impl->fireRedCtcQnn = std::make_unique<FireRedCtcQnnBackend>();
         if (!m_impl->fireRedCtcQnn->init(fireRedQnnModel, tokensPath, qnnLibDir, true)) {
             LOGE("FireRed QNN init failed");
-            delete m_impl->fireRedCtcQnn;
-            m_impl->fireRedCtcQnn = nullptr;
+            m_impl->fireRedCtcQnn.reset();
             return false;
         }
         // Adopt the effective backend name (qnn vs cpu fallback).
@@ -1132,11 +1130,10 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
         LOGI("Qwen3 QNN tokenizer: %s", qwen3QnnTokenizerPath.c_str());
         
         // Initialize Qwen3 QNN backend
-        m_impl->qwen3QnnBackend = new stt::Qwen3QnnBackend();
+        m_impl->qwen3QnnBackend = std::make_unique<Qwen3QnnBackend>();
         if (!m_impl->qwen3QnnBackend->init(qwen3QnnModelDir, qnnLibDir)) {
             LOGE("Failed to initialize Qwen3 QNN backend");
-            delete m_impl->qwen3QnnBackend;
-            m_impl->qwen3QnnBackend = nullptr;
+            m_impl->qwen3QnnBackend.reset();
             
             // Fall back to CPU
             LOGI("Falling back to Qwen3 CPU backend");
@@ -1153,14 +1150,14 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
             }
         } else {
             // Initialize tokenizer
-            m_impl->qwen3Tokenizer = new stt::Qwen3Tokenizer();
+            m_impl->qwen3Tokenizer = std::make_unique<Qwen3Tokenizer>();
             if (!m_impl->qwen3Tokenizer->load(qwen3QnnTokenizerPath)) {
                 LOGE("Failed to load tokenizer");
-                delete m_impl->qwen3Tokenizer;
-                m_impl->qwen3Tokenizer = nullptr;
-                // Continue without tokenizer for now
+                m_impl->qwen3Tokenizer.reset();
+                return false;  // No request can decode without the tokenizer.
             }
             
+#if STT_QWEN_STARTUP_PROBES
             // Gate A: Runtime Encoding Audit - log HTP tensor encodings after finalize
             LOGI("Running runtime encoding audit...");
             m_impl->qwen3QnnBackend->auditRuntimeEncodings();
@@ -1181,7 +1178,8 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
             } else {
                 LOGE("KV influence probe FAILED - KV has no effect on output!");
             }
-            
+#endif
+
             m_initialized = true;
             LOGI("Initialized OK, backend=%s", m_backendName.c_str());
             return true;
@@ -1310,23 +1308,28 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
     return true;
 }
 
-RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
-    RecognizeResult result;
-    if (!m_initialized) return result;
+RecognitionOutcome SttEngine::recognize(std::span<const float> audio) {
+    if (audio.empty() || audio.size() > static_cast<size_t>(std::numeric_limits<int32_t>::max())) {
+        return std::unexpected(RecognitionError::InvalidAudio);
+    }
+    if (!m_initialized) return std::unexpected(RecognitionError::NotInitialized);
+    const float* samples = audio.data();
+    const size_t numSamples = audio.size();
+    RecognizedSpeech result;
 
-#if STT_USE_QNN
+    // SenseVoice CPU uses the same sherpa offline result/metadata API as QNN.
     if (m_backendType == BackendType::SenseVoiceQnn) {
-        if (!m_impl->offlineRecognizer) return result;
+        if (!m_impl->offlineRecognizer) return std::unexpected(RecognitionError::BackendFailure);
 
         const SherpaOnnxOfflineStream* stream = SherpaOnnxCreateOfflineStream(m_impl->offlineRecognizer);
-        if (!stream) return result;
+        if (!stream) return std::unexpected(RecognitionError::BackendFailure);
 
         SherpaOnnxAcceptWaveformOffline(stream, 16000, samples, static_cast<int32_t>(numSamples));
         SherpaOnnxDecodeOfflineStream(m_impl->offlineRecognizer, stream);
         const SherpaOnnxOfflineRecognizerResult* res = SherpaOnnxGetOfflineStreamResult(stream);
 
-        if (res) {
-            result.success = true;
+        const bool hasResult = res != nullptr;
+        if (hasResult) {
             if (res->text) result.text = res->text;
             if (res->json) {
                 auto metadata = parseSenseVoiceMetadata(res->json);
@@ -1340,14 +1343,16 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
             LOGI("Result is null");
         }
         SherpaOnnxDestroyOfflineStream(stream);
+        if (!hasResult) return std::unexpected(RecognitionError::BackendFailure);
         return result;
     }
 
+#if STT_USE_QNN
     if (m_backendType == BackendType::ZipformerCtcQnn) {
-        if (!m_impl->offlineRecognizer) return result;
+        if (!m_impl->offlineRecognizer) return std::unexpected(RecognitionError::BackendFailure);
 
         const SherpaOnnxOfflineStream* stream = SherpaOnnxCreateOfflineStream(m_impl->offlineRecognizer);
-        if (!stream) return result;
+        if (!stream) return std::unexpected(RecognitionError::BackendFailure);
 
         SherpaOnnxAcceptWaveformOffline(stream, 16000, samples, static_cast<int32_t>(numSamples));
 
@@ -1360,8 +1365,8 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
 
         const SherpaOnnxOfflineRecognizerResult* res = SherpaOnnxGetOfflineStreamResult(stream);
 
-        if (res) {
-            result.success = true;
+        const bool hasResult = res != nullptr;
+        if (hasResult) {
             if (res->text) result.text = res->text;
             LOGI("Result: \"%s\"", result.text.c_str());
             LOGI("Decode time: %ld ms (audio %ld ms)", decodeMs, audioMs);
@@ -1370,14 +1375,15 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
             LOGI("Result is null");
         }
         SherpaOnnxDestroyOfflineStream(stream);
+        if (!hasResult) return std::unexpected(RecognitionError::BackendFailure);
         return result;
     }
 
     if (m_backendType == BackendType::ParaformerQnn) {
-        if (!m_impl->offlineRecognizer) return result;
+        if (!m_impl->offlineRecognizer) return std::unexpected(RecognitionError::BackendFailure);
 
         const SherpaOnnxOfflineStream* stream = SherpaOnnxCreateOfflineStream(m_impl->offlineRecognizer);
-        if (!stream) return result;
+        if (!stream) return std::unexpected(RecognitionError::BackendFailure);
 
         SherpaOnnxAcceptWaveformOffline(stream, 16000, samples, static_cast<int32_t>(numSamples));
 
@@ -1390,8 +1396,8 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
 
         const SherpaOnnxOfflineRecognizerResult* res = SherpaOnnxGetOfflineStreamResult(stream);
 
-        if (res) {
-            result.success = true;
+        const bool hasResult = res != nullptr;
+        if (hasResult) {
             if (res->text) result.text = res->text;
             LOGI("Result: \"%s\"", result.text.c_str());
             LOGI("Decode time: %ld ms", decodeMs);
@@ -1402,22 +1408,23 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
             LOGI("Result is null");
         }
         SherpaOnnxDestroyOfflineStream(stream);
+        if (!hasResult) return std::unexpected(RecognitionError::BackendFailure);
         return result;
     }
 #endif
 
     if (m_backendType == BackendType::ParaformerXnnpack) {
-        if (!m_impl->offlineRecognizer) return result;
+        if (!m_impl->offlineRecognizer) return std::unexpected(RecognitionError::BackendFailure);
 
         const SherpaOnnxOfflineStream* stream = SherpaOnnxCreateOfflineStream(m_impl->offlineRecognizer);
-        if (!stream) return result;
+        if (!stream) return std::unexpected(RecognitionError::BackendFailure);
 
         SherpaOnnxAcceptWaveformOffline(stream, 16000, samples, static_cast<int32_t>(numSamples));
         SherpaOnnxDecodeOfflineStream(m_impl->offlineRecognizer, stream);
 
         const SherpaOnnxOfflineRecognizerResult* res = SherpaOnnxGetOfflineStreamResult(stream);
-        if (res) {
-            result.success = true;
+        const bool hasResult = res != nullptr;
+        if (hasResult) {
             if (res->text) result.text = res->text;
             LOGI("Result: \"%s\"", result.text.c_str());
             SherpaOnnxDestroyOfflineRecognizerResult(res);
@@ -1425,12 +1432,13 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
             LOGI("Result is null");
         }
         SherpaOnnxDestroyOfflineStream(stream);
+        if (!hasResult) return std::unexpected(RecognitionError::BackendFailure);
         return result;
     }
 
     #if STT_USE_QNN
     if (m_backendType == BackendType::FireRedAsr2CtcQnn) {
-        if (!m_impl->fireRedCtcQnn && !m_impl->fireRedModelLib) return result;
+        if (!m_impl->fireRedCtcQnn && !m_impl->fireRedModelLib) return std::unexpected(RecognitionError::BackendFailure);
 
         // CMVN source: prefer the ORT backend's metadata-based values; the
         // model-lib backend falls back to cmvn.txt in the model dir.
@@ -1451,7 +1459,7 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
         const auto featEnd = std::chrono::steady_clock::now();
         if (feats.empty() || frames < 1) {
             LOGI("FireRed QNN: no fbank frames");
-            return result;
+            return std::unexpected(RecognitionError::InvalidAudio);
         }
         {
             float fmin = feats[0], fmax = feats[0];
@@ -1492,10 +1500,10 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
 
         if (!ok) {
             LOGE("FireRed QNN recognize failed");
-            return result;
+            return std::unexpected(RecognitionError::BackendFailure);
         }
-        result.success = true;
-        result.text = text;
+
+        result.text = std::move(text);
         const long audioMs = static_cast<long>(numSamples * 1000 / 16000);
         LOGI("Result: \"%s\"", result.text.c_str());
         LOGI("Decode time: %ld ms (feat %ld ms, qnn %d ms)", decodeMs, featMs,
@@ -1511,10 +1519,10 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
 #endif
 
     if (m_backendType == BackendType::FireRedAsr2Ctc) {
-        if (!m_impl->offlineRecognizer) return result;
+        if (!m_impl->offlineRecognizer) return std::unexpected(RecognitionError::BackendFailure);
 
         const SherpaOnnxOfflineStream* stream = SherpaOnnxCreateOfflineStream(m_impl->offlineRecognizer);
-        if (!stream) return result;
+        if (!stream) return std::unexpected(RecognitionError::BackendFailure);
 
         SherpaOnnxAcceptWaveformOffline(stream, 16000, samples, static_cast<int32_t>(numSamples));
 
@@ -1526,8 +1534,8 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
         const long audioMs = static_cast<long>(numSamples * 1000 / 16000);
 
         const SherpaOnnxOfflineRecognizerResult* res = SherpaOnnxGetOfflineStreamResult(stream);
-        if (res) {
-            result.success = true;
+        const bool hasResult = res != nullptr;
+        if (hasResult) {
             if (res->text) result.text = res->text;
             LOGI("Result: \"%s\"", result.text.c_str());
             LOGI("Decode time: %ld ms", decodeMs);
@@ -1538,11 +1546,12 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
             LOGI("Result is null");
         }
         SherpaOnnxDestroyOfflineStream(stream);
+        if (!hasResult) return std::unexpected(RecognitionError::BackendFailure);
         return result;
     }
 
     if (m_backendType == BackendType::Qwen3AsrCpu) {
-        if (!m_impl->offlineRecognizer) return result;
+        if (!m_impl->offlineRecognizer) return std::unexpected(RecognitionError::BackendFailure);
 
         const long audioDurationMs = static_cast<long>(numSamples * 1000 / 16000);
         __android_log_print(ANDROID_LOG_INFO, "STT_GATE_D1",
@@ -1551,7 +1560,7 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
         const SherpaOnnxOfflineStream* stream = SherpaOnnxCreateOfflineStream(m_impl->offlineRecognizer);
         if (!stream) {
             __android_log_print(ANDROID_LOG_ERROR, "STT_GATE_D1", "stream_create_failed");
-            return result;
+            return std::unexpected(RecognitionError::BackendFailure);
         }
 
         SherpaOnnxAcceptWaveformOffline(stream, 16000, samples, static_cast<int32_t>(numSamples));
@@ -1573,8 +1582,8 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
 
         const SherpaOnnxOfflineRecognizerResult* res = SherpaOnnxGetOfflineStreamResult(stream);
 
-        if (res) {
-            result.success = true;
+        const bool hasResult = res != nullptr;
+        if (hasResult) {
             if (res->text) result.text = res->text;
             __android_log_print(ANDROID_LOG_INFO, "STT_GATE_D1",
                 "result=\"%s\"", result.text.c_str());
@@ -1586,6 +1595,7 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
             LOGI("Result is null");
         }
         SherpaOnnxDestroyOfflineStream(stream);
+        if (!hasResult) return std::unexpected(RecognitionError::BackendFailure);
         return result;
     }
 
@@ -1593,11 +1603,11 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
     if (m_backendType == BackendType::Qwen3AsrQnn) {
         if (!m_impl->qwen3QnnBackend || !m_impl->qwen3QnnBackend->isInitialized()) {
             LOGE("Qwen3 QNN backend not initialized");
-            return result;
+            return std::unexpected(RecognitionError::BackendFailure);
         }
         if (!m_impl->qwen3Tokenizer || !m_impl->qwen3Tokenizer->isLoaded()) {
             LOGE("Qwen3 tokenizer not initialized");
-            return result;
+            return std::unexpected(RecognitionError::BackendFailure);
         }
         
         LOGI("Qwen3 QNN recognition started");
@@ -1606,7 +1616,7 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
         const std::vector<float> whisperFeatures = extractQwen3WhisperFeatures(samples, numSamples, &featFrames);
         if (whisperFeatures.empty() || featFrames < 2) {
             LOGE("Whisper feature extraction failed");
-            return result;
+            return std::unexpected(RecognitionError::BackendFailure);
         }
 
         std::vector<float> convOutput;
@@ -1614,7 +1624,7 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
         if (!m_impl->qwen3QnnBackend->runConvFrontend(
                 whisperFeatures.data(), featFrames, &convOutput, &convFrames)) {
             LOGE("Conv frontend failed");
-            return result;
+            return std::unexpected(RecognitionError::BackendFailure);
         }
         LOGI("Conv frontend completed");
 
@@ -1625,7 +1635,7 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
         if (!m_impl->qwen3QnnBackend->runEncoder(
                 convOutput.data(), convFrames, validAudioTokens, &audioFeatures)) {
             LOGE("Encoder failed");
-            return result;
+            return std::unexpected(RecognitionError::BackendFailure);
         }
         LOGI("Encoder completed");
 
@@ -1634,7 +1644,7 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
             audioFeatures, encoderOutputFrames, 1024, validAudioTokens);
         if (decoderAudioFeatures.empty()) {
             LOGE("Decoder audio feature trim failed");
-            return result;
+            return std::unexpected(RecognitionError::BackendFailure);
         }
 
         // [DIAG-audio-features] Log trimmed audio features range
@@ -1671,20 +1681,22 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
                 audioFeatures, encoderOutputFrames, 1024, promptAudioTokenLen);
             if (decoderAudioFeatures.empty()) {
                 LOGE("Decoder audio feature re-trim failed after prompt truncation");
-                return result;
+                return std::unexpected(RecognitionError::BackendFailure);
             }
         }
 
         std::vector<int> generatedTokens;
-        result.text = generateQwen3Text(
+        auto decoded = generateQwen3Text(
             *m_impl->qwen3QnnBackend,
             *m_impl->qwen3Tokenizer,
             promptIds,
             decoderAudioFeatures,
             &generatedTokens);
+        if (!decoded) return std::unexpected(decoded.error());
+        result.text = std::move(*decoded);
 
         LOGI("Decoded text: %s", result.text.c_str());
-        result.success = true;
+
 
         // Gate 3: dump per-step diagnostic records
         m_impl->qwen3QnnBackend->dumpDiagRecords();
@@ -1694,17 +1706,17 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
     }
 #endif
 
-    if (!m_impl->recognizer) return result;
+    if (!m_impl->recognizer) return std::unexpected(RecognitionError::BackendFailure);
     
     const SherpaOnnxOnlineStream* stream = SherpaOnnxCreateOnlineStream(m_impl->recognizer);
-    if (!stream) return result;
+    if (!stream) return std::unexpected(RecognitionError::BackendFailure);
     
     // Feed audio in chunks with interleaved decode
     size_t offset = 0;
     const size_t chunk = 1600; // 0.1 second chunks
     while (offset < numSamples) {
         size_t n = (offset + chunk > numSamples) ? (numSamples - offset) : chunk;
-        SherpaOnnxOnlineStreamAcceptWaveform(stream, 16000, samples + offset, (int32_t)n);
+        SherpaOnnxOnlineStreamAcceptWaveform(stream, 16000, samples + offset, static_cast<int32_t>(n));
         offset += n;
         int d = 5;
         while (d-- > 0 && SherpaOnnxIsOnlineStreamReady(m_impl->recognizer, stream)) {
@@ -1729,8 +1741,8 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
     
-    if (res) {
-        result.success = true;
+    const bool hasResult = res != nullptr;
+    if (hasResult) {
         if (res->text) result.text = res->text;
         if (res->json) {
             auto metadata = parseSenseVoiceMetadata(res->json);
@@ -1745,7 +1757,15 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
     }
     
     SherpaOnnxDestroyOnlineStream(stream);
+    if (!hasResult) return std::unexpected(RecognitionError::BackendFailure);
     return result;
+}
+
+RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
+    if (!samples) return {};
+    auto outcome = recognize(std::span<const float>{samples, numSamples});
+    if (!outcome) return {};
+    return {std::move(*outcome), true};
 }
 
 bool SttEngine::isInitialized() const {

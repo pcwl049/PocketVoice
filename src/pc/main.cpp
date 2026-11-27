@@ -1067,11 +1067,15 @@ int main(int argc, char* argv[]) {
     
     printHeader();
     
-    g_config = stt::loadConfig("config.json");
+    if (auto config = stt::tryLoadConfig("config.json")) {
+        g_config = std::move(*config);
+    } else {
+        stt::pcLogf(PcLogLevel::Warning, "Config", "Using defaults: %s", config.error().c_str());
+    }
     
     stt::pcLogf(PcLogLevel::Info,
                 "Config",
-                "Loaded configuration: speech_threshold=%.2f end_silence=%.2f merge_window=%.2f inter_segment_silence=%.2f network=%s:%d",
+                "Effective configuration: speech_threshold=%.2f end_silence=%.2f merge_window=%.2f inter_segment_silence=%.2f network=%s:%d",
                 g_config.vad.speech_threshold,
                 g_config.vad.end_silence_duration,
                 g_config.merge.window,

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -48,6 +49,8 @@ public:
     bool isInitialized() const;
     const std::string& backendName() const;
     int lastDecodeMs() const;
+    // True only with positive QNN node placement; backendName distinguishes
+    // confirmed CPU from an EP session whose assignments are unavailable.
     bool qnnActive() const;
 
     // Per-dim fbank CMVN from model metadata (cmvn_mean / cmvn_inv_stddev).
@@ -61,9 +64,9 @@ public:
 
 private:
     struct Impl;
-    Impl* m_impl = nullptr;
+    std::unique_ptr<Impl> m_impl;
     bool m_initialized = false;
-    std::string m_backendName = "fire_red_asr2_ctc_qnn";
+    std::string m_backendName = "fire_red_asr2_ctc_qnn_unverified";
 };
 
 }  // namespace stt
