@@ -713,7 +713,8 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
     bool isFireRedDir = modelDir.find("fire-red-asr2-ctc") != std::string::npos;
     bool isSenseVoiceDir = modelDir.find("sense-voice") != std::string::npos;
     bool useSenseVoiceCpu = isSenseVoiceDir && !paraformerOfflineModel.empty() && fileExists(tokensPath);
-    bool useParaformerXnnpack = !isFireRedDir && !isSenseVoiceDir && !paraformerOfflineModel.empty() && fileExists(tokensPath);
+    bool useParaformerXnnpack = !isFireRedDir && !isSenseVoiceDir && !isZipformerDir && !useZipformer
+        && !paraformerOfflineModel.empty() && fileExists(tokensPath);
 
     // FireRedASR2-CTC: offline CTC model (encoder + CTC branch only, non-autoregressive).
     // Detected by directory name + model.int8.onnx + tokens.txt. The directory-name gate
@@ -1248,7 +1249,29 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
     }
 #endif
 
-    if (!useZipformer && !useParaformer && !useParaformerXnnpack) {
+    if (useZipformer) {
+        SherpaOnnxOfflineRecognizerConfig config{};
+        config.feat_config.sample_rate = 16000;
+        config.feat_config.feature_dim = 80;
+        config.model_config.zipformer_ctc.model = zipformerPath.c_str();
+        config.model_config.tokens = tokensPath.c_str();
+        config.model_config.num_threads = readCpuFallbackThreads(modelDir);
+        config.model_config.provider = "cpu";
+        config.decoding_method = "greedy_search";
+
+        m_impl->offlineRecognizer = SherpaOnnxCreateOfflineRecognizer(&config);
+        if (!m_impl->offlineRecognizer) {
+            LOGE("Failed to create offline Zipformer CTC recognizer");
+            return false;
+        }
+        m_backendType = BackendType::ZipformerCtc;
+        m_backendName = "zipformer_ctc";
+        m_initialized = true;
+        LOGI("Initialized OK, backend=%s", m_backendName.c_str());
+        return true;
+    }
+
+    if (!useParaformer) {
         LOGE("No supported model set found in %s", modelDir.c_str());
         LOGE("Expected SenseVoice QNN: model.bin/libmodel.so + tokens.txt");
         LOGE("Expected Zipformer CTC: model.int8.onnx + bbpe.model + tokens.txt");
@@ -1267,20 +1290,12 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
     config.feat_config.sample_rate = 16000;
     config.feat_config.feature_dim = 80;
 
-    if (useZipformer) {
-        m_backendType = BackendType::ZipformerCtc;
-        m_backendName = "zipformer_ctc";
-        config.model_config.zipformer2_ctc.model = zipformerPath.c_str();
-        config.model_config.model_type = "zipformer2_ctc";
-        LOGI("Selected backend: %s", m_backendName.c_str());
-    } else {
-        m_backendType = BackendType::Paraformer;
-        m_backendName = "paraformer";
-        config.model_config.paraformer.encoder = encoderPath.c_str();
-        config.model_config.paraformer.decoder = decoderPath.c_str();
-        config.model_config.model_type = "paraformer";
-        LOGI("Selected backend: %s", m_backendName.c_str());
-    }
+    m_backendType = BackendType::Paraformer;
+    m_backendName = "paraformer";
+    config.model_config.paraformer.encoder = encoderPath.c_str();
+    config.model_config.paraformer.decoder = decoderPath.c_str();
+    config.model_config.model_type = "paraformer";
+    LOGI("Selected backend: %s", m_backendName.c_str());
 
     const int cpuFallbackThreads = readCpuFallbackThreads(modelDir);
     config.model_config.tokens = tokensPath.c_str();
@@ -1347,8 +1362,7 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio) {
         return result;
     }
 
-#if STT_USE_QNN
-    if (m_backendType == BackendType::ZipformerCtcQnn) {
+    if (m_backendType == BackendType::ZipformerCtc || m_backendType == BackendType::ZipformerCtcQnn) {
         if (!m_impl->offlineRecognizer) return std::unexpected(RecognitionError::BackendFailure);
 
         const SherpaOnnxOfflineStream* stream = SherpaOnnxCreateOfflineStream(m_impl->offlineRecognizer);
@@ -1379,6 +1393,7 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio) {
         return result;
     }
 
+#if STT_USE_QNN
     if (m_backendType == BackendType::ParaformerQnn) {
         if (!m_impl->offlineRecognizer) return std::unexpected(RecognitionError::BackendFailure);
 

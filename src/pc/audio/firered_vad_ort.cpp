@@ -194,7 +194,9 @@ bool FireRedVadOrt::init(const std::string& modelDir, float speechThreshold) {
     }
 
     m_impl->threshold = speechThreshold;
-    m_impl->api = OrtGetApiBase()->GetApi(ORT_API_VERSION);
+    // The bundled Windows runtime supports API 24, including every call used here.
+    constexpr uint32_t kOrtApiVersion = 24;
+    m_impl->api = OrtGetApiBase()->GetApi(kOrtApiVersion);
     if (!m_impl->api) return false;
     if (!m_impl->check(m_impl->api->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "pocketvoice-fireredvad", &m_impl->env), "create env")) return false;
     if (!m_impl->check(m_impl->api->CreateSessionOptions(&m_impl->sessionOptions), "create session options")) return false;
