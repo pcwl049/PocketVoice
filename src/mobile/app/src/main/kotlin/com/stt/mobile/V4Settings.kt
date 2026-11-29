@@ -1,7 +1,10 @@
 package com.stt.mobile
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -11,148 +14,272 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 
 @Composable
 internal fun V4Settings(
-    snapshot: PocketSnapshot, host: ComposeUiHost, onDismiss: () -> Unit, onLogs: () -> Unit,
+    snapshot: PocketSnapshot,
+    host: ComposeUiHost,
+    onDismiss: () -> Unit,
+    onLogs: () -> Unit,
 ) {
-    val choosePolicy: (String) -> Unit = { id ->
+    val choose: (String) -> Unit = { id ->
         if (id != snapshot.backendPolicy) host.setBackendPolicy(id)
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         PageHeader("设置", onDismiss)
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-            Text("模型", color = VoiceColors.ink, fontSize = 20.sp,
-                modifier = Modifier.padding(start = 8.dp, bottom = 10.dp))
-            GlassCard {
-                Column(Modifier.selectableGroup().padding(vertical = 3.dp)) {
-                    val autoSelected = snapshot.backendPolicy == "auto"
-                    ModelSelectionRow(autoSelected) {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 57.dp)
-                            .selectable(autoSelected, role = Role.RadioButton, onClick = { choosePolicy("auto") })
-                            .padding(horizontal = 24.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("自动", color = VoiceColors.ink, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.weight(1f))
-                            if (autoSelected) SelectedMark()
-                        }
-                    }
-                    ModelRow("SenseVoice", listOf("NPU" to "standard"), snapshot.backendPolicy, choosePolicy)
-                    SettingsDivider()
-                    ModelRow("FireRed", listOf("CPU" to "firered", "NPU" to "firered_qnn"), snapshot.backendPolicy, choosePolicy)
-                    SettingsDivider()
-                    ModelRow("Paraformer", listOf("CPU" to "mixed", "NPU" to "fast"), snapshot.backendPolicy, choosePolicy)
-                    SettingsDivider()
-                    ModelRow("Qwen3", listOf("CPU" to "rescue"), snapshot.backendPolicy, choosePolicy)
-                    SettingsDivider()
-                    ModelRow("Zipformer", listOf("NPU" to "zipformer_qnn"), snapshot.backendPolicy, choosePolicy, experimental = true)
+        Column(
+            Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
+                .padding(bottom = 24.dp),
+        ) {
+            SettingsHeading("识别引擎")
+            PaperCard(radius = 20.dp) {
+                val policy = snapshot.backendPolicy
+                Column(Modifier.fillMaxWidth().selectableGroup().padding(6.dp)) {
+                    SingleEngineRow("自动选择", "auto", policy, choose, subtitle = "按设备能力自动匹配最佳引擎")
+                    if (policy != "auto" && policy != "standard") SettingsDivider()
+                    SingleEngineRow("SenseVoice", "standard", policy, choose, accelerator = "NPU")
+                    if (policy != "standard" && policy != "firered" && policy != "firered_qnn") SettingsDivider()
+                    DualEngineRow("FireRed", "firered", "firered_qnn", policy, choose)
+                    if (policy != "firered" && policy != "firered_qnn" && policy != "mixed" && policy != "fast") SettingsDivider()
+                    DualEngineRow("Paraformer", "mixed", "fast", policy, choose)
+                    if (policy != "mixed" && policy != "fast" && policy != "rescue") SettingsDivider()
+                    SingleEngineRow("Qwen3", "rescue", policy, choose, accelerator = "CPU")
+                    if (policy != "rescue" && policy != "zipformer_qnn") SettingsDivider()
+                    SingleEngineRow("Zipformer", "zipformer_qnn", policy, choose, accelerator = "NPU", experimental = true)
                 }
             }
-            Spacer(Modifier.height(32.dp))
-            GlassCard {
-                Column(Modifier.padding(horizontal = 8.dp)) {
-                    VoiceActionRow(VoiceIcon.Import,
-                        if (snapshot.importStatus == "导入中") "正在导入…" else "导入模型",
-                        onClick = { host.importModelPack() }, enabled = snapshot.importStatus != "导入中")
-                    if (snapshot.importStatus.isNotBlank() && snapshot.importStatus != "导入中") {
-                        Text(snapshot.importStatus,
-                            color = if (snapshot.importStatus.startsWith("导入失败")) VoiceColors.error else VoiceColors.secondary,
-                            fontSize = 13.sp, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
-                    }
-                    VoiceDivider(Modifier.padding(horizontal = 8.dp))
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                        .toggleable(snapshot.cacheEnabled, role = Role.Switch, onValueChange = { host.setCacheEnabled(it) })
-                        .semantics { contentDescription = "识别缓存" }
-                        .padding(horizontal = 14.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        VoiceGlyph(VoiceIcon.Cache, VoiceColors.ink, Modifier.size(24.dp))
-                        Text("缓存", color = VoiceColors.ink, fontSize = 18.sp, fontWeight = FontWeight.Medium,
-                            modifier = Modifier.weight(1f))
-                        Box(Modifier.size(60.dp, 30.dp).background(
-                            if (snapshot.cacheEnabled) VoiceColors.accent else Color(0xFFCFD0D2), CircleShape,
-                        ).padding(2.5.dp)) {
-                            Box(Modifier.align(if (snapshot.cacheEnabled) Alignment.CenterEnd else Alignment.CenterStart)
-                                .size(25.dp).background(Color.White, CircleShape).border(.5.dp, Color(0xFFC7C9D0), CircleShape))
-                        }
-                    }
-                    VoiceDivider(Modifier.padding(horizontal = 8.dp))
-                    VoiceActionRow(VoiceIcon.Document, "日志", onLogs)
+
+            Spacer(Modifier.height(22.dp))
+            SettingsHeading("模型与运行")
+            PaperCard(radius = 20.dp) {
+                Column(Modifier.fillMaxWidth().padding(4.dp)) {
+                    ImportModelRow(snapshot.importStatus, host::importModelPack)
+                    SettingsDivider()
+                    CacheRow(snapshot.cacheEnabled, host::setCacheEnabled)
+                    SettingsDivider()
+                    VoiceActionRow(
+                        VoiceIcon.Log, "运行日志",
+                        subtitle = "查看本地服务状态与排错信息",
+                        trailingText = "${snapshot.logs.size} 条",
+                        onClick = onLogs,
+                    )
                 }
             }
         }
     }
+}
+
+@Composable
+private fun SettingsHeading(title: String) {
+    Text(title, color = VoiceColors.secondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(start = 8.dp, bottom = 8.dp).semantics { heading() })
 }
 
 @Composable
 private fun SettingsDivider() {
-    VoiceDivider(Modifier.padding(horizontal = 16.dp))
+    VoiceDivider(Modifier.padding(horizontal = 12.dp))
+}
+
+private fun Modifier.engineSurface(selected: Boolean): Modifier {
+    val shape = RoundedCornerShape(14.dp)
+    return fillMaxWidth().padding(vertical = 2.dp).clip(shape).then(
+        if (selected) Modifier.background(VoiceColors.accentSoft).border(1.25.dp, VoiceColors.accent.copy(alpha = 0.55f), shape)
+        else Modifier,
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ModelRow(
-    name: String, backends: List<Pair<String, String>>, policy: String,
-    onSelect: (String) -> Unit, experimental: Boolean = false,
+private fun SingleEngineRow(
+    name: String,
+    id: String,
+    policy: String,
+    choose: (String) -> Unit,
+    subtitle: String? = null,
+    accelerator: String? = null,
+    experimental: Boolean = false,
 ) {
-    val selected = backends.any { it.second == policy }
-    val showMark = selected && backends.size == 1
-    ModelSelectionRow(selected) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 57.dp)
-            .padding(start = 24.dp, end = if (showMark) 24.dp else 17.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (showMark) 12.dp else 8.dp)) {
-            FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(name, color = VoiceColors.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold,
+    val active = policy == id
+    Row(
+        Modifier.engineSurface(active).selectable(active, role = Role.RadioButton) { choose(id) }
+            .heightIn(min = 52.dp).padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(name, color = VoiceColors.ink, fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
                     modifier = Modifier.align(Alignment.CenterVertically))
-                if (experimental) Text("实验", color = Color(0xFF82520C), fontSize = 12.sp,
-                    modifier = Modifier.align(Alignment.CenterVertically).background(Color(0xFFFFD989), CircleShape)
-                        .padding(horizontal = 9.dp, vertical = 1.dp))
+                if (experimental) VoiceBadge("实验", VoiceColors.warnSoft, VoiceColors.warn,
+                    Modifier.align(Alignment.CenterVertically))
             }
-            backends.forEach { (label, id) ->
-                val active = id == policy
-                Box(Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp).clip(CircleShape)
-                    .semantics { contentDescription = "$name $label${if (experimental) "，实验性" else ""}" }
-                    .selectable(active, role = Role.RadioButton, onClick = { onSelect(id) }), Alignment.Center) {
-                    Box(Modifier.widthIn(min = 72.dp).heightIn(min = 31.dp).background(Color(0x6EFFFFFF), CircleShape)
-                        .border(1.dp, if (active) VoiceColors.accent else Color(0xFF989DB7), CircleShape),
-                        contentAlignment = Alignment.Center) {
-                        Text(label, color = if (active) VoiceColors.accent else VoiceColors.secondary,
-                            fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp))
-                    }
-                }
+            if (subtitle != null) {
+                Text(subtitle, color = VoiceColors.secondary, fontSize = 12.sp, lineHeight = 17.sp,
+                    modifier = Modifier.padding(top = 3.dp))
             }
-            if (showMark) SelectedMark()
+        }
+        if (accelerator != null) VoiceBadge(accelerator)
+        if (active) {
+            Box(Modifier.size(22.dp).background(VoiceColors.accent, CircleShape), Alignment.Center) {
+                VoiceGlyph(VoiceIcon.Check, Color.White, Modifier.size(16.dp))
+            }
         }
     }
 }
 
 @Composable
-private fun ModelSelectionRow(selected: Boolean, content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
-    Box(Modifier.fillMaxWidth().clip(shape)) {
-        if (selected) Box(Modifier.matchParentSize().padding(2.dp)
-            .background(Brush.horizontalGradient(listOf(Color(0x237F6EFF), Color(0x1D685BE2))), shape)
-            .border(1.25.dp, Brush.horizontalGradient(listOf(Color(0xFFAA97FD), VoiceColors.accent)), shape))
-        content()
+private fun DualEngineRow(
+    name: String,
+    cpu: String,
+    npu: String,
+    policy: String,
+    choose: (String) -> Unit,
+) {
+    val active = policy == cpu || policy == npu
+    val currentChoose by rememberUpdatedState(choose)
+    Box(Modifier.engineSurface(active)) {
+        // The two backend radios already expose both actions to keyboards and TalkBack.
+        // The model label and remaining space are a pointer shortcut, not a third radio.
+        if (!active) Box(Modifier.matchParentSize().pointerInput(npu) {
+            detectTapGestures { currentChoose(npu) }
+        })
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+            val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+            val stacked = maxWidth < 320.dp * fontScale
+            if (stacked) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    EngineName(name, Modifier.padding(top = 4.dp))
+                    BackendSegments(name, cpu, npu, policy, choose)
+                }
+            } else {
+                Row(Modifier.fillMaxWidth().heightIn(min = 42.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    EngineName(name, Modifier.weight(1f))
+                    BackendSegments(name, cpu, npu, policy, choose)
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun SelectedMark() {
-    Box(Modifier.size(24.dp).background(Brush.linearGradient(listOf(Color(0xFF9D8CFF), VoiceColors.accent)), CircleShape),
-        Alignment.Center) {
-        VoiceGlyph(VoiceIcon.Check, Color.White, Modifier.size(18.dp))
+private fun EngineName(name: String, modifier: Modifier = Modifier) {
+    Text(name, modifier = modifier, color = VoiceColors.ink,
+        fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+}
+
+@Composable
+private fun BackendSegments(
+    name: String, cpu: String, npu: String, policy: String, choose: (String) -> Unit,
+) {
+    Row(
+        Modifier.clip(RoundedCornerShape(9.dp)).background(VoiceColors.well).padding(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BackendSegment(name, "CPU", cpu, policy, choose)
+        if (policy != cpu && policy != npu) {
+            Box(Modifier.width(1.dp).height(14.dp).background(VoiceColors.borderStrong))
+        }
+        BackendSegment(name, "NPU", npu, policy, choose)
+    }
+}
+
+@Composable
+private fun BackendSegment(name: String, label: String, id: String, policy: String, choose: (String) -> Unit) {
+    val active = policy == id
+    Box(
+        Modifier.widthIn(min = 48.dp).heightIn(min = 28.dp).clip(RoundedCornerShape(7.dp))
+            .background(if (active) VoiceColors.ink else Color.Transparent)
+            .selectable(active, role = Role.RadioButton) { choose(id) }
+            .semantics { contentDescription = "$name $label" }
+            .padding(horizontal = 9.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = if (active) Color.White else VoiceColors.secondary,
+            fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun ImportModelRow(status: String, onImport: () -> Unit) {
+    var awaitingPicker by remember { mutableStateOf(false) }
+    val importing = status == "导入中"
+    LaunchedEffect(awaitingPicker, importing) {
+        if (awaitingPicker) {
+            if (!importing) delay(2_000L)
+            awaitingPicker = false
+        }
+    }
+    VoiceActionRow(
+        VoiceIcon.Import, "导入模型包",
+        subtitle = when {
+            importing -> "正在导入…"
+            awaitingPicker -> "等待选择文件…"
+            else -> null
+        },
+        enabled = !awaitingPicker && !importing,
+        onClick = {
+            if (!awaitingPicker && !importing) {
+                awaitingPicker = true
+                onImport()
+            }
+        },
+    )
+    if (status.isNotBlank() && !importing && !awaitingPicker) {
+        val error = status.startsWith("导入失败")
+        Text(
+            status, color = if (error) VoiceColors.error else VoiceColors.live,
+            fontSize = 13.sp, lineHeight = 18.sp,
+            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
+                .background(if (error) VoiceColors.errorSoft else VoiceColors.liveSoft, RoundedCornerShape(10.dp))
+                .semantics { liveRegion = LiveRegionMode.Polite }
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun CacheRow(enabled: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+            .toggleable(enabled, role = Role.Switch, onValueChange = onChange)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(34.dp).background(VoiceColors.wellSubtle, RoundedCornerShape(10.dp)), Alignment.Center) {
+            VoiceGlyph(VoiceIcon.Cache, VoiceColors.ink, Modifier.size(18.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text("识别结果缓存", color = VoiceColors.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text("重复语句直接复用上次结果", color = VoiceColors.secondary, fontSize = 12.sp,
+                lineHeight = 17.sp, modifier = Modifier.padding(top = 2.dp))
+        }
+        val offset by animateDpAsState(if (enabled) 20.dp else 0.dp)
+        val track by animateColorAsState(if (enabled) VoiceColors.accent else VoiceColors.borderStrong)
+        Box(
+            Modifier.size(48.dp, 28.dp).background(track, CircleShape).padding(3.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(Modifier.offset(x = offset).size(22.dp).background(Color.White, CircleShape))
+        }
     }
 }

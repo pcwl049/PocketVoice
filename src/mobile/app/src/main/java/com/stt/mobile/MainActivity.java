@@ -34,7 +34,7 @@ public class MainActivity extends ComponentActivity {
     private static final String TAG = "PocketVoice";
     private static final int PORT = 27000;
     private static final int MAX_LOG_ROWS = 200;
-    private static final int APP_BACKGROUND = Color.rgb(234, 241, 255);
+    private static final int APP_BACKGROUND = Color.rgb(241, 246, 247);
     private static final int REQUEST_POST_NOTIFICATIONS = 1001;
     private static final int REQUEST_IMPORT_MODEL_PACK = 1002;
     private static final String PREFS_NAME = "pocketvoice_prefs";
@@ -62,12 +62,22 @@ public class MainActivity extends ComponentActivity {
     private boolean pendingPolicyRestart = false;
     private static MainActivity activeInstance = null;
 
+    private static volatile boolean nativeLibLoaded = false;
+
     static {
-        try {
-            System.loadLibrary("stt_native");
-            Log.i(TAG, "Native lib loaded");
-        } catch (UnsatisfiedLinkError e) {
-            Log.e(TAG, "Native lib not found: " + e.getMessage());
+        String primaryAbi = Build.SUPPORTED_ABIS != null && Build.SUPPORTED_ABIS.length > 0
+                ? Build.SUPPORTED_ABIS[0]
+                : "";
+        if (primaryAbi.startsWith("x86")) {
+            Log.w(TAG, "Skipping arm64 stt_native load on x86 ABI: " + primaryAbi);
+        } else {
+            try {
+                System.loadLibrary("stt_native");
+                nativeLibLoaded = true;
+                Log.i(TAG, "Native lib loaded");
+            } catch (UnsatisfiedLinkError e) {
+                Log.e(TAG, "Native lib not found: " + e.getMessage());
+            }
         }
     }
 
@@ -467,7 +477,9 @@ public class MainActivity extends ComponentActivity {
 
     private void setCacheEnabled(boolean enabled) {
         recognitionCacheEnabled = enabled;
-        nativeSetRecognitionCacheEnabled(enabled);
+        if (nativeLibLoaded) {
+            nativeSetRecognitionCacheEnabled(enabled);
+        }
         addLog("Cache: " + (enabled ? "on" : "off"));
     }
 
@@ -490,6 +502,11 @@ public class MainActivity extends ComponentActivity {
     }
 
     private String prepareQnnRuntimeDir() {
+        String packagedRuntime = SttForegroundService.packagedQnnRuntimeDir(this);
+        if (packagedRuntime != null) {
+            return packagedRuntime;
+        }
+
         File runtimeDir = new File(getFilesDir(), "qnn-runtime");
         if (!runtimeDir.exists() && !runtimeDir.mkdirs()) {
             addLog("QNN runtime dir unavailable: " + runtimeDir.getAbsolutePath());
@@ -740,7 +757,7 @@ public class MainActivity extends ComponentActivity {
         if (stopping) {
             return "stopping";
         }
-        if (started) {
+        if (started && nativeLibLoaded) {
             try {
                 String status = nativeGetStatus();
                 if (status.startsWith("error:")) {
@@ -767,7 +784,9 @@ public class MainActivity extends ComponentActivity {
 
         JSONObject json = new JSONObject();
         try {
-            JSONObject runtime = new JSONObject(nativeGetRuntimeSnapshot());
+            JSONObject runtime = nativeLibLoaded
+                    ? new JSONObject(nativeGetRuntimeSnapshot())
+                    : new JSONObject();
             json.put("status", status);
             String fallbackBackend = "unknown";
             if (modelDir.contains("sensevoice")) {
@@ -815,7 +834,7 @@ public class MainActivity extends ComponentActivity {
     private final Runnable statusChecker = new Runnable() {
         @Override
         public void run() {
-            if (started) {
+            if (started && nativeLibLoaded) {
                 String status = nativeGetStatus();
                 if (!status.equals(lastLoggedStatus)) {
                     addLog("Status: " + status);

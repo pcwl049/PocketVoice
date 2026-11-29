@@ -94,7 +94,7 @@ assert(
     buildScript.includes(":app:assembleDebug") &&
     buildScript.includes("-PsttUseQnn=%CMAKE_QNN_ARG%") &&
     buildScript.includes("src\\main\\jniLibs") &&
-    buildScript.includes("libQnn*.so") &&
+    buildScript.includes("stage_android_qairt.js") &&
     buildScript.includes("sensevoice-act16-fixed-prompt-expanded-preserve-layout-restrict") &&
     buildScript.includes("models\\sensevoice\\libmodel.so") &&
     buildScript.includes("STT_SKIP_QNN_LIBMODEL_REPAIR"),
@@ -106,7 +106,7 @@ assert(
     linuxCpuBuildScript.includes("rm -rf \"$APP_DIR/src/main/jniLibs\"") &&
     linuxQnnBuildScript.includes(":app:assembleDebug") &&
     linuxQnnBuildScript.includes("-PsttUseQnn=true") &&
-    linuxQnnBuildScript.includes("libQnnHtp.so") &&
+    linuxQnnBuildScript.includes("stage_android_qairt.js") &&
     linuxQnnBuildScript.includes("STT_SKIP_QNN_LIBMODEL_REPAIR"),
   "Linux Android build scripts should use the Compose Gradle build and stage the correct CPU/QNN libraries",
 );
@@ -177,32 +177,32 @@ assert(
     (composeUi.includes("delay(500)") || composeUi.includes("delay(250)")) &&
     composeUi.includes("BackHandler") &&
     composeUi.includes("safeDrawingPadding") &&
-    composeUi.includes('ModelRow("Zipformer"') &&
+    composeUi.includes('SingleEngineRow("Zipformer"') &&
     composeUi.includes("experimental = true") &&
     composeUi.includes("host.start()") &&
     composeUi.includes("host.stop()") &&
-    composeUi.includes("host.setCacheEnabled") &&
+    composeUi.includes("host::setCacheEnabled") &&
     composeUi.includes("host.clearLog") &&
     composeUi.includes("host.setBackendPolicy") &&
-    composeUi.includes("host.importModelPack"),
+    composeUi.includes("host::importModelPack"),
   "Compose UI should render the dashboard, poll runtime state, expose every controller action, and mark Zipformer experimental",
 );
 assert(
-  composeUi.includes("StaticJelly") &&
-    !composeUi.includes("rememberInfiniteTransition") &&
-    !composeUi.includes("AnimatedContent") &&
-    !composeUi.includes("AnimatedVisibility") &&
+  composeUi.includes("PaperCard") &&
+    composeUi.includes("LiveStatusRow") &&
     !composeUi.includes("ModalBottomSheet") &&
     !composeUi.includes("V4Creature("),
-  "The reference UI should use a static mascot and direct page navigation without custom animations",
+  "The UI should use native PaperCard surfaces and LiveStatusRow without legacy WebView or ModalBottomSheet",
 );
 assert(
-  composeUi.includes('"NPU" to "standard"') &&
-    composeUi.includes('"CPU" to "firered", "NPU" to "firered_qnn"') &&
-    composeUi.includes('"CPU" to "mixed", "NPU" to "fast"') &&
-    composeUi.includes('"CPU" to "rescue"') &&
-    composeUi.includes('"NPU" to "zipformer_qnn"') &&
-    composeUi.includes('choosePolicy("auto")'),
+  composeUi.includes('"standard"') &&
+    composeUi.includes('"firered"') &&
+    composeUi.includes('"firered_qnn"') &&
+    composeUi.includes('"mixed"') &&
+    composeUi.includes('"fast"') &&
+    composeUi.includes('"rescue"') &&
+    composeUi.includes('"zipformer_qnn"') &&
+    composeUi.includes('"auto"'),
   "Grouped model controls should preserve all eight existing backend policies",
 );
 assert(
