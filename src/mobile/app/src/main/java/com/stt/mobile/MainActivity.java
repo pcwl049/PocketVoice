@@ -34,7 +34,7 @@ public class MainActivity extends ComponentActivity {
     private static final String TAG = "PocketVoice";
     private static final int PORT = 27000;
     private static final int MAX_LOG_ROWS = 200;
-    private static final int APP_BACKGROUND = Color.rgb(18, 19, 19);
+    private static final int APP_BACKGROUND = Color.rgb(234, 241, 255);
     private static final int REQUEST_POST_NOTIFICATIONS = 1001;
     private static final int REQUEST_IMPORT_MODEL_PACK = 1002;
     private static final String PREFS_NAME = "pocketvoice_prefs";
@@ -158,7 +158,7 @@ public class MainActivity extends ComponentActivity {
 
     private void configureSystemBars() {
         Window window = getWindow();
-        window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(APP_BACKGROUND));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false);
@@ -177,9 +177,8 @@ public class MainActivity extends ComponentActivity {
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                         | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                         | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                        | View.SYSTEM_UI_FLAG_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+                        | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                        | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
     }
 
     @Override

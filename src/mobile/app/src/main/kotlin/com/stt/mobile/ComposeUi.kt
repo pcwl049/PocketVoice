@@ -2,84 +2,50 @@ package com.stt.mobile
 
 import android.content.Context
 import android.view.View
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.ExperimentalAnimationApi
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -88,44 +54,492 @@ import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.cos
-import kotlin.math.sin
 
-internal data class V4Palette(
-    val paper: Color,
-    val paper2: Color,
-    val card: Color,
-    val cardSolid: Color,
-    val ink: Color,
-    val ink2: Color,
-    val ink3: Color,
-    val line: Color,
-    val coral: Color,
-    val tangerine: Color,
-    val sun: Color,
-    val pink: Color,
-    val lilac: Color,
-    val sky: Color,
-    val mint: Color,
-    val leaf: Color,
-    val amber: Color,
-    val danger: Color,
-)
-
-internal val LocalV4Palette = compositionLocalOf {
-    V4Palette(
-        paper = Color(0xFFFFF6EC), paper2 = Color(0xFFFFEBDD), card = Color(0xD9FFFDF8),
-        cardSolid = Color(0xFFFFFDFA), ink = Color(0xFF2E2236), ink2 = Color(0xFF6F5F74),
-        ink3 = Color(0xFFA898AA), line = Color(0x172E2236), coral = Color(0xFFFF6A55),
-        tangerine = Color(0xFFFF9D3F), sun = Color(0xFFFFCC47), pink = Color(0xFFFF7DB2),
-        lilac = Color(0xFF9B8BFF), sky = Color(0xFF45B4FF), mint = Color(0xFF25C79A),
-        leaf = Color(0xFF45C567), amber = Color(0xFFF0A232), danger = Color(0xFFEE4F5B),
-    )
+internal object VoiceColors {
+    val background = Color(0xFFEAF1FF)
+    val ink = Color(0xFF211D42)
+    val secondary = Color(0xFF666884)
+    val accent = Color(0xFF7063E9)
+    val line = Color(0xFFD3DAF0)
+    val error = Color(0xFFB63E58)
 }
 
-internal val DisplayFont = FontFamily.SansSerif
-internal val BodyFont = FontFamily.SansSerif
-internal val MonoFont = FontFamily.Monospace
+object ComposeUi {
+    @JvmStatic
+    fun createView(context: Context, host: ComposeUiHost): View = ComposeView(context).apply {
+        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        setContent { PocketVoiceApp(host) }
+    }
+}
+
+@Composable
+private fun PocketVoiceApp(host: ComposeUiHost) {
+    var snapshot by remember { mutableStateOf(readSnapshot(host)) }
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    var page by rememberSaveable { mutableStateOf("home") }
+    var logsParent by rememberSaveable { mutableStateOf("home") }
+    LaunchedEffect(host) {
+        while (isActive) {
+            snapshot = readSnapshot(host)
+            nowMs = System.currentTimeMillis() / 1000 * 1000
+            delay(250)
+        }
+    }
+    val onBack = { page = if (page == "logs") logsParent else "home" }
+    BackHandler(enabled = page != "home", onBack = onBack)
+    MaterialTheme(colorScheme = lightColorScheme(
+        primary = VoiceColors.accent, background = VoiceColors.background,
+        surface = VoiceColors.background, onSurface = VoiceColors.ink,
+    )) {
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
+            Color(0xFFF0F4FE), Color(0xFFE7EFFB), Color(0xFFEAF1FF),
+        ))).drawWithCache {
+            val wash = Brush.radialGradient(listOf(Color(0x667F94E9), Color.Transparent),
+                center = Offset(size.width * .88f, size.height * .58f), radius = size.width * .83f)
+            val light = Brush.radialGradient(listOf(Color(0x96FFFFFF), Color.Transparent),
+                center = Offset(size.width * .16f, size.height * .70f), radius = size.width * .88f)
+            onDrawBehind { drawRect(wash, alpha = .28f); drawRect(light, alpha = .60f) }
+        }.safeDrawingPadding()) {
+            when (page) {
+                "settings" -> V4Settings(snapshot, host, onBack) {
+                    logsParent = "settings"
+                    page = "logs"
+                }
+                "logs" -> LogsPage(snapshot, onBack, onClear = { host.clearLog() })
+                "history" -> HistoryPage(snapshot, onBack)
+                else -> HomePage(snapshot, nowMs, host,
+                    onSettings = { page = "settings" },
+                    onHistory = { page = "history" },
+                    onLogs = { logsParent = "home"; page = "logs" },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomePage(
+    snapshot: PocketSnapshot, nowMs: Long, host: ComposeUiHost,
+    onSettings: () -> Unit, onHistory: () -> Unit, onLogs: () -> Unit,
+) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Row(Modifier.fillMaxWidth().padding(start = 10.dp, top = 2.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("PocketVoice", color = VoiceColors.ink, fontSize = 32.sp,
+                    fontWeight = FontWeight.ExtraBold, letterSpacing = .35.sp, modifier = Modifier.weight(1f))
+                VoiceIconButton(VoiceIcon.Settings, "打开设置", onClick = onSettings)
+            }
+            val statusColor = when (snapshot.status) {
+                "running" -> Color(0xFF38B94C)
+                "starting", "stopping" -> Color(0xFFD19B37)
+                "error" -> VoiceColors.error
+                else -> VoiceColors.secondary
+            }
+            Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(12.dp).background(statusColor, CircleShape))
+                Text(statusLabel(snapshot.status), color = VoiceColors.ink, fontSize = 19.sp,
+                    fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 12.dp))
+            }
+            Box(Modifier.fillMaxWidth().padding(top = 28.dp)) {
+                LatestRecognition(snapshot, nowMs, Modifier.padding(top = 4.dp))
+                StaticJelly(Modifier.align(Alignment.TopEnd).offset(x = (-15).dp, y = (-46).dp).size(106.dp, 68.dp))
+            }
+            if (snapshot.lastError.isNotBlank() && snapshot.status == "error") {
+                Text(snapshot.lastError, color = VoiceColors.error, fontSize = 14.sp,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp))
+            }
+            Text("最近", color = VoiceColors.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .clickable(role = Role.Button, onClickLabel = "查看全部识别记录", onClick = onHistory)
+                    .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 4.dp))
+            val recent = snapshot.history.dropWhile {
+                it.updatedMs == snapshot.lastUpdatedMs && it.text == snapshot.lastText
+            }.take(2)
+            if (recent.isEmpty()) {
+                Text("暂无更早记录", color = VoiceColors.secondary, fontSize = 16.sp,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+            }
+            recent.forEachIndexed { index, item ->
+                RecognitionRow(item)
+                if (index < recent.lastIndex) VoiceDivider(Modifier.padding(horizontal = 12.dp))
+            }
+            VoiceActionRow(VoiceIcon.Log, "运行日志", onLogs,
+                modifier = Modifier.padding(vertical = 6.dp), color = VoiceColors.secondary)
+        }
+        Spacer(Modifier.height(5.dp))
+        ServiceDock(snapshot, host, onSettings)
+        Spacer(Modifier.height(9.dp))
+    }
+}
+
+@Composable
+private fun LatestRecognition(snapshot: PocketSnapshot, nowMs: Long, modifier: Modifier = Modifier) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember(snapshot.lastUpdatedMs, snapshot.lastText) { mutableStateOf(false) }
+    LaunchedEffect(copied) { if (copied) { delay(1800); copied = false } }
+    val hasResult = snapshot.lastUpdatedMs > 0
+    val latest = snapshot.lastText.ifBlank { if (hasResult) "未识别到文字" else "等待第一句话" }
+    GlassCard(modifier, radius = 31, brightRim = true) {
+        Column(Modifier.padding(start = 26.dp, end = 26.dp, top = 18.dp, bottom = 22.dp)) {
+            Text("最近识别", color = VoiceColors.ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            SelectionContainer {
+                Text(latest, color = if (hasResult) VoiceColors.ink else VoiceColors.secondary,
+                    fontSize = if (latest.length > 36) 28.sp else 43.sp,
+                    lineHeight = if (latest.length > 36) 42.sp else 61.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 148.dp).padding(top = 14.dp, bottom = 10.dp))
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (copied) "已复制" else if (hasResult) formatAge(snapshot.lastUpdatedMs, nowMs) else "尚无记录",
+                    color = VoiceColors.secondary, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                VoiceIconButton(VoiceIcon.Copy, "复制最近识别", enabled = snapshot.lastText.isNotBlank()) {
+                    clipboard.setText(AnnotatedString(snapshot.lastText))
+                    copied = true
+                }
+            }
+            VoiceDivider(Modifier.padding(top = 6.dp, bottom = 14.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally)) {
+                    VoiceGlyph(VoiceIcon.Bolt, VoiceColors.accent, Modifier.size(22.dp))
+                    Text(if (hasResult) "${snapshot.lastRecognizeMs} ms 识别" else "— ms 识别",
+                        color = VoiceColors.secondary, fontSize = 16.sp)
+                }
+                Box(Modifier.width(1.dp).height(22.dp).background(VoiceColors.line))
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center) {
+                    VoiceGlyph(VoiceIcon.Wave, VoiceColors.accent, Modifier.size(22.dp))
+                    Text(if (hasResult) String.format(Locale.US, "  %.1f s 音频", snapshot.lastAudioMs / 1000.0) else "  — s 音频",
+                        color = VoiceColors.secondary, fontSize = 16.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ServiceDock(snapshot: PocketSnapshot, host: ComposeUiHost, onSettings: () -> Unit) {
+    val busy = snapshot.status == "starting" || snapshot.status == "stopping"
+    val running = snapshot.status == "running"
+    GlassCard(radius = 29, brightRim = true) {
+        Column(Modifier.padding(8.dp)) {
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                .clickable(role = Role.Button, onClickLabel = "选择模型", onClick = onSettings)
+                .padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                VoiceGlyph(VoiceIcon.Spark, VoiceColors.accent, Modifier.size(28.dp))
+                Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+                    Text(backendName(snapshot.backend), color = VoiceColors.ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    Text("${policyTitle(snapshot.backendPolicy)} · ${accelLabel(snapshot)}",
+                        color = VoiceColors.secondary, fontSize = 16.sp)
+                }
+                VoiceGlyph(VoiceIcon.Chevron, VoiceColors.ink, Modifier.size(20.dp))
+            }
+            Row(Modifier.padding(top = 8.dp, bottom = 9.dp).fillMaxWidth().heightIn(min = 60.dp)
+                .clip(CircleShape).background(Brush.horizontalGradient(listOf(
+                    Color(0xFF7A78E6).copy(alpha = if (busy) .55f else 1f),
+                    Color(0xFF6063DC).copy(alpha = if (busy) .55f else 1f),
+                )))
+                .clickable(enabled = !busy, role = Role.Button) {
+                    if (running) host.stop() else host.start()
+                }.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                VoiceGlyph(if (running) VoiceIcon.Stop else VoiceIcon.Play, Color.White, Modifier.size(25.dp))
+                Text(when (snapshot.status) {
+                    "running" -> "停止服务"
+                    "starting" -> "正在启动…"
+                    "stopping" -> "正在停止…"
+                    "error" -> "重试启动"
+                    else -> "启动服务"
+                }, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecognitionRow(item: RecognitionItem) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember(item) { mutableStateOf(false) }
+    LaunchedEffect(copied) { if (copied) { delay(1800); copied = false } }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+        .clickable(enabled = item.text.isNotBlank(), role = Role.Button, onClickLabel = "复制识别文字") {
+            clipboard.setText(AnnotatedString(item.text)); copied = true
+        }.padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(item.text.ifBlank { "未识别到文字" }, color = VoiceColors.ink, fontSize = 18.sp, fontWeight = FontWeight.Medium,
+            lineHeight = 24.sp, modifier = Modifier.weight(1f))
+        Text(if (copied) "已复制" else if (item.updatedMs > 0)
+            SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(item.updatedMs)) else "—",
+            color = VoiceColors.secondary, fontSize = 16.sp)
+    }
+}
+
+@Composable
+private fun HistoryPage(snapshot: PocketSnapshot, onBack: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        PageHeader("最近", onBack)
+        LazyColumn {
+            if (snapshot.history.isEmpty()) item {
+                Text("暂无识别记录", color = VoiceColors.secondary, modifier = Modifier.padding(16.dp))
+            }
+            items(snapshot.history) { item ->
+                RecognitionRow(item)
+                VoiceDivider(Modifier.padding(horizontal = 14.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun LogsPage(snapshot: PocketSnapshot, onBack: () -> Unit, onClear: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        PageHeader("运行日志", onBack, onClear)
+        SelectionContainer {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                item {
+                    Text("${snapshot.backend}\n${snapshot.modelDir}\n端口 ${snapshot.port} · 已识别 ${snapshot.totalRequests} · 缓存命中 ${snapshot.cacheHits}",
+                        color = VoiceColors.secondary, fontSize = 13.sp, lineHeight = 20.sp)
+                }
+                items(snapshot.logs.ifEmpty { listOf("暂无日志") }) { line ->
+                    Text(line, color = VoiceColors.ink, fontSize = 13.sp, lineHeight = 20.sp,
+                        fontFamily = FontFamily.Monospace)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PageHeader(title: String, onBack: () -> Unit, onClear: (() -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+        VoiceIconButton(VoiceIcon.Back, "返回", onClick = onBack)
+        Text(title, color = VoiceColors.ink, fontSize = 28.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f).padding(start = 16.dp))
+        if (onClear != null) Text("清空", color = VoiceColors.accent, fontSize = 16.sp,
+            modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = onClear).padding(14.dp))
+    }
+}
+
+@Composable
+internal fun GlassCard(
+    modifier: Modifier = Modifier, radius: Int = 20, brightRim: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    val shape = RoundedCornerShape(radius.dp)
+    val shadowColor = Color(0xFF9DAEDE)
+    val rim = if (brightRim) Brush.linearGradient(listOf(Color.White, Color(0xB8FFFFFF), Color(0xEBFFFFFF)))
+    else Brush.verticalGradient(listOf(Color(0xFFDAE3F8), Color(0xFFCFDAF3)))
+    Box(modifier.fillMaxWidth().shadow(if (brightRim) 8.dp else 4.dp, shape, clip = false,
+        ambientColor = shadowColor, spotColor = shadowColor).clip(shape).drawWithCache {
+        val frostColors = if (brightRim) listOf(Color(0xFFF8FAFE), Color(0xFFF0F3FD), Color(0xFFE4E9FA))
+        else listOf(Color(0xFFF5F7FD), Color(0xFFF0F4FD), Color(0xFFEBEFFB))
+        val frost = Brush.linearGradient(frostColors,
+            start = Offset.Zero, end = Offset(size.width, size.height))
+        val reflection = Brush.radialGradient(listOf(Color(0x78FFFFFF), Color.Transparent),
+            center = Offset(size.width * .02f, size.height * .86f), radius = size.width * .89f)
+        onDrawBehind { drawRect(frost); drawRect(reflection) }
+    }.border(if (brightRim) 1.5.dp else 1.dp, rim, shape)) { content() }
+}
+
+@Composable
+internal fun VoiceDivider(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().height(1.dp).background(VoiceColors.line))
+}
+
+@Composable
+internal fun VoiceActionRow(
+    icon: VoiceIcon, title: String, onClick: () -> Unit, modifier: Modifier = Modifier,
+    color: Color = VoiceColors.ink, enabled: Boolean = true,
+) {
+    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        .padding(horizontal = 14.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        VoiceGlyph(icon, color, Modifier.size(24.dp))
+        Text(title, color = color, fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+        VoiceGlyph(VoiceIcon.Chevron, VoiceColors.secondary, Modifier.size(20.dp))
+    }
+}
+
+internal enum class VoiceIcon { Settings, Back, Chevron, Copy, Bolt, Wave, Spark, Stop, Play, Log, Document, Import, Cache, Check }
+
+@Composable
+internal fun VoiceIconButton(icon: VoiceIcon, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(Modifier.size(48.dp).clip(CircleShape).semantics { contentDescription = label }
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick), Alignment.Center) {
+        VoiceGlyph(icon, (if (icon == VoiceIcon.Copy) VoiceColors.accent else VoiceColors.ink)
+            .copy(alpha = if (enabled) 1f else .35f), Modifier.size(if (icon == VoiceIcon.Settings) 31.dp else 27.dp))
+    }
+}
+
+@Composable
+internal fun VoiceGlyph(icon: VoiceIcon, color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        scale(size.width / 24f, size.height / 24f, pivot = Offset.Zero) {
+            val stroke = Stroke(1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            fun line(vararg points: Float) {
+                val path = Path().apply {
+                    moveTo(points[0], points[1])
+                    for (index in 2 until points.size step 2) lineTo(points[index], points[index + 1])
+                }
+                drawPath(path, color, style = stroke)
+            }
+            when (icon) {
+                VoiceIcon.Back -> { line(10f, 4f, 2f, 12f, 10f, 20f); line(3f, 12f, 22f, 12f) }
+                VoiceIcon.Chevron -> line(9f, 5f, 15f, 12f, 9f, 19f)
+                VoiceIcon.Check -> line(5f, 12f, 10f, 17f, 19f, 7f)
+                VoiceIcon.Copy -> {
+                    drawRoundRect(color, Offset(9f, 3f), Size(13f, 14f), CornerRadius(2.5f), style = stroke)
+                    drawRoundRect(VoiceColors.background, Offset(3f, 8f), Size(13f, 14f), CornerRadius(2.5f))
+                    drawRoundRect(color, Offset(3f, 8f), Size(13f, 14f), CornerRadius(2.5f), style = stroke)
+                }
+                VoiceIcon.Stop -> drawRoundRect(color, Offset(3f, 3f), Size(18f, 18f), CornerRadius(2.5f))
+                VoiceIcon.Play -> drawPath(Path().apply { moveTo(7f, 3f); lineTo(21f, 12f); lineTo(7f, 21f); close() }, color)
+                VoiceIcon.Bolt -> line(15f, 2f, 5f, 13f, 11f, 14f, 8f, 22f, 19f, 10f, 13f, 9f, 15f, 2f)
+                VoiceIcon.Wave -> {
+                    listOf(7f, 13f, 20f, 13f, 7f).forEachIndexed { index, height ->
+                        line(3f + index * 4.5f, 12f - height / 2, 3f + index * 4.5f, 12f + height / 2)
+                    }
+                }
+                VoiceIcon.Log -> {
+                    drawRoundRect(color, Offset(3f, 3f), Size(18f, 18f), CornerRadius(2f), style = stroke)
+                    line(7f, 8f, 16f, 8f); line(7f, 13f, 15f, 13f)
+                }
+                VoiceIcon.Document -> {
+                    line(6f, 2f, 14f, 2f, 21f, 9f, 21f, 22f, 4f, 22f, 4f, 4f, 6f, 2f)
+                    line(14f, 2f, 14f, 9f, 21f, 9f)
+                    line(8f, 13f, 16f, 13f); line(8f, 17f, 16f, 17f)
+                }
+                VoiceIcon.Import -> {
+                    line(12f, 16f, 12f, 2f); line(6f, 8f, 12f, 2f, 18f, 8f)
+                    line(3f, 15f, 3f, 21f, 21f, 21f, 21f, 15f)
+                }
+                VoiceIcon.Cache -> {
+                    drawOval(color, Offset(3f, 2f), Size(18f, 7f), style = stroke)
+                    line(3f, 6f, 3f, 18f); line(21f, 6f, 21f, 18f)
+                    drawArc(color, 0f, 180f, false, Offset(3f, 8f), Size(18f, 7f), style = stroke)
+                    drawArc(color, 0f, 180f, false, Offset(3f, 14f), Size(18f, 7f), style = stroke)
+                }
+                VoiceIcon.Spark -> {
+                    val path = Path().apply {
+                        moveTo(12f, 1f); cubicTo(15f, 9f, 15f, 9f, 23f, 12f)
+                        cubicTo(15f, 15f, 15f, 15f, 12f, 23f)
+                        cubicTo(9f, 15f, 9f, 15f, 1f, 12f)
+                        cubicTo(9f, 9f, 9f, 9f, 12f, 1f); close()
+                    }
+                    drawPath(path, color, style = stroke)
+                }
+                VoiceIcon.Settings -> {
+                    val path = Path().apply {
+                        moveTo(10f, 2f); lineTo(14f, 2f); lineTo(15.3f, 5.4f); lineTo(17.2f, 6.5f)
+                        lineTo(20.8f, 5.9f); lineTo(22.8f, 9.4f); lineTo(20.5f, 12f)
+                        lineTo(22.8f, 14.6f); lineTo(20.8f, 18.1f); lineTo(17.2f, 17.5f)
+                        lineTo(15.3f, 18.6f); lineTo(14f, 22f); lineTo(10f, 22f)
+                        lineTo(8.7f, 18.6f); lineTo(6.8f, 17.5f); lineTo(3.2f, 18.1f)
+                        lineTo(1.2f, 14.6f); lineTo(3.5f, 12f); lineTo(1.2f, 9.4f)
+                        lineTo(3.2f, 5.9f); lineTo(6.8f, 6.5f); lineTo(8.7f, 5.4f); close()
+                    }
+                    drawPath(path, color, style = stroke)
+                    drawCircle(color, 4f, Offset(12f, 12f), style = stroke)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StaticJelly(modifier: Modifier) {
+    Canvas(modifier) {
+        scale(size.width / 140f, size.height / 100f, pivot = Offset.Zero) {
+            drawOval(Color(0x237178C7), Offset(2f, 81f), Size(136f, 18f))
+            drawOval(Color(0x28636CC3), Offset(14f, 83f), Size(112f, 11f))
+            val body = Path().apply {
+                moveTo(15f, 76f)
+                cubicTo(11f, 47f, 34f, 10f, 67f, 9f)
+                cubicTo(100f, 7f, 126f, 39f, 126f, 73f)
+                cubicTo(127f, 88f, 116f, 92f, 104f, 88f)
+                cubicTo(90f, 83f, 87f, 97f, 72f, 91f)
+                cubicTo(56f, 83f, 52f, 94f, 38f, 89f)
+                cubicTo(27f, 85f, 17f, 91f, 15f, 76f); close()
+            }
+            drawPath(body, Brush.linearGradient(listOf(Color(0xFFEEEDFF), Color(0xFFC6C7FF), Color(0xFFABADEC)),
+                Offset(24f, 11f), Offset(118f, 96f)))
+            clipPath(body) {
+                drawRect(Brush.radialGradient(listOf(Color(0xCFFBFAFF), Color.Transparent),
+                    center = Offset(36f, 17f), radius = 67f))
+                drawRect(Brush.radialGradient(listOf(Color(0x92FAF8FF), Color.Transparent),
+                    center = Offset(62f, 99f), radius = 61f))
+            }
+            drawPath(body, Brush.linearGradient(listOf(Color.White, Color(0x8DF1F2FF), Color(0xFFDCDDFD)),
+                Offset(34f, 12f), Offset(103f, 95f)), style = Stroke(1.6f))
+            rotate(-30f, pivot = Offset(52f, 24f)) {
+                drawOval(Color(0xF7FFFFFF), Offset(39f, 20f), Size(24f, 8f))
+            }
+            rotate(-35f, pivot = Offset(33f, 35f)) {
+                drawOval(Color(0xEFFFFFFF), Offset(30f, 31f), Size(7f, 7f))
+            }
+            drawOval(Color(0x94FFFFFF), Offset(66f, 14f), Size(15f, 3f))
+            drawPath(Path().apply {
+                moveTo(24f, 73f); cubicTo(25f, 88f, 42f, 87f, 50f, 85f)
+                cubicTo(60f, 83f, 69f, 89f, 78f, 89f)
+                cubicTo(89f, 89f, 95f, 84f, 104f, 86f)
+            }, Color(0x8AFFFFFF), style = Stroke(2.7f, cap = StrokeCap.Round))
+            listOf(53f, 87f).forEach { x ->
+                drawOval(VoiceColors.ink, Offset(x, 47f), Size(6f, 11f))
+                drawOval(Color(0x90FFFFFF), Offset(x + 1.5f, 48f), Size(1.5f, 2.5f))
+            }
+            drawPath(Path().apply { moveTo(68f, 59f); cubicTo(69f, 65f, 75f, 65f, 77f, 59f) },
+                VoiceColors.ink, style = Stroke(2f, cap = StrokeCap.Round))
+        }
+    }
+}
+
+private fun statusLabel(status: String): String = when (status) {
+    "running" -> "运行中"
+    "starting" -> "启动中"
+    "stopping" -> "停止中"
+    "error" -> "启动失败"
+    else -> "已停止"
+}
+
+internal fun backendName(id: String): String = when {
+    id.startsWith("sensevoice") -> "SenseVoice"
+    id.startsWith("fire_red") -> "FireRed"
+    id.startsWith("paraformer") -> "Paraformer"
+    id.startsWith("qwen3") -> "Qwen3"
+    id.startsWith("zipformer") -> "Zipformer"
+    else -> "自动"
+}
+
+private fun accelLabel(snapshot: PocketSnapshot): String = when {
+    snapshot.cpuFallback -> "CPU 兜底"
+    snapshot.backend == "unknown" -> "待启动"
+    snapshot.backend.contains("qnn") -> "NPU"
+    else -> "CPU"
+}
+
+private fun policyTitle(id: String): String = when (id) {
+    "standard" -> "标准中文"
+    "fast" -> "极速"
+    "mixed" -> "兼顾中英"
+    "rescue" -> "兼容兜底"
+    "firered", "firered_qnn" -> "精准识别"
+    "zipformer_qnn" -> "实验"
+    else -> "自动选择"
+}
+
+private fun formatAge(ms: Long, nowMs: Long): String {
+    val seconds = ((nowMs - ms) / 1000).coerceAtLeast(0)
+    return when {
+        seconds < 5 -> "刚刚"
+        seconds < 60 -> "$seconds 秒前"
+        seconds < 3600 -> "${seconds / 60} 分钟前"
+        else -> "${seconds / 3600} 小时前"
+    }
+}
 
 internal data class RecognitionItem(
     val text: String,
@@ -154,102 +568,6 @@ internal data class PocketSnapshot(
     val history: List<RecognitionItem> = emptyList(),
     val logs: List<String> = emptyList(),
 )
-
-internal val policyOptions = listOf(
-    Triple("auto", "自动", "按场景选择实际后端"),
-    Triple("standard", "标准中文", "SenseVoice · QNN"),
-    Triple("firered", "FireRed 精准", "FireRedASR2-CTC"),
-    Triple("firered_qnn", "FireRed NPU", "FireRedASR2-CTC · QNN"),
-    Triple("fast", "极速", "Paraformer · QNN"),
-    Triple("mixed", "兼顾中英", "Paraformer · XNNPACK"),
-    Triple("rescue", "兼容兜底", "Qwen3-ASR · CPU"),
-    Triple("zipformer_qnn", "Zipformer（实验性）", "仅用于测试，不建议生产使用"),
-)
-
-object ComposeUi {
-    @JvmStatic
-    fun createView(context: Context, host: ComposeUiHost): View = ComposeView(context).apply {
-        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-        setContent { PocketVoiceApp(host) }
-    }
-}
-
-@Composable
-private fun PocketVoiceApp(host: ComposeUiHost) {
-    var snapshot by remember { mutableStateOf(readSnapshot(host)) }
-    var settingsOpen by remember { mutableStateOf(false) }
-    var stopRequested by remember { mutableStateOf(false) }
-    val palette = LocalV4Palette.current
-
-    LaunchedEffect(host) {
-        while (isActive) {
-            snapshot = readSnapshot(host)
-            delay(250)
-        }
-    }
-    LaunchedEffect(snapshot.status) {
-        if (snapshot.status != "stopping") stopRequested = false
-    }
-    val effectiveStatus = if (stopRequested) "stopping" else snapshot.status
-
-    CompositionLocalProvider(LocalV4Palette provides palette) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        listOf(Color(0xFFFFC6A3).copy(alpha = .50f), Color.Transparent),
-                        center = Offset(0f, 0f), radius = 800f,
-                    ),
-                )
-                .background(
-                    Brush.verticalGradient(listOf(palette.paper, Color(0xFFFFEDE0), palette.paper2)),
-                ),
-        ) {
-            V4World()
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .windowInsetsPadding(WindowInsets.systemBars)
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                V4TopBar(onSettings = { settingsOpen = true })
-                V4Hero(
-                    snapshot = snapshot.copy(status = effectiveStatus),
-                    onPoke = { },
-                )
-                V4ActionDock(
-                    status = effectiveStatus,
-                    onStart = { host.start() },
-                    onStop = { stopRequested = true; host.stop() },
-                )
-                V4Stats(snapshot)
-                V4Feed(snapshot)
-                V4Model(snapshot, onSettings = { settingsOpen = true })
-                V4Logs(snapshot, onClear = { host.clearLog() })
-                Text(
-                    text = "在电脑前说话，在 VRChat 里冒泡",
-                    color = palette.ink3,
-                    fontSize = 12.sp,
-                    fontFamily = BodyFont,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                )
-            }
-            if (settingsOpen) {
-                V4Settings(
-                    snapshot = snapshot,
-                    host = host,
-                    onDismiss = { settingsOpen = false },
-                    onNotice = { },
-                )
-            }
-        }
-    }
-}
 
 private fun readSnapshot(host: ComposeUiHost): PocketSnapshot {
     return try {
@@ -289,316 +607,3 @@ private fun readSnapshot(host: ComposeUiHost): PocketSnapshot {
         PocketSnapshot(status = "error", lastError = "无法读取运行状态", logs = listOf("Failed to read runtime snapshot"))
     }
 }
-
-@Composable
-private fun V4World() {
-    val p = LocalV4Palette.current
-    val loop = rememberInfiniteTransition()
-    val drift by loop.animateFloat(0f, 1f, infiniteRepeatable(tween(16000, easing = FastOutSlowInEasing), RepeatMode.Reverse))
-    Canvas(Modifier.fillMaxSize()) {
-        val r = size.minDimension * .52f
-        drawCircle(Brush.radialGradient(listOf(Color(0xFFFFC6A3).copy(alpha = .48f), Color.Transparent), center = Offset(size.width * (.08f + drift * .03f), size.height * .13f), radius = r), r, Offset(size.width * (.08f + drift * .03f), size.height * .13f))
-        drawCircle(Brush.radialGradient(listOf(Color(0xFFFFB6D4).copy(alpha = .35f), Color.Transparent), center = Offset(size.width * (.95f - drift * .04f), size.height * .52f), radius = r), r, Offset(size.width * (.95f - drift * .04f), size.height * .52f))
-        drawCircle(Brush.radialGradient(listOf(Color(0xFFBDEED6).copy(alpha = .42f), Color.Transparent), center = Offset(size.width * .22f, size.height * 1.04f), radius = r), r, Offset(size.width * .22f, size.height * 1.04f))
-    }
-}
-
-@Composable
-private fun V4TopBar(onSettings: () -> Unit) {
-    val p = LocalV4Palette.current
-    Row(Modifier.fillMaxWidth().padding(top = 2.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        Column {
-            Text("VRChat ChatBox 语音桥", color = p.ink2, fontSize = 12.sp, letterSpacing = .3.sp)
-            Row {
-                Text("Pocket", color = p.ink, fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 31.sp)
-                Text("Voice", color = p.coral, fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 31.sp)
-            }
-        }
-        RoundIconButton(label = "打开设置", onClick = onSettings) {
-            Text("☷", color = p.ink, fontSize = 24.sp)
-        }
-    }
-}
-
-@Composable
-private fun RoundIconButton(label: String, onClick: () -> Unit, content: @Composable () -> Unit) {
-    val p = LocalV4Palette.current
-    val source = remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) .92f else 1f, tween(140))
-    Box(
-        Modifier.size(46.dp).graphicsLayer(scaleX = scale, scaleY = scale).clip(CircleShape)
-            .background(p.cardSolid).shadow(8.dp, CircleShape)
-            .clickable(interactionSource = source, indication = null, enabled = true, onClickLabel = label, role = Role.Button, onClick = onClick),
-        Alignment.Center,
-    ) { content() }
-}
-
-@Composable
-private fun V4Hero(snapshot: PocketSnapshot, onPoke: () -> Unit) {
-    val p = LocalV4Palette.current
-    val status = snapshot.status
-    val sky = when (status) {
-        "running" -> listOf(Color(0xFF7FD0FF), Color(0xFFFFE2C2))
-        "starting", "stopping" -> listOf(Color(0xFFFF9F8A), Color(0xFFFFF0CC))
-        "error" -> listOf(Color(0xFF8F96B8), Color(0xFFE2D9E0))
-        else -> listOf(Color(0xFF5F5AB8), Color(0xFFF9BCD8))
-    }
-    Box(
-        Modifier.fillMaxWidth().height(392.dp).clip(RoundedCornerShape(34.dp)).shadow(18.dp, RoundedCornerShape(34.dp))
-            .background(Brush.verticalGradient(sky)),
-    ) {
-        val infinite = rememberInfiniteTransition()
-        val sunX by infinite.animateFloat(if (status == "running") .84f else .5f, if (status == "running") .86f else .5f, infiniteRepeatable(tween(2200), RepeatMode.Reverse))
-        Canvas(Modifier.fillMaxSize()) {
-            if (status == "stopped") {
-                repeat(22) { i ->
-                    val x = (i * 47 % size.width.toInt()).toFloat()
-                    val y = (28 + i * 29 % 145).toFloat()
-                    drawCircle(Color(0xFFFFF8DC), 1.5f + (i % 3), Offset(x, y), alpha = .7f)
-                }
-                drawCircle(Color(0xFFFFF3C4), 18.dp.toPx(), Offset(size.width - 62.dp.toPx(), 65.dp.toPx()), alpha = .95f)
-                drawCircle(sky[0], 18.dp.toPx(), Offset(size.width - 51.dp.toPx(), 60.dp.toPx()), alpha = 1f)
-            } else {
-                drawCircle(Color(0xFFFFD766), 45.dp.toPx(), Offset(size.width * sunX, size.height * .27f), alpha = .95f)
-            }
-            drawCloud(Offset(size.width * .16f, size.height * .28f), .75f)
-            drawCloud(Offset(size.width * .75f, size.height * .38f), .52f)
-            val back = if (status == "running") Color(0xFF86D9A0) else Color(0xFF7169C9)
-            val front = if (status == "running") Color(0xFF5CC77B) else Color(0xFF8E84DE)
-            val hill = Path().apply { moveTo(0f, size.height * .74f); cubicTo(size.width * .22f, size.height * .48f, size.width * .68f, size.height * .48f, size.width, size.height * .67f); lineTo(size.width, size.height); lineTo(0f, size.height); close() }
-            drawPath(hill, back)
-            val hill2 = Path().apply { moveTo(0f, size.height * .86f); cubicTo(size.width * .24f, size.height * .58f, size.width * .70f, size.height * .58f, size.width, size.height * .79f); lineTo(size.width, size.height); lineTo(0f, size.height); close() }
-            drawPath(hill2, front)
-            repeat(minOf(snapshot.totalRequests, 8)) { i ->
-                val x = size.width * (0.12f + ((i * 0.14f) % .76f))
-                val y = size.height * (.80f - ((i * 13) % 12) / 100f)
-                drawLine(Color(0xFF3A9D55), Offset(x, y), Offset(x, y - 14.dp.toPx()), 2.dp.toPx(), StrokeCap.Round)
-                drawCircle(p.sun, 4.dp.toPx(), Offset(x, y - 17.dp.toPx()))
-                drawCircle(if (i % 2 == 0) p.pink else p.lilac, 5.dp.toPx(), Offset(x - 4.dp.toPx(), y - 18.dp.toPx()))
-            }
-        }
-        V4Creature(
-            status = status,
-            phraseKey = snapshot.lastUpdatedMs,
-            phraseText = snapshot.lastText,
-            reducedMotion = false,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 44.dp).size(210.dp),
-            onPoke = { onPoke() },
-        )
-        Row(Modifier.fillMaxWidth().padding(14.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            StatePill(status)
-            Text("端口 ${snapshot.port}", color = p.ink2, fontSize = 12.sp, modifier = Modifier.clip(CircleShape).background(Color.White.copy(alpha = .62f)).padding(horizontal = 12.dp, vertical = 7.dp))
-        }
-        if (snapshot.lastText.isNotBlank() && status == "running") {
-            Text(snapshot.lastText, color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 57.dp).clip(RoundedCornerShape(22.dp)).background(Color.White).shadow(8.dp, RoundedCornerShape(22.dp)).padding(horizontal = 16.dp, vertical = 11.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCloud(center: Offset, scale: Float) {
-    val c = Color.White.copy(alpha = .62f)
-    drawOval(c, topLeft = Offset(center.x - 45f * scale, center.y), size = androidx.compose.ui.geometry.Size(90f * scale, 22f * scale))
-    drawCircle(c, 22f * scale, Offset(center.x - 20f * scale, center.y))
-    drawCircle(c, 17f * scale, Offset(center.x + 12f * scale, center.y + 3f * scale))
-}
-
-@Composable
-private fun JellyMascot(status: String, modifier: Modifier = Modifier) {
-    val p = LocalV4Palette.current
-    val loop = rememberInfiniteTransition()
-    val bob by loop.animateFloat(-2f, 2f, infiniteRepeatable(tween(1700), RepeatMode.Reverse))
-    val top = when (status) { "stopped" -> Color(0xFFC9BAFF); "starting", "stopping" -> Color(0xFFFFC98C); "error" -> Color(0xFFCBD2E2); else -> Color(0xFFFFB56C) }
-    val bottom = when (status) { "stopped" -> Color(0xFF8D79EF); "starting", "stopping" -> Color(0xFFFF896A); "error" -> Color(0xFF8F9BBA); else -> Color(0xFFFF5B6B) }
-    Canvas(modifier.then(Modifier.size(width = 190.dp, height = 190.dp).graphicsLayer(translationY = bob))) {
-        val body = Path().apply {
-            moveTo(size.width * .13f, size.height * .80f)
-            cubicTo(size.width * .06f, size.height * .47f, size.width * .25f, size.height * .16f, size.width * .50f, size.height * .16f)
-            cubicTo(size.width * .76f, size.height * .16f, size.width * .94f, size.height * .47f, size.width * .87f, size.height * .80f)
-            cubicTo(size.width * .78f, size.height * .96f, size.width * .22f, size.height * .96f, size.width * .13f, size.height * .80f)
-            close()
-        }
-        drawPath(body, Brush.verticalGradient(listOf(top, bottom)))
-        drawOval(Color.White.copy(alpha = .5f), topLeft = Offset(size.width * .24f, size.height * .23f), size = androidx.compose.ui.geometry.Size(size.width * .12f, size.height * .09f))
-        drawCircle(Color(0xFF2B1B2E), 11f, Offset(size.width * .39f, size.height * .47f))
-        drawCircle(Color(0xFF2B1B2E), 11f, Offset(size.width * .61f, size.height * .47f))
-        drawCircle(Color.White, 3.5f, Offset(size.width * .37f, size.height * .44f))
-        drawCircle(Color.White, 3.5f, Offset(size.width * .59f, size.height * .44f))
-        drawArc(Color(0xFF2B1B2E), 25f, 130f, false, topLeft = Offset(size.width * .43f, size.height * .60f), size = androidx.compose.ui.geometry.Size(size.width * .14f, size.height * .13f), style = Stroke(6f, cap = StrokeCap.Round))
-        drawLine(Color(0xFF45C567), Offset(size.width * .5f, size.height * .16f), Offset(size.width * .5f, size.height * .03f), strokeWidth = 4f, cap = StrokeCap.Round)
-        drawOval(Color(0xFF45C567), topLeft = Offset(size.width * .49f, size.height * .0f), size = androidx.compose.ui.geometry.Size(size.width * .19f, size.height * .13f))
-        if (status == "stopped") {
-            drawLine(Color(0xFF2B1B2E), Offset(size.width * .32f, size.height * .46f), Offset(size.width * .44f, size.height * .53f), strokeWidth = 4f, cap = StrokeCap.Round)
-            drawLine(Color(0xFF2B1B2E), Offset(size.width * .56f, size.height * .53f), Offset(size.width * .68f, size.height * .46f), strokeWidth = 4f, cap = StrokeCap.Round)
-        }
-    }
-}
-
-@Composable
-private fun StatePill(status: String) {
-    val p = LocalV4Palette.current
-    val (label, dot) = when (status) { "running" -> "聆听中" to p.mint; "starting" -> "起床中" to p.tangerine; "stopping" -> "收工中" to p.tangerine; "error" -> "出了点问题" to p.danger; else -> "休息中" to p.lilac }
-    Row(Modifier.clip(CircleShape).background(Color.White.copy(alpha = .86f)).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        val infinite = rememberInfiniteTransition()
-        val scale by infinite.animateFloat(.8f, 1.12f, infiniteRepeatable(tween(900), RepeatMode.Reverse))
-        Box(Modifier.size(9.dp).graphicsLayer(scaleX = scale, scaleY = scale).background(dot, CircleShape))
-        Text(label, color = when (status) { "running" -> Color(0xFF13875A); "error" -> Color(0xFFC93441); else -> Color(0xFF5E56B6) }, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-    }
-}
-
-@Composable
-private fun V4ActionDock(status: String, onStart: () -> Unit, onStop: () -> Unit) {
-    val p = LocalV4Palette.current
-    val starting = status == "starting"
-    val running = status == "running"
-    val stopping = status == "stopping"
-    val modeText = when { starting -> "唤醒中…"; running -> "停止聆听"; stopping -> "收工中…"; status == "error" -> "再试一次"; else -> "开始聆听" }
-    val top = when { running -> Color(0xFF5A4670); starting -> Color(0xFFFFCB6B); else -> p.coral }
-    val bottom = when { running -> Color(0xFF3B2A4A); starting -> Color(0xFFFFA13F); else -> Color(0xFFF24F49) }
-    val source = remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) .97f else 1f, tween(120))
-    Column(Modifier.fillMaxWidth().graphicsLayer(translationY = -34f), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.graphicsLayer(scaleX = scale, scaleY = scale).height(66.dp).clip(CircleShape).background(Brush.verticalGradient(listOf(top, bottom))).shadow(12.dp, CircleShape).clickable(interactionSource = source, indication = null, enabled = !stopping, role = Role.Button) { if (running || stopping) onStop() else onStart() }.padding(horizontal = 21.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(30.dp).clip(CircleShape).background(Color.White.copy(alpha = .24f)), Alignment.Center) { Text(if (running) "Ⅱ" else if (starting || stopping) "…" else "▶", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
-            Text(modeText, color = if (starting) Color(0xFF5A2D0C) else Color.White, fontFamily = DisplayFont, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-        }
-        Text(if (running) "对着电脑说话，文字会发到 ChatBox" else if (stopping) "正在安全地停下来" else "点一下，叫醒它开始干活", color = p.ink2, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
-    }
-}
-
-@Composable
-private fun V4Stats(snapshot: PocketSnapshot) {
-    val p = LocalV4Palette.current
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
-        V4Stat(Modifier.weight(1f), "识别耗时", if (snapshot.lastRecognizeMs > 0) "${snapshot.lastRecognizeMs}" else "--", if (snapshot.lastRecognizeMs > 0) "ms" else "", p.coral)
-        V4Stat(Modifier.weight(1f), "这句话", if (snapshot.lastAudioMs > 0) String.format(Locale.US, "%.1f", snapshot.lastAudioMs / 1000.0) else "--", "秒", p.sky)
-        V4Stat(Modifier.weight(1f), "已识别", snapshot.totalRequests.toString(), "句", p.mint, "缓存命中 ${snapshot.cacheHits} 次")
-    }
-}
-
-@Composable
-private fun V4Stat(modifier: Modifier, label: String, value: String, unit: String, accent: Color, note: String = "等第一句话") {
-    val p = LocalV4Palette.current
-    Box(modifier.heightIn(min = 112.dp).clip(RoundedCornerShape(24.dp)).background(p.card).border(1.dp, Color.White.copy(alpha = .72f), RoundedCornerShape(24.dp)).shadow(8.dp, RoundedCornerShape(24.dp)).padding(12.dp)) {
-        Box(Modifier.align(Alignment.TopEnd).size(62.dp).graphicsLayer(alpha = .16f).background(accent, CircleShape))
-        Column {
-            Text(label, color = p.ink2, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            AnimatedContent("$value$unit", transitionSpec = { (fadeIn(tween(250)) + scaleIn(tween(250))) togetherWith fadeOut(tween(120)) }) { shown ->
-                Text(shown, color = p.ink, fontFamily = DisplayFont, fontSize = 25.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
-            }
-            Text(note, color = p.ink2, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp), maxLines = 2)
-        }
-    }
-}
-
-@Composable
-private fun V4Feed(snapshot: PocketSnapshot) {
-    val p = LocalV4Palette.current
-    V4Card(title = "刚刚说过", trailing = "${snapshot.history.size} 句") {
-        if (snapshot.history.isEmpty()) {
-            Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Box(Modifier.size(44.dp).clip(RoundedCornerShape(20.dp)).background(Brush.radialGradient(listOf(Color(0xFFFFC27A), Color(0xFFFF8F4A)))), Alignment.Center) { Text("✦", color = Color.White, fontSize = 18.sp) }
-                Text("还没有声音。开始聆听后，对着电脑说句话，文字会从这里冒出来，同时发到 ChatBox。", color = p.ink2, fontSize = 13.sp, lineHeight = 20.sp)
-            }
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                snapshot.history.take(8).forEachIndexed { index, item ->
-                    V4FeedItem(item, isNew = index == 0 && snapshot.lastUpdatedMs > 0)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun V4FeedItem(item: RecognitionItem, isNew: Boolean) {
-    val p = LocalV4Palette.current
-    var copied by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp, 20.dp, 20.dp, 6.dp)).background(if (isNew) Brush.linearGradient(listOf(Color(0xFFFFF0E4), Color(0xFFFFE6F0))) else Brush.linearGradient(listOf(p.cardSolid, p.cardSolid))).border(1.dp, if (isNew) p.coral.copy(alpha = .28f) else p.line, RoundedCornerShape(20.dp, 20.dp, 20.dp, 6.dp)).clickable { copied = true }.padding(horizontal = 14.dp, vertical = 11.dp)) {
-        Text(item.text, color = p.ink, fontSize = 15.sp, lineHeight = 22.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-        Row(Modifier.padding(top = 7.dp), horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(formatAge(item.updatedMs), color = p.ink3, fontSize = 11.sp)
-            Text("·", color = p.ink3, fontSize = 11.sp)
-            Text(formatDuration(item.recognizeMs), color = p.ink3, fontSize = 11.sp)
-            if (item.cacheHit) Text("缓存命中", color = Color(0xFF946400), fontSize = 11.sp, modifier = Modifier.clip(CircleShape).background(Color(0xFFFFF1C2)).padding(horizontal = 7.dp, vertical = 2.dp))
-            if (copied) Text("已复制", color = p.coral, fontSize = 11.sp)
-        }
-    }
-}
-
-@Composable
-private fun V4Card(title: String, trailing: String? = null, content: @Composable ColumnScope.() -> Unit) {
-    val p = LocalV4Palette.current
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(p.card).border(1.dp, Color.White.copy(alpha = .75f), RoundedCornerShape(28.dp)).shadow(10.dp, RoundedCornerShape(28.dp)).padding(16.dp)) {
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Text(title, color = p.ink, fontFamily = DisplayFont, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            if (trailing != null) Text(trailing, color = p.coral, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(CircleShape).background(p.coral.copy(alpha = .13f)).padding(horizontal = 10.dp, vertical = 4.dp))
-        }
-        content()
-    }
-}
-
-@Composable
-private fun V4Model(snapshot: PocketSnapshot, onSettings: () -> Unit) {
-    val p = LocalV4Palette.current
-    V4Card("识别大脑", "换一个") {
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp).clickable(onClick = onSettings), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            BackendBean(snapshot)
-            Column(Modifier.weight(1f)) {
-                Text(backendName(snapshot.backend), color = p.ink, fontFamily = DisplayFont, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-                Text("策略：${policyTitle(snapshot.backendPolicy)}", color = p.ink2, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
-            }
-            Text(accelLabel(snapshot), color = if (snapshot.cpuFallback) Color(0xFF9A5C00) else Color(0xFF0C7F53), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(CircleShape).background(if (snapshot.cpuFallback) Color(0xFFFFEFD2) else Color(0xFFDAF6E9)).padding(horizontal = 10.dp, vertical = 5.dp))
-        }
-        Column(Modifier.padding(top = 12.dp).clip(RoundedCornerShape(16.dp)).background(p.cardSolid).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            DetailLine("实际后端", snapshot.backend)
-            DetailLine("模型路径", snapshot.modelDir.ifBlank { "--" })
-            DetailLine("识别缓存", "${if (snapshot.cacheEnabled) "开" else "关"} · 命中 ${snapshot.cacheHits} / ${snapshot.totalRequests}")
-            DetailLine("模型包", snapshot.importStatus.ifBlank { "未导入" })
-        }
-    }
-}
-
-@Composable
-internal fun BackendBean(snapshot: PocketSnapshot) {
-    val p = LocalV4Palette.current
-    val colors = when { snapshot.backend.contains("fire", true) -> listOf(Color(0xFFFF8A4C), Color(0xFFF0443A)); snapshot.backend.contains("paraformer", true) -> listOf(Color(0xFF6FE3BD), Color(0xFF1FBF8F)); snapshot.backend.contains("qwen", true) -> listOf(Color(0xFFC3B6FF), Color(0xFF8A78FF)); snapshot.backend.contains("zipformer", true) -> listOf(Color(0xFFFFE27A), Color(0xFFF5B52E)); else -> listOf(Color(0xFFFF9A6B), Color(0xFFFF5F6D)) }
-    Box(Modifier.size(58.dp).clip(RoundedCornerShape(20.dp)).background(Brush.linearGradient(colors)).shadow(8.dp, RoundedCornerShape(20.dp)), Alignment.Center) { Text(backendLetter(snapshot.backend), color = Color.White, fontFamily = DisplayFont, fontSize = 25.sp, fontWeight = FontWeight.Bold) }
-}
-
-@Composable
-private fun DetailLine(label: String, value: String) {
-    val p = LocalV4Palette.current
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) { Text(label, color = p.ink3, fontSize = 12.sp, modifier = Modifier.width(58.dp)); Text(value, color = p.ink2, fontFamily = MonoFont, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)) }
-}
-
-@Composable
-private fun V4Logs(snapshot: PocketSnapshot, onClear: () -> Unit) {
-    val p = LocalV4Palette.current
-    V4Card("运行日志", "清空") {
-        Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            snapshot.logs.takeLast(5).ifEmpty { listOf("暂无日志") }.forEachIndexed { index, line ->
-                AnimatedVisibility(true, enter = fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 5 }) { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) { Text(SimpleDateFormat("HH:mm", Locale.CHINA).format(Date()), color = p.ink3, fontFamily = MonoFont, fontSize = 11.sp, modifier = Modifier.width(42.dp)); Text(line, color = p.ink2, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.weight(1f)) } }
-            }
-        }
-    }
-}
-
-internal fun backendName(id: String): String = when { id.startsWith("sensevoice") -> "SenseVoice"; id.startsWith("fire_red") -> "FireRed ASR2"; id.startsWith("paraformer") -> "Paraformer"; id.startsWith("qwen3") -> "Qwen3-ASR"; id.startsWith("zipformer") -> "Zipformer"; else -> "还没准备好" }
-private fun backendLetter(id: String): String = when { id.startsWith("sensevoice") -> "S"; id.startsWith("fire_red") -> "F"; id.startsWith("paraformer") -> "P"; id.startsWith("qwen3") -> "Q"; id.startsWith("zipformer") -> "Z"; else -> "?" }
-private fun accelLabel(snapshot: PocketSnapshot): String = if (snapshot.cpuFallback) "CPU 兜底" else if (snapshot.backend.endsWith("qnn")) "NPU 加速" else "CPU"
-private fun policyTitle(id: String): String = policyOptions.firstOrNull { it.first == id }?.second ?: "自动"
-internal fun policyNote(id: String): String = when (id) {
-    "standard" -> "优先使用 SenseVoice QNN。"
-    "fast" -> "优先使用低延迟后端。"
-    "mixed" -> "优先使用中英混合场景表现更稳的后端。"
-    "rescue" -> "优先使用兼容性更高的兜底路径。"
-    "firered" -> "优先使用 FireRedASR2-CTC。"
-    "firered_qnn" -> "FireRedASR2-CTC 走 QNN/HTP 加速。"
-    "zipformer_qnn" -> "实验性 Zipformer-CTC QNN，不建议生产使用。"
-    else -> "系统会按当前策略自动选择实际后端。"
-}
-private fun formatDuration(ms: Int): String = if (ms <= 0) "--" else if (ms >= 1000) String.format(Locale.US, "%.2fs", ms / 1000.0) else "${ms}ms"
-private fun formatAge(ms: Long): String { if (ms <= 0) return "刚刚"; val s = ((System.currentTimeMillis() - ms) / 1000).coerceAtLeast(0); return when { s < 5 -> "刚刚"; s < 60 -> "$s 秒前"; s < 3600 -> "${s / 60} 分钟前"; else -> "${s / 3600} 小时前" } }

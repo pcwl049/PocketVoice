@@ -55,18 +55,9 @@ const composeSettingsPath = path.join(
   root,
   "src/mobile/app/src/main/kotlin/com/stt/mobile/V4Settings.kt",
 );
-const creaturePath = path.join(
-  root,
-  "src/mobile/app/src/main/kotlin/com/stt/mobile/V4CreatureView.kt",
-);
-const creatureShaderPath = path.join(
-  root,
-  "src/mobile/app/src/main/res/raw/v4_creature.frag",
-);
 const composeUi =
   fs.readFileSync(composeUiPath, "utf8") +
   (fs.existsSync(composeSettingsPath) ? fs.readFileSync(composeSettingsPath, "utf8") : "");
-const creatureSource = fs.existsSync(creaturePath) ? fs.readFileSync(creaturePath, "utf8") : "";
 const composeHostPath = path.join(
   root,
   "src/mobile/app/src/main/java/com/stt/mobile/ComposeUiHost.java",
@@ -159,7 +150,9 @@ assert(
     mainActivity.includes("getSnapshotJson") &&
     mainActivity.includes("setContentView") &&
     mainActivity.includes("SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN") &&
-    mainActivity.includes("SYSTEM_UI_FLAG_IMMERSIVE_STICKY") &&
+    mainActivity.includes("SYSTEM_UI_FLAG_LIGHT_STATUS_BAR") &&
+    mainActivity.includes("SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR") &&
+    !mainActivity.includes("SYSTEM_UI_FLAG_IMMERSIVE_STICKY") &&
     mainActivity.includes("setDecorFitsSystemWindows(false)") &&
     mainActivity.includes("setNavigationBarContrastEnforced(false)") &&
     mainActivity.includes("LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES") &&
@@ -168,7 +161,7 @@ assert(
     !mainActivity.includes("addJavascriptInterface") &&
     !mainActivity.includes("@JavascriptInterface") &&
     !mainActivity.includes("file:///android_asset/ui/index.html"),
-  "MainActivity should host the Compose UI and keep the fullscreen/inset behavior without a WebView bridge",
+  "MainActivity should host Compose with visible light system bars and edge-to-edge insets",
 );
 assert(
   composeHost.includes("getSnapshotJson") &&
@@ -182,29 +175,35 @@ assert(
     composeUi.includes("ComposeView") &&
     composeUi.includes("LaunchedEffect") &&
     (composeUi.includes("delay(500)") || composeUi.includes("delay(250)")) &&
-    composeUi.includes("ModalBottomSheet") &&
-    composeUi.includes("rememberModalBottomSheetState") &&
-    composeUi.includes("Zipformer（实验性）") &&
+    composeUi.includes("BackHandler") &&
+    composeUi.includes("safeDrawingPadding") &&
+    composeUi.includes('ModelRow("Zipformer"') &&
+    composeUi.includes("experimental = true") &&
     composeUi.includes("host.start()") &&
     composeUi.includes("host.stop()") &&
     composeUi.includes("host.setCacheEnabled") &&
     composeUi.includes("host.clearLog") &&
     composeUi.includes("host.setBackendPolicy") &&
-    composeUi.includes("host.importModelPack") &&
-    creatureSource.includes("fun V4Creature") &&
-    creatureSource.includes("TextureView") &&
-    creatureSource.includes("EGL14") &&
-    fs.existsSync(creatureShaderPath),
+    composeUi.includes("host.importModelPack"),
   "Compose UI should render the dashboard, poll runtime state, expose every controller action, and mark Zipformer experimental",
 );
 assert(
-  composeUi.includes("rememberInfiniteTransition") &&
-    composeUi.includes("collectIsPressedAsState") &&
-    composeUi.includes("AnimatedContent") &&
-    composeUi.includes("AnimatedVisibility") &&
-    composeUi.includes("slideInVertically") &&
-    composeUi.includes("infiniteRepeatable"),
-  "Compose UI should retain ambient, press, transcript, metric, log, and sheet animations",
+  composeUi.includes("StaticJelly") &&
+    !composeUi.includes("rememberInfiniteTransition") &&
+    !composeUi.includes("AnimatedContent") &&
+    !composeUi.includes("AnimatedVisibility") &&
+    !composeUi.includes("ModalBottomSheet") &&
+    !composeUi.includes("V4Creature("),
+  "The reference UI should use a static mascot and direct page navigation without custom animations",
+);
+assert(
+  composeUi.includes('"NPU" to "standard"') &&
+    composeUi.includes('"CPU" to "firered", "NPU" to "firered_qnn"') &&
+    composeUi.includes('"CPU" to "mixed", "NPU" to "fast"') &&
+    composeUi.includes('"CPU" to "rescue"') &&
+    composeUi.includes('"NPU" to "zipformer_qnn"') &&
+    composeUi.includes('choosePolicy("auto")'),
+  "Grouped model controls should preserve all eight existing backend policies",
 );
 assert(
   appBuildGradle.includes("org.jetbrains.kotlin.android") &&
@@ -271,9 +270,9 @@ assert(
     manifest.includes('android:name=".SttForegroundService"') &&
     manifest.includes('android:foregroundServiceType="dataSync"') &&
     androidStyles.includes("windowNoTitle") &&
-    androidStyles.includes("windowFullscreen") &&
+    androidStyles.includes('name="android:windowFullscreen">false') &&
     androidStyles.includes("NoActionBar"),
-  "Android Compose activity should use a no-title fullscreen theme",
+  "Android Compose activity should use a no-title theme with visible system bars",
 );
 assert(fs.existsSync(uiIndexPath), "WebView UI should include index.html asset");
 assert(fs.existsSync(uiStylesPath), "WebView UI should include styles.css asset");
