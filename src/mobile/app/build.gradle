@@ -3,6 +3,8 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+def useQnn = project.findProperty('sttUseQnn') == 'true'
+
 android {
     namespace 'com.stt.mobile'
     compileSdk 34
@@ -21,7 +23,6 @@ android {
         
         externalNativeBuild {
             cmake {
-                def useQnn = project.findProperty('sttUseQnn') == 'true'
                 def qwenProbes = project.findProperty('sttQwenProbes') == 'true'
                 arguments "-DSTT_QWEN_STARTUP_PROBES=${qwenProbes ? 'ON' : 'OFF'}", "-DSTT_USE_QNN=${useQnn ? 'ON' : 'OFF'}"
             }
@@ -58,6 +59,12 @@ android {
     }
 
     packagingOptions {
+        if (useQnn) {
+            jniLibs {
+                useLegacyPackaging = true
+                keepDebugSymbols += ['**/libQnnHtpV73Skel.so']
+            }
+        }
         resources {
             excludes += ['/META-INF/{AL2.0,LGPL2.1}']
         }
