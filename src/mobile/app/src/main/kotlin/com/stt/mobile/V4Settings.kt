@@ -39,14 +39,14 @@ internal fun V4Settings(
             GlassCard {
                 Column(Modifier.selectableGroup().padding(vertical = 3.dp)) {
                     val autoSelected = snapshot.backendPolicy == "auto"
-                    Row(Modifier.fillMaxWidth().heightIn(min = 57.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .then(if (autoSelected) Modifier.modelSelection() else Modifier)
-                        .selectable(autoSelected, role = Role.RadioButton, onClick = { choosePolicy("auto") })
-                        .padding(horizontal = 24.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("自动", color = VoiceColors.ink, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f))
-                        if (autoSelected) SelectedMark()
+                    ModelSelectionRow(autoSelected) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 57.dp)
+                            .selectable(autoSelected, role = Role.RadioButton, onClick = { choosePolicy("auto") })
+                            .padding(horizontal = 24.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("自动", color = VoiceColors.ink, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f))
+                            if (autoSelected) SelectedMark()
+                        }
                     }
                     ModelRow("SenseVoice", listOf("NPU" to "standard"), snapshot.backendPolicy, choosePolicy)
                     SettingsDivider()
@@ -107,40 +107,46 @@ private fun ModelRow(
 ) {
     val selected = backends.any { it.second == policy }
     val showMark = selected && backends.size == 1
-    Row(Modifier.fillMaxWidth().heightIn(min = 57.dp).clip(RoundedCornerShape(14.dp))
-        .then(if (selected) Modifier.modelSelection() else Modifier)
-        .padding(start = 24.dp, end = if (showMark) 24.dp else 17.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (showMark) 12.dp else 8.dp)) {
-        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(name, color = VoiceColors.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.align(Alignment.CenterVertically))
-            if (experimental) Text("实验", color = Color(0xFF82520C), fontSize = 12.sp,
-                modifier = Modifier.align(Alignment.CenterVertically).background(Color(0xFFFFD989), CircleShape)
-                    .padding(horizontal = 9.dp, vertical = 1.dp))
-        }
-        backends.forEach { (label, id) ->
-            val active = id == policy
-            Box(Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp).clip(CircleShape)
-                .semantics { contentDescription = "$name $label${if (experimental) "，实验性" else ""}" }
-                .selectable(active, role = Role.RadioButton, onClick = { onSelect(id) }), Alignment.Center) {
-                Box(Modifier.widthIn(min = 72.dp).heightIn(min = 31.dp).background(Color(0x6EFFFFFF), CircleShape)
-                    .border(1.dp, if (active) VoiceColors.accent else Color(0xFF989DB7), CircleShape),
-                    contentAlignment = Alignment.Center) {
-                    Text(label, color = if (active) VoiceColors.accent else VoiceColors.secondary,
-                        fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp))
+    ModelSelectionRow(selected) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 57.dp)
+            .padding(start = 24.dp, end = if (showMark) 24.dp else 17.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (showMark) 12.dp else 8.dp)) {
+            FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(name, color = VoiceColors.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.CenterVertically))
+                if (experimental) Text("实验", color = Color(0xFF82520C), fontSize = 12.sp,
+                    modifier = Modifier.align(Alignment.CenterVertically).background(Color(0xFFFFD989), CircleShape)
+                        .padding(horizontal = 9.dp, vertical = 1.dp))
+            }
+            backends.forEach { (label, id) ->
+                val active = id == policy
+                Box(Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp).clip(CircleShape)
+                    .semantics { contentDescription = "$name $label${if (experimental) "，实验性" else ""}" }
+                    .selectable(active, role = Role.RadioButton, onClick = { onSelect(id) }), Alignment.Center) {
+                    Box(Modifier.widthIn(min = 72.dp).heightIn(min = 31.dp).background(Color(0x6EFFFFFF), CircleShape)
+                        .border(1.dp, if (active) VoiceColors.accent else Color(0xFF989DB7), CircleShape),
+                        contentAlignment = Alignment.Center) {
+                        Text(label, color = if (active) VoiceColors.accent else VoiceColors.secondary,
+                            fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp))
+                    }
                 }
             }
+            if (showMark) SelectedMark()
         }
-        if (showMark) SelectedMark()
     }
 }
 
-private fun Modifier.modelSelection(): Modifier {
+@Composable
+private fun ModelSelectionRow(selected: Boolean, content: @Composable () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
-    return background(Brush.horizontalGradient(listOf(Color(0x237F6EFF), Color(0x1D685BE2))), shape)
-        .border(1.25.dp, Brush.horizontalGradient(listOf(Color(0xFFAA97FD), VoiceColors.accent)), shape)
+    Box(Modifier.fillMaxWidth().clip(shape)) {
+        if (selected) Box(Modifier.matchParentSize().padding(2.dp)
+            .background(Brush.horizontalGradient(listOf(Color(0x237F6EFF), Color(0x1D685BE2))), shape)
+            .border(1.25.dp, Brush.horizontalGradient(listOf(Color(0xFFAA97FD), VoiceColors.accent)), shape))
+        content()
+    }
 }
 
 @Composable
