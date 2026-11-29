@@ -491,6 +491,20 @@ public class SttForegroundService extends Service {
         return internalDir.getAbsolutePath();
     }
 
+    static String packagedQnnRuntimeDir(Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+                || !"SM8735".equalsIgnoreCase(Build.SOC_MODEL)) {
+            return null;
+        }
+        File nativeDir = new File(context.getApplicationInfo().nativeLibraryDir);
+        // The APK contains a matched runtime. Keep it separate from legacy files/qnn-runtime.
+        if (new File(nativeDir, "libQnnHtp.so").isFile()
+                && new File(nativeDir, "libQnnHtpV73Skel.so").isFile()) {
+            return nativeDir.getAbsolutePath();
+        }
+        return null;
+    }
+
     private String prepareQnnRuntimeDir() {
         String currentModelDir = resolveModelDir();
         if (currentModelDir.endsWith("qwen3-asr-0.6b-qnn")) {
@@ -498,6 +512,11 @@ public class SttForegroundService extends Service {
             if (qwen3RuntimeDir != null && !qwen3RuntimeDir.isEmpty()) {
                 return qwen3RuntimeDir;
             }
+        }
+
+        String packagedRuntime = packagedQnnRuntimeDir(this);
+        if (packagedRuntime != null) {
+            return packagedRuntime;
         }
 
         File runtimeDir = new File(getFilesDir(), "qnn-runtime");

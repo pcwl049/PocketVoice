@@ -30,11 +30,9 @@ set "FINAL_APK=%OUTPUT_DIR%\app-signed.apk"
 set "JNI_DIR=%APP_DIR%\src\main\jniLibs\arm64-v8a"
 set "GRADLE_TASK=:app:assembleDebug"
 set "CMAKE_QNN_ARG=false"
-set "SHERPA_LIB_DIR=%ROOT_DIR%\third_party\lib\android\arm64-v8a"
 
 if "%USE_QNN%"=="1" (
     set "CMAKE_QNN_ARG=true"
-    set "SHERPA_LIB_DIR=%ROOT_DIR%\third_party\lib\android\arm64-v8a-qnn"
     echo QNN build: ON
 ) else (
     echo QNN build: OFF
@@ -47,15 +45,15 @@ if not exist "%MOBILE_PROJECT%\gradlew.bat" (
 
 echo.
 echo === [1/3] Stage native runtime libraries ===
-rmdir /s /q "%APP_DIR%\src\main\jniLibs" 2>nul
-mkdir "%JNI_DIR%" 2>nul
+if exist "%APP_DIR%\src\main\jniLibs" (
+    rmdir /s /q "%APP_DIR%\src\main\jniLibs"
+    if errorlevel 1 exit /b 1
+)
+mkdir "%JNI_DIR%"
+if errorlevel 1 exit /b 1
 
 if "%USE_QNN%"=="1" (
-    if not exist "%SHERPA_LIB_DIR%\libQnnHtp.so" (
-        echo [ERROR] QNN runtime library not found: %SHERPA_LIB_DIR%\libQnnHtp.so
-        exit /b 1
-    )
-    copy /Y "%SHERPA_LIB_DIR%\libQnn*.so" "%JNI_DIR%\" >nul
+    node "%ROOT_DIR%\scripts\stage_android_qairt.js" "%JNI_DIR%"
     if errorlevel 1 exit /b 1
 
     set "SENSEVOICE_QNN_LIBMODEL=%ROOT_DIR%\build\qnn-model-lib-android\sensevoice-act16-fixed-prompt-expanded-preserve-layout-restrict\libs\arm64-v8a\libmodel.so"
