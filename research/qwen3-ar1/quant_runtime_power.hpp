@@ -195,7 +195,7 @@ public:
         }
         PerformanceVote(const PerformanceVote&)=delete;
     };
-    explicit QnnRuntime(const std::string& directory) {
+    explicit QnnRuntime(const std::string& directory, bool requireSharedIo = false) {
         try {
             backend_library_=dlopen((directory+"/libQnnHtp.so").c_str(),RTLD_NOW|RTLD_LOCAL);
             if(!backend_library_)throw std::runtime_error(dlerror());
@@ -221,7 +221,7 @@ public:
             checked(api.backendCreate(nullptr,nullptr,&backend),"QNN backend create");
             checked(api.deviceCreate(nullptr,nullptr,&device),"QNN device create");
             const char* shared=std::getenv("QWEN_HTP_SHARED_IO");
-            shared_io=shared && std::string(shared)=="1";
+            shared_io=requireSharedIo || (shared && std::string(shared)=="1");
             if(shared_io) {
                 rpc_library_=dlopen("libcdsprpc.so",RTLD_NOW|RTLD_LOCAL);
                 if(!rpc_library_)throw std::runtime_error(dlerror());

@@ -383,6 +383,11 @@ public class MainActivity extends ComponentActivity {
             return paraformerOffline.getAbsolutePath();
         }
 
+        if (POLICY_RESCUE.equals(policy)) {
+            File ar1 = SttForegroundService.findQwenAr1Model(this, root);
+            if (ar1 != null) return ar1.getAbsolutePath();
+        }
+
         if (POLICY_RESCUE.equals(policy)
                 && new File(qwen3, "conv_frontend.onnx").exists()
                 && new File(qwen3, "encoder.int8.onnx").exists()
@@ -968,6 +973,11 @@ public class MainActivity extends ComponentActivity {
         }
     }
 
+    static boolean supportsQwenAr1() {
+        return nativeLibLoaded && nativeSupportsQwenAr1();
+    }
+
+    private static native boolean nativeSupportsQwenAr1();
     static native boolean nativeInit(String modelDir, String nativeLibraryDir);
     static native void nativeStart();
     static native void nativeStop();

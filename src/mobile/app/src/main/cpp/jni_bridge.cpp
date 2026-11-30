@@ -258,6 +258,15 @@ static void runEngine() {
 extern "C" {
 
 JNIEXPORT jboolean JNICALL
+Java_com_stt_mobile_MainActivity_nativeSupportsQwenAr1(JNIEnv*, jclass) {
+#if STT_HAVE_QWEN_AR1
+    return JNI_TRUE;
+#else
+    return JNI_FALSE;
+#endif
+}
+
+JNIEXPORT jboolean JNICALL
 Java_com_stt_mobile_MainActivity_nativeInit(JNIEnv* env, jobject /*thiz*/, jstring modelDir, jstring nativeLibraryDir) {
     const char* dir = env->GetStringUTFChars(modelDir, nullptr);
     g_modelDir = dir;

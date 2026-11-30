@@ -1,4 +1,8 @@
 #include "stt_engine.h"
+#if STT_HAVE_QWEN_AR1
+#include "qwen3_ar1_backend.h"
+#include <filesystem>
+#endif
 #if STT_USE_QNN
 #include "qwen3_qnn_backend.h"
 #include "qwen3_tokenizer.h"
@@ -475,6 +479,10 @@ SenseVoiceMetadata parseSenseVoiceMetadata(const std::string& json) {
 #ifndef STT_ENGINE_METADATA_ONLY
 
 struct SttEngine::Impl {
+#if STT_HAVE_QWEN_AR1
+    std::unique_ptr<Qwen3Ar1Backend> qwenAr1;
+    std::string qwenAr1CpuModelDir;
+#endif
     const SherpaOnnxOnlineRecognizer* recognizer = nullptr;
     const SherpaOnnxOfflineRecognizer* offlineRecognizer = nullptr;
     ~Impl() {
@@ -621,6 +629,35 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
     m_backendType = BackendType::Unknown;
     m_backendName = "unknown";
     m_impl = std::make_unique<Impl>();
+#if STT_HAVE_QWEN_AR1
+    if (fileExists(modelDir + "/qwen3_ar1.txt")) {
+        const auto cpuDir = (std::filesystem::path(modelDir).parent_path() /
+                             "qwen3-asr-0.6b").string();
+        const bool hasCpuFallback = !fileExists(cpuDir + "/qwen3_ar1.txt") &&
+            fileExists(cpuDir + "/conv_frontend.onnx") && fileExists(cpuDir + "/encoder.int8.onnx") &&
+            fileExists(cpuDir + "/decoder.int8.onnx") && fileExists(cpuDir + "/tokenizer/vocab.json");
+        if (hasCpuFallback && !readTextFile(cpuDir + "/qwen3_hotwords.txt").empty()) {
+            LOGI("Using Qwen3 CPU backend for configured hotwords");
+            return init(cpuDir, {});
+        }
+        auto tokenizer = std::make_unique<Qwen3Tokenizer>();
+        auto backend = std::make_unique<Qwen3Ar1Backend>();
+        if (tokenizer->load(modelDir + "/tokenizer") && tokenizer->getTokenId("<asr_text>") == 151704 &&
+            backend->init(modelDir, qnnLibDir)) {
+            m_impl->qwen3Tokenizer = std::move(tokenizer);
+            m_impl->qwenAr1 = std::move(backend);
+            if (hasCpuFallback) m_impl->qwenAr1CpuModelDir = cpuDir;
+            m_backendType = BackendType::Qwen3Ar1Qnn;
+            m_backendName = "qwen3_asr_ar1_qnn";
+            m_initialized = true;
+            LOGI("Initialized OK, backend=%s", m_backendName.c_str());
+            return true;
+        }
+        LOGW("Qwen3 AR1 initialization failed");
+        if (hasCpuFallback) return init(cpuDir, {});
+        return false;
+    }
+#endif
     std::string senseVoiceQnnPath = modelDir + "/model.bin";
     std::string senseVoiceQnnLibPath = modelDir + "/libmodel.so";
     std::string packagedSenseVoiceQnnLibPath = qnnLibDir.empty() ? "libmodel.so" : (qnnLibDir + "/libmodel.so");
@@ -1331,6 +1368,29 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio) {
     const float* samples = audio.data();
     const size_t numSamples = audio.size();
     RecognizedSpeech result;
+
+#if STT_HAVE_QWEN_AR1
+    if (m_backendType == BackendType::Qwen3Ar1Qnn) {
+        if (auto tokens = m_impl->qwenAr1->transcribe(audio)) {
+            tokens->pop_back();  // The backend includes EOS in its token trace.
+            // Some tokenizer versions omit the marker when decoding. Delimit at the ID.
+            const int marker = m_impl->qwen3Tokenizer->getTokenId("<asr_text>");
+            const auto found = std::find(tokens->begin(), tokens->end(), marker);
+            const auto begin = found == tokens->end() ? tokens->begin() : std::next(found);
+            const std::vector<int64_t> ids(begin, tokens->end());
+            result.text = m_impl->qwen3Tokenizer->decode(ids);
+            return result;
+        }
+        if (!m_impl->qwenAr1CpuModelDir.empty()) {
+            SttEngine fallback;
+            if (fallback.init(m_impl->qwenAr1CpuModelDir, {})) {
+                LOGW("Qwen3 AR1 utterance retried on CPU");
+                return fallback.recognize(audio);
+            }
+        }
+        return std::unexpected(RecognitionError::BackendFailure);
+    }
+#endif
 
     // SenseVoice CPU uses the same sherpa offline result/metadata API as QNN.
     if (m_backendType == BackendType::SenseVoiceQnn) {

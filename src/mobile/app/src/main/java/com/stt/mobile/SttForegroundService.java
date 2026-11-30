@@ -258,6 +258,11 @@ public class SttForegroundService extends Service {
             return paraformerOffline.getAbsolutePath();
         }
 
+        if (POLICY_RESCUE.equals(policy)) {
+            File ar1 = findQwenAr1Model(this, root);
+            if (ar1 != null) return ar1.getAbsolutePath();
+        }
+
         if (POLICY_RESCUE.equals(policy)
                 && new File(qwen3, "conv_frontend.onnx").exists()
                 && new File(qwen3, "encoder.int8.onnx").exists()
@@ -501,6 +506,23 @@ public class SttForegroundService extends Service {
         if (new File(nativeDir, "libQnnHtp.so").isFile()
                 && new File(nativeDir, "libQnnHtpV73Skel.so").isFile()) {
             return nativeDir.getAbsolutePath();
+        }
+        return null;
+    }
+
+    static File findQwenAr1Model(Context context, File root) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !"SM8735".equals(Build.SOC_MODEL)
+                || !MainActivity.supportsQwenAr1() || packagedQnnRuntimeDir(context) == null) {
+            return null;
+        }
+        for (String name : new String[]{"qwen3-asr-1.7b-ar1", "qwen3-asr-0.6b-ar1"}) {
+            File bundle = new File(root, name);
+            if (new File(bundle, "qwen3_ar1.txt").isFile()
+                    && new File(bundle, "shared-6.bin").isFile()
+                    && new File(bundle, "head.bin").isFile()
+                    && new File(bundle, "tokenizer/vocab.json").isFile()) {
+                return bundle;
+            }
         }
         return null;
     }

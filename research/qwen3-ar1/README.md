@@ -1,6 +1,6 @@
 # Qwen3-ASR AR1 在 Snapdragon 8s Gen 4 上的实验
 
-这里提供验证过的 Android ARM64 独立 runner 和汇总数据。测试设备为 Redmi Turbo 4 Pro，SM8735 / HTP v73，QAIRT 2.52.1.261105。PocketVoice APK 仍使用其原有 Qwen 后端。
+这里提供验证过的 Android ARM64 独立 runner 和汇总数据。测试设备为 Redmi Turbo 4 Pro，SM8735 / HTP v73，QAIRT 2.52.1.261105。应用接入方式见本文最后一节。
 
 ## 128 槽真机结果
 
@@ -42,4 +42,31 @@ runner 接受以下参数：
     export PV_RPC_CONTROL_US=100 PV_RPC_POLL_US=9999
     ./qwen3-ar1-06 "$RUNTIME_DIR" "$BUNDLE_DIR" 64 1 prefill "$WAV"
 
-用 qwen3-ar1-17 或 qwen3-ar1-17-256 运行匹配的 1.7B 模型包。runner 输出每个 token、EOS、各阶段耗时及 RPC 设置回执。自动热回退和 APK 生命周期内的轮询释放仍需集成和真机验证。
+用 qwen3-ar1-17 或 qwen3-ar1-17-256 运行匹配的 1.7B 模型包。runner 输出每个 token、EOS、各阶段耗时及 RPC 设置回执。应用内的热状态选择与逐句轮询释放见下节。
+
+## Android 应用接入
+
+本地接入版本把 W8A16 分块图接到 PocketVoice 原有的 PCM 识别入口。Android
+12+ 的 SM8735 设备使用带 QAIRT 2.52.1 的 QNN APK。模型包放到应用
+外部文件目录的 models/ 下，使用以下目录名和 qwen3_ar1.txt 内容：
+
+| 目录名 | qwen3_ar1.txt |
+|---|---|
+| qwen3-asr-0.6b-ar1 | 06-128 |
+| qwen3-asr-1.7b-ar1 | 17-128 或 17-256 |
+
+除 runner 所用文件外，应用模型包需包含 tokenizer/vocab.json、
+tokenizer/merges.txt 和 tokenizer/tokenizer_config.json。配置的
+added_tokens_decoder 应保留原模型的特殊标记映射，其中 <asr_text> 的
+ID 为 151704。所有 shared 图直接放在对应模型包目录内。
+
+安装模型包后，使用现有 Qwen3 兼容档入口。两个包同时存在时优先 1.7B。
+同级的 qwen3-asr-0.6b CPU 模型可用于初始化失败或片段超出 AR1 预算的
+兜底。CPU 模型配置热词时沿用该 CPU 识别路径。单条识别开始时读取 Android
+热状态，温度状态为无或轻度时尝试 Turbo 和 9999 µs 轮询，中度以上或读不到
+状态时用 Nominal。识别结束会把长轮询恢复到 0 并释放 HTP 性能票。
+
+接入验收使用独立包名的 APK，经现有 TCP 音频协议送入 WAV。0.6B/128、
+1.7B/128、1.7B/256 和 0.6B 模型目录自动发现各测 3 例，12 次文本结果与
+独立 runner 一致。每次都观察到 Turbo 票和轮询启用，以及识别完成后的轮询
+归零。真机未进入中度热状态，实际升温触发的 Nominal 回退尚待验收。
