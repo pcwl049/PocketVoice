@@ -121,6 +121,21 @@ if(STT_USE_QNN AND QNN_SDK_DIR AND EXISTS "${QNN_SDK_DIR}/include/QNN")
     )
 endif()
 
+# The split AR1 contexts are validated with QAIRT 2.52.1 (QNN Core API 2.41).
+if(STT_USE_QNN AND EXISTS "${QNN_INCLUDE_DIR}/QnnCommon.h")
+    file(STRINGS "${QNN_INCLUDE_DIR}/QnnCommon.h" qnn_api_minor
+         REGEX "^#define[ \t]+QNN_API_VERSION_MINOR[ \t]+[0-9]+")
+    string(REGEX MATCH "[0-9]+$" qnn_api_minor "${qnn_api_minor}")
+    if(qnn_api_minor GREATER_EQUAL 41)
+        target_compile_definitions(stt_native PRIVATE STT_HAVE_QWEN_AR1=1)
+        target_sources(stt_native PRIVATE qwen3_ar1_backend.cpp qwen3_ar1_backend.h)
+        target_include_directories(stt_native PRIVATE
+            "${QNN_INCLUDE_DIR}/HTP"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../research/qwen3-ar1")
+        set_source_files_properties(qwen3_ar1_backend.cpp PROPERTIES COMPILE_OPTIONS "-O3;-ffp-contract=off")
+    endif()
+endif()
+
 target_link_libraries(stt_native
     sherpa-onnx-c-api
     onnxruntime

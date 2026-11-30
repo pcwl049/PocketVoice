@@ -6,27 +6,13 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/tools/android-sdk}}"
-NDK="${ANDROID_NDK_ROOT:-${NDK_PATH:-$SDK/ndk/27.2.12479018}}"
+NDK="${ANDROID_NDK_ROOT:-${NDK_PATH:-$SDK/ndk/29.0.14206865}}"
 MOBILE_PROJECT="$ROOT_DIR/src/mobile"
 APP_DIR="$MOBILE_PROJECT/app"
 OUTPUT_DIR="$ROOT_DIR/build/mobile-linux"
 FINAL_APK="$OUTPUT_DIR/PocketVoice-Android-qnn.apk"
-QNN_LIB_DIR="$ROOT_DIR/third_party/lib/android/arm64-v8a-qnn"
 JNI_DIR="$APP_DIR/src/main/jniLibs/arm64-v8a"
-QNN_SDK="${QNN_SDK_ROOT:-${QNN_SDK:-}}"
-
-if [ -z "$QNN_SDK" ]; then
-    for candidate in \
-        "$HOME/ort-build/qnn-sdk" \
-        "$HOME/tools/qairt/2.32.0.250228" \
-        "$HOME/tools/qairt/2.40.0.251030" \
-        "$HOME/tools/qairt-2.44"; do
-        if [ -f "$candidate/include/QNN/QnnInterface.h" ]; then
-            QNN_SDK="$candidate"
-            break
-        fi
-    done
-fi
+QNN_SDK="${QNN_SDK_ROOT:-${QAIRT_SDK_ROOT:-${QNN_SDK:-$HOME/tools/qairt/2.52.1.261105}}}"
 
 if [ -z "$QNN_SDK" ] || [ ! -f "$QNN_SDK/include/QNN/QnnInterface.h" ]; then
     echo "[ERROR] QNN SDK headers not found. Set QNN_SDK_ROOT to a QAIRT/QNN SDK directory."
@@ -41,20 +27,6 @@ for path in \
     "$MOBILE_PROJECT/gradlew"; do
     if [ ! -e "$path" ]; then
         echo "[ERROR] Missing Android build prerequisite: $path"
-        exit 1
-    fi
-done
-
-for qlib in \
-    libQnnHtp.so \
-    libQnnHtpV69Stub.so \
-    libQnnHtpV73Stub.so \
-    libQnnHtpV75Stub.so \
-    libQnnHtpV79Stub.so \
-    libQnnHtpV81Stub.so \
-    libQnnSystem.so; do
-    if [ ! -f "$QNN_LIB_DIR/$qlib" ]; then
-        echo "[ERROR] Missing QNN runtime lib: $QNN_LIB_DIR/$qlib"
         exit 1
     fi
 done
@@ -81,7 +53,7 @@ export ANDROID_NDK_ROOT="$NDK"
 
 rm -rf "$APP_DIR/src/main/jniLibs"
 mkdir -p "$JNI_DIR" "$OUTPUT_DIR"
-cp "$QNN_LIB_DIR"/libQnn*.so "$JNI_DIR/"
+node "$ROOT_DIR/scripts/stage_android_qairt.js" "$JNI_DIR"
 
 # Model packages normally live in the app's external model directory. If a
 # verified model library is available locally, keep the old optional bundling

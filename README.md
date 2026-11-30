@@ -135,7 +135,7 @@ scripts\build_pc.bat
 - Android SDK（Platform 34 + Build-Tools）
 - Android NDK（推荐 **r29** / Clang 21，完整支持 C++23；向下兼容 r27c）
 - `sherpa-onnx` Android `arm64-v8a` 预编译库（`third_party/lib/android/arm64-v8a[-qnn]`）
-- QNN 构建需配置 Qualcomm QAIRT SDK（已验证 **2.52.1** 与 **2.44.0**）
+- QNN APK 构建需 Node.js 和 Qualcomm QAIRT SDK **2.52.1**。打包脚本从同一 SDK 取 Android HTP 库和 v73 Skel。SM8735 设备可直接使用 APK 内置运行时。
 
 ```powershell
 $env:ANDROID_HOME     = "<Android SDK 路径>"
@@ -145,6 +145,7 @@ $env:ADB              = "$env:ANDROID_HOME\platform-tools\adb.exe"
 
 # 构建 QNN APK（默认）
 scripts\build_mobile_apk.bat
+if ($LASTEXITCODE -eq 0) { & $env:ADB install -r build\mobile-apk\app-signed.apk }
 
 # 构建纯 CPU APK
 scripts\build_mobile_apk.bat --cpu
