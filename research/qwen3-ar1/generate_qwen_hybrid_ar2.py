@@ -8,6 +8,24 @@ from generate_qwen_native_swap import replace_once
 def generate(source):
     source = replace_once(source, "constexpr size_t oracleWidth = 4;", "constexpr size_t oracleWidth = 2;")
     source = source.replace("decoder_ar4", "decoder_ar2").replace("head_ar4", "head_ar2").replace("AR4", "AR2")
+    start = source.index("    void snapshotPrefixFrom(")
+    end = source.index("    uint64_t prefixHash(", start)
+    snapshot = source[start:end]
+    snapshot = replace_once(snapshot, "KvCopyStats& stats)", "KvCopyStats& stats, size_t previousPosition=0)")
+    snapshot = replace_once(snapshot, "if (!position || position > capacity)",
+                            "if (!position || position > capacity || previousPosition > position)")
+    snapshot = replace_once(snapshot, "            const size_t count = position * headWidth;",
+                            "            const size_t begin = previousPosition * headWidth;\n"
+                            "            const size_t count = position * headWidth;")
+    snapshot = replace_once(snapshot, "std::copy_n(src + base,count,dst + base)",
+                            "std::copy_n(src + base + begin,count-begin,dst + base + begin)")
+    snapshot = replace_once(snapshot, "requantizeFast(src + base,dst + base,count,from,to)",
+                            "requantizeFast(src + base + begin,dst + base + begin,count-begin,from,to)")
+    snapshot = snapshot.replace("size_t j = 0; j < count", "size_t j = begin; j < count")
+    snapshot = replace_once(snapshot, "                std::fill_n(dst + base + count,(capacity - position) * headWidth,zero);",
+                            "                if (!previousPosition)\n"
+                            "                    std::fill_n(dst + base + count,(capacity - position) * headWidth,zero);")
+    source = source[:start] + snapshot + source[end:]
     start = source.index("    void clearRows(")
     end = source.index("    void commitTo(", start)
     source = source[:start] + r'''    std::vector<uint16_t> saveRows(size_t position, size_t rows) const {
@@ -73,6 +91,10 @@ def generate(source):
             nativeTailCount=static_cast<size_t>(text[0]-'0');
         }
         const auto nativeTailEnd=nativePrefix+nativeTailCount;
+        const bool incrementalKv=std::getenv("PV_QWEN06_INCREMENTAL_KV")!=nullptr;
+        const bool auditMirror=incrementalKv && std::getenv("PV_QWEN06_AUDIT_MIRROR")!=nullptr;
+        size_t mirrorPosition=0;
+        std::cout<<"hybrid_kv_sync_policy,"<<(incrementalKv?"incremental":"full")<<'\n';
         std::cout<<"hybrid_kv_policy,"<<(nativeTailCount==0 ? "batch-tail" :
                                         nativeTailCount==3 ? "native-tail" : "partial-tail")<<'\n';
         std::cout<<"hybrid_tail_native_blocks,"<<nativeTailCount<<'\n';
@@ -94,6 +116,31 @@ def generate(source):
     source = replace_once(source, "            const double nativeMs=ms(roundStart);", r'''            const double nativeMs=ms(roundStart);
             std::array<float,oracleWidth*modelWidth> nativeTailInput;
             if (nativeTailCount) nativeTailInput=packed;''')
+    source = replace_once(source, '''            KvCopyStats stats;
+            for(size_t b=nativePrefix;b<blocks.size();++b) {
+                oracle[b].snapshotPrefixFrom(blocks[b],pos,stats);
+                oracle[b].run(packed,cos,sin,mask,pos,rows,nullptr,0,false,nullptr,false);
+            }
+            const double tailMs=ms(roundStart)-nativeMs;''', r'''            KvCopyStats stats;
+            size_t auditedCodes=0;
+            const size_t previous=incrementalKv?mirrorPosition:0;
+            for(size_t b=nativePrefix;b<blocks.size();++b) {
+                oracle[b].snapshotPrefixFrom(blocks[b],pos,stats,previous);
+                if (auditMirror) {
+                    const auto incremental=oracle[b].saveRows(0,capacity);
+                    KvCopyStats control;
+                    oracle[b].snapshotPrefixFrom(blocks[b],pos,control);
+                    if (incremental!=oracle[b].saveRows(0,capacity))
+                        throw std::runtime_error("Incremental KV differs from full snapshot");
+                    auditedCodes+=incremental.size();
+                }
+                oracle[b].run(packed,cos,sin,mask,pos,rows,nullptr,0,false,nullptr,false);
+            }
+            mirrorPosition=pos;
+            const double tailMs=ms(roundStart)-nativeMs;
+            std::cout<<"hybrid_kv_sync,"<<total<<','<<previous<<','<<pos<<','
+                     <<(pos-previous)*(blocks.size()-nativePrefix)*oraclePairs*heads*headWidth
+                     <<','<<auditedCodes<<'\n';''')
     start = source.index("            size_t accepted=0, corrected=0;")
     end = source.index("            if (mismatches) break;", start)
     source = source[:start] + r'''            size_t accepted=0, corrected=0;
