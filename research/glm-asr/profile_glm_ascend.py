@@ -10,8 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "qwen3-ar1"))
 from export_baseline_timings import summarize
 
 
-MEASURES = ("audio_ms", "prefill_ms", "cold_request_wall_ms", "cold_wall_rtf",
-            "first_token_ms", "decode_ms", "cpu_ms", "peak_rss_kib")
+PROFILE = ("decoder_setup_ms", "first_token_ms", "decode_ms", "cpu_ms", "peak_rss_kib")
+MEASURES = ("audio_ms", "prefill_ms", "cold_request_wall_ms", "cold_wall_rtf", *PROFILE)
 
 
 def read_json(path):
@@ -53,7 +53,7 @@ def row_from_log(fixture, receipt, path):
     if wall_ms < row["audio_ms"] + row["prefill_ms"]:
         raise ValueError(f"Stage totals exceed cold request wall time: {path}")
     row.update(cold_request_wall_ms=wall_ms, cold_wall_rtf=wall_ms / (1000 * seconds))
-    for field in ("first_token_ms", "decode_ms", "cpu_ms", "peak_rss_kib"):
+    for field in PROFILE:
         values = raw[f"profile_{field}"]
         if len(values) > 1 or (values and len(values[0]) != 1):
             raise ValueError(f"Unexpected profiling records: {path}/{field}")

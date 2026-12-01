@@ -120,6 +120,10 @@ AR4 连续写入另用六条留出录音逐条对照原生 HTP AR1，真实耳�
 
 最新 runner 可加环境变量 `PV_GLM_PROFILE=1`，输出从原生 main 开始到首个 token 的时间、prefill 结束后的解码时间、进程累计 CPU 时间与峰值 RSS。在 `00077`、`00092`、`01312` 三种语言样本的独立冷进程上通过 **33/33 token、3/3 EOS** 对拍。首 token 为 11.13–13.90 秒，解码为 0.79–1.58 秒，峰值 RSS 为 209,688–210,176 KiB。此处的 RSS 为进程读数。报告和复算所需日志在 `build/glm-ascend-stratified/profiling/`。
 
+原生 runner 也接受同一模型包下的多组 `FIXTURE PROMPT_TOKENS MAX_NEW_TOKENS` 参数。多请求输出 `request_begin` 和 `request_end`，图首次加载后保留七个 Decoder Context 和 Head，每次请求重置 KV。音频图继续按需逐张加载。单请求使用原有参数与 token 记录格式。`PV_GLM_TRACE` 和 `PV_GLM_AUDIO_REFERENCE` 对应单请求调试入口。
+
+启用 `PV_GLM_PROFILE=1` 可读取 `profile_decoder_setup_ms`。onyx 同进程 `01312 → 00092 → 01312` 长短交替，第二条限制为 6 个新 token，另外独立冷进程跑一次 `01312`。合计 **51/51 token、3/3 EOS、1/1 limit**。独立冷进程的 Decoder/Head 准备耗时为 1,499.30 毫秒，同进程两次重置均低于 1 毫秒。相同长句从请求入口到首 token 为独立冷进程 13.85 秒、复用后 12.29 秒。音频图加载和 prefill 仍计在两者内。证据是单组配对，保留原始日志于 `build/glm-ascend-stratified/native-reuse/`。
+
 ### 同进程跨请求重置
 
 在 onyx 只加载一套八份共享 Context，同进程按 `01312 → 00092 → 01312` 顺序各跑完整 AR1 对照和 AR4 错词回放。两个输入的 prompt 分别占 64 和 37 槽。13 个验证窗共提交 30 个批量 token，8 次错词注入全部抵达并由原生行纠正。完整输出 **38/38 token、3/3 EOS**，三次请求结束时均无差异。第二、第三条开始前分别发现 2,235,746 和 1,261,124 个仍非零编码的历史值，随后逐条确认 3,670,016 个原生 KV 码全部恢复其各自的量化零。该试验使用冻结候选，不计真实 Draft 收益。
