@@ -460,6 +460,12 @@ Debian 用相同边界编码导出对应 U16 投影码。W8 精确点积对照�
 
 复现材料在 `build/m2-strict-window-capture/`。依次使用 `pocketvoice-qwen17-strict-window-source.py`、`pocketvoice-qwen17-strict-window-device.py`、`pocketvoice-qwen17-block0-rmsnorm-probe.sh`、`pocketvoice-qwen17-block0-u16-device.py` 和 `pocketvoice-qwen17-first-rmsnorm-compare.py`。保留两份 `phone/*.window.json` 及原码、`replay/report.json` 和 `replay/comparison.json`。AgentIO 请求 `b5b0736a-2377-4494-9d0d-fc65d28c7638` 复核了同窗槽位与 KV 保存顺序。
 
+在相同两窗追加首层 Q/K/V 的 FC 输出。AR1 O=3 与 AR4 O=2 探针各自逐码复现六条原生行、两个批量窗的全部 72 个原端点。两条目标行 Q/K/V 的跨宽相对 L2 分别为 0.04545% / 0.03069% / 0.06320% 和 0.04094% / 0.02602% / 0.05993%。从冻结 DLC 读取相同的逐输出通道 W8 权重和真实 RMSNorm U16 输入，用 CPU 做整数乘加，再按各自的输出编码重编码。36 组投影的全部坐标最多相差两个码，只有 7 个坐标超过一码。该实验覆盖首层投影，不证明后续注意力或其他层的执行相同。
+
+`00764` 的前一可见行（索引 13、槽 100）有一处值得单独对照。首层 K 通道 928 从原生 2.60928 变为批量 2.43431，后者正好是 AR4 上界码 65535。只把原生 K 按 AR4 网格重编码，可在该通道复现原码，整行 K 相对 L2 从 1.40321% 降至 0.02540%。这确认了该投影离群差异的来源，尚未验证其对下一行误接受的影响。另按窗口起槽比较块 0 的八个历史 K/V。两窗共 1,228,800 个可见码均匹配预期转码和裁剪，分别有 5 和 6 个值越界，未见复制偏差。各图被掩蔽的剩余槽均为量化零值。
+
+复现用 `pocketvoice-qwen17-block0-qkv-probe.sh`、`pocketvoice-qwen17-block0-qkv-device.py` 和同目录下的离线对照脚本。逐码重放、整数参考、K 上界和历史 KV 结果在 `build/m2-strict-window-capture/qkv/replay/`。AgentIO 请求 `80b2b8e6-f34f-4aee-a723-f5fe4fd51853` 独立复核了两窗端点与槽 100 的裁剪位置。
+
 在 1.7B AR4/256 严格原生判定中，将后续窗口的 token 暂存到发布前，先验证影子执行已恢复原生历史，再在原生验证阶段施加中断。容量夹具先提交 13 个 token，定向线程信号在下一条暂算后中断该窗，检测到 57,307 个历史码改动；恢复后从原游标发起独立回放，16/16 token 和容量停因一致。`00950` 先提交 5 个 token，第二条暂算前设置 1 ms 的时钟预算，在 86.69 ms 的同步原生行返回后回滚，检测到 114,601 个码改动。从该游标用原生 AR1 续跑得到 31/31 token 和 EOS。两臂均逐码核对 14,680,064 个历史值，发布游标在中断时保持原值。取消臂的后缀记录属于测试恢复回放。复现先运行 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-strict-interrupt-source.py` 再运行 `pocketvoice-qwen17-strict-publish-source.py`，回放用 `--strict-interruption cancel` 或 `--strict-interruption deadline`。回执在 `build/qwen17-strict-interrupt/publish-{cancel,deadline}-20261202-040951/`。
 
 另用与冻结资产摘要一致的 QAIRT 2.52.1 HTP provider 查出同步 `graphExecute` 支持 signal，异步版本未提供相同能力。在一份冻结 GLM AR4 首块输入上，1,000 µs 的 SDK 超时返回 `QNN_GRAPH_ERROR_TIMED_OUT`，用时 5.72 ms。由辅助线程约 1 ms 后触发 SDK abort，返回 `QNN_GRAPH_ERROR_ABORTED`，用时 4.69 ms。两次 signal 均成功释放，随后对同一个图无 signal 重跑，24,576 个 U16 输出码逐项恢复，解码输出也与归档一致。回执为 `build/qwen17-strict-interrupt/htp-signal-capabilities.log` 和 `htp-signal-graph-20261202-041455/raw.log`。
