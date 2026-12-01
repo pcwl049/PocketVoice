@@ -439,6 +439,9 @@ private:
         }
     }
 public:
-    void execute(){checked(runtime_.api.graphExecute(graph_,input_tensors_.data(),input_tensors_.size(),output_tensors_.data(),output_tensors_.size(),nullptr,nullptr),"QNN graph execute");}
+    void execute(Qnn_SignalHandle_t signal = nullptr) {
+        checked(runtime_.api.graphExecute(graph_,input_tensors_.data(),input_tensors_.size(),
+                output_tensors_.data(),output_tensors_.size(),nullptr,signal),"QNN graph execute");
+    }
 };
 }

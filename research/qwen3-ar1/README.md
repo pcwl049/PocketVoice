@@ -70,3 +70,27 @@ ID 为 151704。所有 shared 图直接放在对应模型包目录内。
 1.7B/128、1.7B/256 和 0.6B 模型目录自动发现各测 3 例，12 次文本结果与
 独立 runner 一致。每次都观察到 Turbo 票和轮询启用，以及识别完成后的轮询
 归零。真机未进入中度热状态，实际升温触发的 Nominal 回退尚待验收。
+
+### TCP CANCEL 与 HTP 图内中断
+
+每条音频请求单独持有 QNN 同步中断信号。运行库缺少所需接口或能力时，
+仍在图调用边界检查取消。信号触发线程在图调用返回后退出，随后释放信号；
+取消期间的图输出不交给解码器，下一条请求重新初始化 KV。
+
+2026-12-02 在 onyx 上用 0.6B/128 验证。发出 7 秒请求 341，看到音频窗
+启动后在同一 TCP 连接发送 CANCEL，再发送 5.1 秒请求 342。隔离 Debug
+和隔离 Release 的 `layer0_ar1` 都返回 QNN 6031，RPC 轮询归零。341
+没有 FINAL；同一连接首个响应属于 342，与各自基准文本的 67 字节完全
+相同，随后 400 ms 未见迟到帧。另测空音频、超长音频和 1.7B/128 模型
+切换，两个版本均正常 STOP 并关闭监听。单独一轮 Debug 的服务 STOP
+也在 `decoder_ar64` 图内触发 6031。两次更早的 TCP 触发只命中图间
+边界，保留日志用于复核。
+
+构建使用 `assembleDebug` 和 `assembleRelease`，Gradle 单 worker、JVM
+上限 768 MiB，QNN 开启。隔离 Release 禁用故障注入并使用测试签名，
+安装前由 `apksigner verify` 验证，安装后与主机 APK 逐次核对 SHA-256。
+`scripts/verify_release.bat --static-only` 通过。复现用实验脚本
+`pocketvoice-run-apk-graph-abort.ps1 -WireCancel` 和
+`pocketvoice-run-apk-signed-release.ps1 -WireCancel`。原始证据见本地
+`build/graph-cancel-validation` 下的构建日志、APK、探针与录制目录。
+本次覆盖签名测试包的短测；生产签名、自然升温降档与同版前台长测仍待验收。
