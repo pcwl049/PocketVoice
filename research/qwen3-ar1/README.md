@@ -348,6 +348,10 @@ AR8 / 128 槽初轮使用每条最多 7 个真实位置的浮点 trace，覆盖�
 
 同一份 AR2/256 ONNX 在 Debian 对两条长音频遍历 16 组 ORT 选项，每组覆盖 8 个校准和 8 个留出窗口。仅基础优化加关闭权重预打包时，ORT 单线程和四线程均无超差。将该设置扩到 18 条轨迹（80 校准、28 留出窗口），四线程 PyTorch 有 10 处有效元素超差，切换单线程降为 4 处，其中 2 处为批量 PyTorch 与 Hugging Face 全序列参照的差，另 2 处为 ORT 与批量 PyTorch 的差。四线程关闭 MKLDNN 时仍为 10 处。所有报告沿用 `atol=3e-4`、`rtol=1e-4`。两条长音频的通过设置已生成 v73 诊断 Context，端口 ABI 校验通过；完整浮点门槛仍未通过。复现脚本 `$EXPERIMENT_SCRIPTS/pocketvoice-ar2-256-tail-{settings,settings-full,torch-control,convert-basic}.sh`，摘要 `$EVIDENCE/pocketvoice-qwen17-short-matrix-20261201/ar2-256-cpu-settings.json`。
 
+用 `diagnose_ar2_tail.py --checkpoint <原权重目录> --graph-modules <原导出模块> --traces <完整轨迹目录> --short-traces <短轨迹目录> --parity <full-t1-mkldnn 的 float-parity.json> --onnx <同目录 decoder_ar2.onnx> --output <报告>` 在 Debian 复现该设置的四处原始数值。三处落在有效行，一处是 `ascend-00020` 位置 57 的填充行。对两个 PyTorch/HF 有效行，`00193` 位置 59 和 `01053` 位置 179 的末层 MLP 差分别为 −8.54e−4 和 +7.32e−4，残差差分别为 −1.22e−4 和 0。把递推历史换为同位置的 HF 历史，仅使两处分别变化 +1.22e−4 和 −1.22e−4。另一处有效行 `calibration-00011` 位置 138 的 ORT/PyTorch 差为 4.58e−4，换历史后 PyTorch 该值不变。
+
+沿用冻结输入和 FP32 RoPE，将固定 Decoder 算法的密集窗与 AR2 窗改用 FP64 算术，三个有效坐标的跨宽差最大为 1.14e−12。这将诊断范围缩小到这些窗口的有限精度运算。FP64 控制没有修改原 FP32 容差，也未验证量化图可用于严格批量发布。逐值结果见 `build/ar2-tail-frozen-diagnosis/report-fp64.json`。
+
 完整 AR2/128 图与对应批量 Head 在 onyx 对拍 1.71 秒混说、2.88 秒英语、6.16 秒中文三条。原生 AR1 完整参考三条均匹配；批量图在首 token 之后匹配 42/44 个位置，最长前缀合计 41，三个 EOS 候选一致。两处差异都来自混说 `00287`，从零计数的第 1、8 位分别把 72366 选成 6364、把 23336 选成 104256。oracle 总耗时 2.520 秒，交错原生步骤为 3.507 秒，包含快照、七块 Decoder、批量 Head 与重排。该计时未计真实草稿、纠正或连续提交。运行入口为 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-short-matrix-device.py 2`，逐窗回执在 `followup-20261201-123202/qwen17-ar2-slots128-native-tail-20261201-213921/`。
 
 同三条用完整 AR4/128 图和批量 Head 复跑，匹配 42/44 个位置及 3/3 EOS，最长前缀合计 39。混说样本两处差异的位置和 token 与 AR2 相同。oracle 总用时 2.757 秒，交错原生步骤 3.675 秒，其中批量 Head 后的重排累计 1.362 秒。该轮校验了冻结原生模型、QAIRT、音频帧、验证图和每窗前缀。运行入口传 `4`，原始回执在 `followup-20261201-123202/qwen17-ar4-slots128-native-tail-20261201-215540/`。
