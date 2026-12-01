@@ -1,0 +1,271 @@
+"""Check continuous recognition in the isolated, test-signed PocketVoice APK."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import shlex
+import socket
+import struct
+import subprocess
+import time
+
+
+PACKAGE = "com.stt.mobile.ar1validation"
+ACTIVITY = f"{PACKAGE}/com.stt.mobile.MainActivity"
+SERVICE = f"{PACKAGE}/com.stt.mobile.SttForegroundService"
+BUNDLE = f"/data/user/0/{PACKAGE}/files/ar1-06"
+PORT = 27000
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def preflight(args):
+    short = read_json(args.short_receipt / "artifact.json")
+    receipts = read_json(args.short_receipt / "receipts.json")
+    pair = read_json(args.fixture_receipt / "artifact.json")
+    with args.apk.open("rb") as apk:
+        digest = hashlib.file_digest(apk, "sha256").hexdigest()
+    if not receipts["pass"] or digest != short["sha256"] or f"/{PACKAGE}-" not in short["device_apk"]:
+        raise ValueError("APK does not match the successful isolated Release short test")
+    packet = args.packet.read_bytes()
+    expected = (args.fixture_receipt / "expected.txt").read_bytes()
+    if (hashlib.sha256(packet).hexdigest() != pair["fixture_sha256"]
+            or hashlib.sha256(expected).hexdigest() != pair["response_sha256"]):
+        raise ValueError("Audio or response fixture differs from the paired reference")
+    length, text = expected.split(b"\n", 1)
+    if not text.endswith(b"\n") or len(text) - 1 != int(length):
+        raise ValueError("Invalid expected response fixture")
+    if len(packet) < 12 or packet[:4] != b"ST\x01\x05" or struct.unpack_from(">I", packet, 4)[0] != len(packet) - 8:
+        raise ValueError("Expected a complete segmented FINAL audio frame")
+    inventory = (args.fixture_receipt / "bundle-sha256.txt").read_text(encoding="utf-8").strip()
+    if not inventory or not args.stager.is_file():
+        raise ValueError("Missing bundle inventory or stager")
+    artifact = dict(apk_sha256=digest, fixture_sha256=pair["fixture_sha256"],
+                    response_sha256=pair["response_sha256"], source_short_test=args.short_receipt.name,
+                    source_fixture_receipt=args.fixture_receipt.name, model=pair["model"])
+    return artifact, inventory, packet, text[:-1].decode("utf-8"), struct.unpack_from(">I", packet, len(packet)-4)[0]
+
+
+def recognize(forward, packet, segment):
+    with socket.create_connection(("127.0.0.1", forward), timeout=20) as connection:
+        with connection.makefile("rb") as stream:
+            connection.sendall(packet)
+            for _ in range(32):
+                header = stream.read(8)
+                if len(header) != 8 or header[:2] != b"ST":
+                    raise RuntimeError("Truncated or invalid response header")
+                size, = struct.unpack_from(">I", header, 4)
+                if size > 1024**2:
+                    raise RuntimeError("Unexpected response size")
+                data = stream.read(size)
+                if len(data) != size or header[2] == 4:
+                    raise RuntimeError("Truncated response or server error")
+                if header[2] != 2:
+                    continue
+                if size < 11:
+                    raise RuntimeError("Incomplete text frame")
+                length, = struct.unpack_from(">I", data)
+                observed, = struct.unpack_from(">I", data, size - 4)
+                if not header[3] & 4 or length + 10 != size or observed != segment:
+                    raise RuntimeError("Response segment or metadata differs from the fixture")
+                return data[4:4+length].decode("utf-8")
+    raise RuntimeError("No recognition frame")
+
+
+def run(args, artifact, inventory, packet, expected, segment):
+    adb = ("adb", "-s", args.device)
+
+    def command(*argv, timeout=35):
+        return subprocess.run(argv, check=True, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=timeout).stdout.strip()
+
+    def shell(script):
+        return command(*adb, "shell", script)
+
+    def root(script):
+        return shell("su -c " + shlex.quote(script))
+
+    def listening():
+        return bool(root(f"ss -ltn | grep ':{PORT} ' || true"))
+
+    def process():
+        return shell(f"pidof {PACKAGE} || true")
+
+    def process_start(pid):
+        return root(f"cat /proc/{pid}/stat").rsplit(")", 1)[1].split()[19]
+
+    def require_unlocked():
+        state = shell("dumpsys window policy | grep showing= || true")
+        if "showing=false" not in state or "showing=true" in state:
+            raise RuntimeError("Device is locked")
+
+    def require_visible(pid, started):
+        if process() != pid or process_start(pid) != started:
+            raise RuntimeError("The validation process changed during the soak")
+        require_unlocked()
+        state = shell("dumpsys activity activities | grep -m1 topResumedActivity=; "
+                      "dumpsys display | grep -E '^[[:space:]]*mScreenState='")
+        if ACTIVITY not in state or "mScreenState=ON" not in state:
+            raise RuntimeError("The validation Activity left the visible foreground")
+
+    command("adb", "connect", args.device)
+    if shell("getprop ro.product.device; getprop ro.soc.model").split() != ["onyx", "SM8735"]:
+        raise RuntimeError("Unexpected validation device")
+    if shell(f"pm path {PACKAGE} || true") or listening():
+        raise RuntimeError("Validation package or listener is already present")
+    require_unlocked()
+
+    args.output.mkdir(parents=True)
+    anchor = shell("date '+%m-%d %H:%M:%S'") + ".000"
+    stage = f"/data/local/tmp/pv-ar1-release-soak-{time.time_ns()}"
+    artifact["device"] = args.device
+    artifact["boot_id"] = shell("cat /proc/sys/kernel/random/boot_id")
+    pid = forward = None
+    installed = stage_created = False
+    summary = dict(requests=0, graceful_stop=False)
+
+    def logs(since):
+        return shell(f"logcat -d -T {shlex.quote(since)} --pid={pid}")
+
+    try:
+        shell(f"mkdir {stage}")
+        stage_created = True
+        command(*adb, "push", str(args.stager), f"{stage}/stage.sh")
+        command(*adb, "install", "-g", str(args.apk), timeout=180)
+        installed = True
+        path = shell(f"pm path {PACKAGE}").removeprefix("package:")
+        if not path.startswith("/data/app/") or not path.endswith("/base.apk"):
+            raise RuntimeError("Could not identify the isolated installed APK")
+        digest = root(f"sha256sum {shlex.quote(path)}").split()[0]
+        if digest != artifact["apk_sha256"]:
+            raise RuntimeError("Installed APK differs from the offline-verified Release")
+        root(f"sh {stage}/stage.sh 06 private")
+        actual_inventory = root(f"find {BUNDLE} -type f ! -name 'ar1-*.txt' | sort | xargs sha256sum")
+        if actual_inventory != inventory:
+            raise RuntimeError("Installed model differs from the frozen fixture model")
+        artifact["installed_apk_sha256"] = digest
+        (args.output / "artifact.json").write_text(json.dumps(artifact, indent=2) + "\n", encoding="utf-8")
+        (args.output / "bundle-sha256.txt").write_text(actual_inventory + "\n", encoding="utf-8")
+        trace, no_polling = f"{BUNDLE}/ar1-trace.txt", f"{BUNDLE}/ar1-disable-polling.txt"
+        root(f"touch {trace} {no_polling} && restorecon {trace} {no_polling}")
+        require_unlocked()
+        shell(f"am start -W -n {ACTIVITY} --ez autoStart false --ez keepScreenOnForValidation true")
+        root(f"am start-foreground-service -n {SERVICE} -a com.stt.mobile.START --es modelDir {BUNDLE}")
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            pid = process()
+            if pid and listening():
+                break
+            time.sleep(0.5)
+        else:
+            raise RuntimeError("Validation service did not listen")
+        if not re.fullmatch(r"\d+", pid) or "Recognizer backend: qwen3_asr_ar1_qnn" not in logs(anchor):
+            raise RuntimeError("Missing diagnostic PID or QNN initialization receipt")
+        started = process_start(pid)
+        forward = int(command(*adb, "forward", "tcp:0", f"tcp:{PORT}"))
+        start = time.monotonic()
+        summary.update(pid=int(pid), process_start_ticks=int(started))
+        (args.output / "memory-before.txt").write_text(shell(f"dumpsys meminfo {PACKAGE}") + "\n",
+                                                       encoding="utf-8")
+        with (args.output / "responses.jsonl").open("w", encoding="utf-8") as stream:
+            while True:
+                require_visible(pid, started)
+                before = time.monotonic()
+                response = recognize(forward, packet, segment)
+                if response != expected:
+                    raise RuntimeError("Recognition differs from the frozen reference")
+                elapsed = time.monotonic() - start
+                latency = (time.monotonic() - before) * 1000
+                thermal = shell("dumpsys thermalservice | grep 'Thermal Status:'; cmd battery get -f temp")
+                stream.write(json.dumps(dict(elapsed_s=elapsed, response_ms=latency, segment=segment,
+                                             text=response, thermal=thermal), ensure_ascii=False) + "\n")
+                stream.flush()
+                summary["requests"] += 1
+                print(f"Request {summary['requests']} accepted at {elapsed:.1f}s", flush=True)
+                if before - start >= args.seconds:
+                    summary["end_request_at_s"] = elapsed
+                    break
+                time.sleep(max(0, min(args.interval, args.seconds - elapsed)))
+        require_visible(pid, started)
+        events = shell(f"logcat -d -b events -T {shlex.quote(anchor)} -s wm_pause_activity")
+        if any(ACTIVITY in line for line in events.splitlines()):
+            (args.output / "foreground-events.log").write_text(events + "\n", encoding="utf-8")
+            raise RuntimeError("Validation Activity was paused during the measurement")
+        if shell("cat /proc/sys/kernel/random/boot_id") != artifact["boot_id"]:
+            raise RuntimeError("Phone rebooted during the soak")
+
+        stop_anchor = shell("date '+%m-%d %H:%M:%S'") + ".000"
+        stop_requested = time.monotonic()
+        root(f"am startservice -n {SERVICE} -a com.stt.mobile.STOP")
+        while time.monotonic() - stop_requested < 30:
+            stop_log = logs(stop_anchor)
+            services = shell(f"dumpsys activity services {PACKAGE}")
+            if (not listening() and "Engine thread stopped" in stop_log
+                    and "PocketVoice foreground service stopped" in stop_log
+                    and not any("ServiceRecord{" in line and SERVICE in line for line in services.splitlines())):
+                summary.update(graceful_stop=True, stop_request_at_s=stop_requested-start,
+                               stop_confirmation_ms=(time.monotonic()-stop_requested)*1000)
+                (args.output / "stop.log").write_text(stop_log + "\n", encoding="utf-8")
+                (args.output / "memory-after-stop.txt").write_text(shell(f"dumpsys meminfo {PACKAGE}") + "\n",
+                                                                   encoding="utf-8")
+                break
+            time.sleep(0.5)
+        if not summary["graceful_stop"]:
+            raise RuntimeError("Long run did not verify graceful resource release")
+    except Exception as error:
+        summary["failure"] = repr(error)
+        raise
+    finally:
+        cleanup = []
+        if pid and re.fullmatch(r"\d+", pid):
+            cleanup.append(("logs", lambda: (args.output / "lifecycle.log").write_text(logs(anchor), encoding="utf-8")))
+        if forward is not None:
+            cleanup.append(("forward", lambda: command(*adb, "forward", "--remove", f"tcp:{forward}")))
+        if installed:
+            cleanup.append(("uninstall", lambda: command(*adb, "uninstall", PACKAGE)))
+        if stage_created:
+            cleanup.append(("stage", lambda: shell(f"rm -f {stage}/stage.sh && rmdir {stage}")))
+        cleanup.append(("isolated_state", lambda: verify_cleanup(shell, listening, command, adb, args.device, forward)))
+        for name, action in cleanup:
+            try:
+                action()
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                summary.setdefault("cleanup_errors", {})[name] = repr(error)
+        (args.output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+        if "failure" not in summary and summary.get("cleanup_errors"):
+            raise RuntimeError("Isolated APK cleanup did not verify")
+
+
+def verify_cleanup(shell, listening, command, adb, device, forward):
+    rows = command(*adb, "forward", "--list").splitlines()
+    if (shell(f"pm path {PACKAGE} || true") or listening()
+            or any(row.split()[:2] == [device, f"tcp:{forward}"] for row in rows)):
+        raise RuntimeError("Validation package, listener or forward remains")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for filename in ("apk", "short-receipt", "fixture-receipt", "packet", "stager"):
+        parser.add_argument(f"--{filename}", type=Path, required=True)
+    parser.add_argument("--preflight", action="store_true", help="verify local inputs without contacting ADB")
+    parser.add_argument("--device", help="EasyTier ADB endpoint")
+    parser.add_argument("--output", type=Path, help="new evidence directory")
+    parser.add_argument("--seconds", type=int, default=1800)
+    parser.add_argument("--interval", type=int, default=25)
+    args = parser.parse_args()
+    if args.seconds < 1800 or args.interval < 2:
+        parser.error("a continuous run needs at least 1800 seconds and a minimum 2-second interval")
+    evidence = preflight(args)
+    if args.preflight:
+        print(json.dumps(evidence[0], indent=2))
+        return
+    if not args.device or not args.output:
+        parser.error("--device and --output are required to run the soak")
+    run(args, *evidence)
+
+
+if __name__ == "__main__":
+    main()
