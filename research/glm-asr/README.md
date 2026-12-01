@@ -105,3 +105,7 @@ AR4 连续写入另用六条留出录音逐条对照原生 HTP AR1，真实耳�
 用新样本再独立测试 GLM 链式 verifier 的故障路径。AR2 选 `00092/00581`，AR4 选 `00358/00186`，AR8 选 `00110/01312`，覆盖三种语音。核对 24 个独立批量图的指纹；每条先提交一完整窗，再注入提前 EOS，另在真实终止位注入非 EOS。每个用例都从独立原生 AR1 再现冻结 tape。20 个窗口中批量提交 51 个 token，12 次注入全部抵达及纠正，最终 **63/63 token、6/6 EOS**。原生纠正前后分别逐码核对 43,495,424 和 43,151,360 个不可写 KV 值，均保持原样。审计从原始日志重新构造每个窗的游标、接受行和纠正位置。不可写区域相同的结果不证明已提交的混合 KV 与独立 AR1 全部逐码相同。
 
 入口为 `pocketvoice-glm-ascend-chain-device.py <实验目录> <图包清单>`。六个计划、原日志、资产核验和 `commit-audit.json` 在 `build/glm-ascend-stratified/chain-reject/`，重算入口是 `pocketvoice-glm-ascend-chain-audit.py`。AgentIO 请求 `e039aa01-bfc4-4f24-abba-26a09bff401e` 独立复核了注入和 KV 检查范围。本轮使用独立宽度 Context 和冻结候选，范围为同设备正确性回归，未测共享包故障路径或真实 Draft 收益。
+
+共享 AR1/AR4 Context 另跑 `00869`（普通话）、`00110`（英语）、`01312`（混说）及 `01312` 的 7-token 上限臂。设备逐件验明八份共享文件的摘要；每个 Context 只加载一次并取出两档图，七块 Decoder 检查两档可写 KV 指针均独立。独立原生 AR1 在同包上先复现各请求 tape，链式臂覆盖提前 EOS、非末位普通错词和真实末 EOS 被替换。实际 **11 次拒绝与纠正**全部命中，17 个窗口批量提交 40 个 token，最终 **51/51 token**、三次 EOS 和一次无 EOS 的 limit 均一致。纠正前后分别核对 39,911,424 和 39,596,032 个不应改写的 KV 值，逐码保持原样。各请求独立启动，数据范围为共享图包正确性，不覆盖自然草稿收益或同进程跨请求重置。
+
+复现为 `pocketvoice-glm-shared-reject-source.py` 加 `pocketvoice-glm-ascend-shared-reject-device.py <实验目录> <原包清单> <共享矩阵目录>`。资产摘要、逐窗日志及 `commit-audit.json` 保存在 `build/glm-ascend-stratified/shared-chain-reject/`。同目录上层的 `decoder-calibration-audit.json` 另核对七块 AR1 Decoder 的校准/留出来源均与 18 条新选样无交集。AgentIO 请求 `1fa45aab-8237-4b5c-ba38-dbbb006e13d5` 独立复核了共享加载和拒绝的 KV 边界。
