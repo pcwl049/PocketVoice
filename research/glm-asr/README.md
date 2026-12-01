@@ -74,4 +74,12 @@ AR4 连续写入另用六条留出录音逐条对照原生 HTP AR1，真实耳�
 
 只计 13 条独立原音时，AR2/4/8 分别提出 26/52/80 个候选，接受前缀合计 6/8/11 个，整批命中仅 2/1/1 条。全体筛查包含 6 条已有原音的衰减变体，做留出时按原音归组。
 
-准备了现场 1-gram 的 AR4 配对入口。候选来自同一请求已经输出的 token，至少两个候选 token 才触发验证，批量缓存只提交匹配前缀，拒绝行由 AR1 重算。七条样本包含普通话、英语、混说、耳语和粤语容量停止。每条以 ABBA 或 BAAB 从同一原生 prefill 快照运行。计时覆盖 n-gram、解码、验证、提交和纠正，单独记录共享音频与 prefill 阶段。完整请求 I/O 和图包加载另测。Android NDK 构建及宿主日志解析检查通过，后者使用冻结轨迹构造的测试记录。真机预检的可用内存尚未达到同时加载原生和批量图的 4,200,000 KiB 启动门槛，当前没有该入口的真机时延与接受率。脚本位于 `$EXPERIMENT_SCRIPTS/pocketvoice-glm-live-ngram-{source,device}.py`。
+准备了现场 1-gram 的 AR4 配对入口。候选来自同一请求已经输出的 token，至少两个候选 token 才触发验证，批量缓存只提交匹配前缀，拒绝行由 AR1 重算。七条样本包含普通话、英语、混说、耳语和粤语容量停止。每条以 ABBA 或 BAAB 从同一原生 prefill 快照运行。计时覆盖 n-gram、解码、验证、提交和纠正，单独记录共享音频与 prefill 阶段。完整请求 I/O 和图包加载另测。Android NDK 构建及宿主日志解析检查通过，后者使用冻结轨迹构造的测试记录。独立双图包的启动门槛为 4,200,000 KiB，设备在此配置的观察窗口内未达到。脚本位于 `$EXPERIMENT_SCRIPTS/pocketvoice-glm-live-ngram-{source,device}.py`。
+
+为降低原生与批量图同时加载的开销，在 Debian 用相同 W8A16 DLC、SM8735/v73 和 O=2 将首个 Decoder 块的两张图编进同一权重共享 Context。文件由 389,263,360 B 降至 196,710,400 B，42 个输入输出端口的类型、形状和量化编码一致。两档各用两组冻结输入在 onyx 对照原独立图、共享图和旧回执，36 个输出张量、61,440 个值均逐字节一致。共享的范围是图包静态权重，运行器分别保留 AR1 与 AR4 的可写 KV 和 I/O。试点使用 `$EXPERIMENT_SCRIPTS/pocketvoice-glm-shared-context-{pilot.sh,device.py}`。证据位于研究构建目录的 `glm-shared-pilot-0GdlYMZy/`。
+
+随后串行构建七块 Decoder 和 Head 的八份共享 Context。总文件大小由 2,969,747,456 B 降为 1,499,746,304 B，减少 49.50%；两个规格的 298 个图端口逐项匹配独立 Context 元数据。音频图沿用原包。运行器每个 Context 只加载一次，再取出原生与批量图。复现用 `$EXPERIMENT_SCRIPTS/pocketvoice-glm-shared-context-matrix.py <输出目录> --pilot <首块试点目录>`，逐图摘要在 `build/glm-shared-matrix-20261202-033812/matrix.json`。
+
+使用整套共享包完成七条现场配对。AR1 和 1-gram 各 14 臂、230 个输出 token，合计 **460/460 token 与 28/28 停止原因**匹配冻结原生输出，其中 24 次 EOS、4 次容量停止。1-gram 在 10 个臂中触发 16 窗，提交 8/60 个候选，原生纠正 16 次。解码 P50/P95 从 1,874.78/3,648.91 ms 变为 1,836.66/4,153.77 ms。将各条共同的音频图与前缀处理计时计入，热处理路径 P50/P95 从 17,034.64/23,196.95 ms 变为 16,996.52/23,701.81 ms。现场 1-gram 配置低于 10% 的 P50 改善目标，且 P95 退化，保留原生 AR1 默认。
+
+共享整套运行的进程峰值 RSS 为 212,548 KiB，运行期间系统可用内存最低为 2,856,980 KiB。这两个值分别描述进程 RSS 与整机可用内存，独立双图未取得相同配对的资源对照。批前和批后 Android 热状态均为 0，电池最高 36.4 °C。用 `pocketvoice-glm-live-ngram-device.py <输出目录> --shared-matrix <共享图目录>` 重放，回执见 `build/glm-live-ngram-shared-20261202-034120/{summary,performance-audit}.json`。
