@@ -93,7 +93,9 @@ assert(protocol.includes("FLAG_HAS_SEGMENT_ID"), "shared protocol should define 
 assert(
   pcClientHeader.includes("segment_id") &&
     pcClientHeader.includes("segmentId") &&
-    pcClientSource.includes("setHasSegmentId(true)") &&
+    pcClientSource.includes("wire::encodeAudio") &&
+    pcClientSource.includes("wire::decodeText") &&
+    pcClientSource.includes("message->segment_id") &&
     pcClientSource.includes("FLAG_HAS_SEGMENT_ID") &&
     pcMain.includes("g_nextSegmentId"),
   "PC transport should send and parse segment ids",
@@ -129,7 +131,7 @@ assert(
 assert(
   configHeader.includes('std::string backend = "firered"') &&
     configHeader.includes('std::string model = "models/fireredvad"') &&
-    configHeader.includes('parseInSectionString("vad", "backend"') &&
+    configHeader.includes('field(vad, "vad", "backend", cfg.vad.backend)') &&
     pcMain.includes("resolveVadModelPath") &&
     pcMain.includes("g_config.vad.backend") &&
     fireredVadHeader.includes("FireRedVadOrt") &&
@@ -138,7 +140,7 @@ assert(
     fireredVadSource.includes("cmvn.ark") &&
     buildPc.includes("firered_vad_ort.cpp") &&
     buildPc.includes("firered_frontend\\fft.cpp") &&
-    buildPc.includes("build\\qnn-android\\headers"),
+    buildPc.includes("build\\qnn-android\\headers") &&
     buildPc.includes("models\\fireredvad") &&
     buildPc.includes("fireredvad_stream_vad_with_cache.onnx"),
   "PC VAD should default to the FireRedVAD ONNX backend while keeping Silero as fallback",
