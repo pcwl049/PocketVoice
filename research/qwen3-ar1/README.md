@@ -639,6 +639,8 @@ DFlash 的 1.7B 公开权重依赖 Decoder 第 2、8、14、20、26 层的中间
 - 加入 TCP CANCEL 的隔离工作树已重建 Release，Ninja 单 worker、Gradle JVM 768 MiB、QNN 开启、图故障探针关闭。ARM64 Release 中的 HTP、System、Prepare、v73 Stub 和 Skel 与真机通过的新版 Debug 逐字节一致，Release 的原生库不含故障注入文件标记。包名为 `com.stt.mobile`，签名检查确认尚未签名。产物与核对结果在 `$EVIDENCE/pocketvoice-apk-policy/wire-cancel-release-20261201-194834/`。
 - 12 月 2 日用 APK 诊断工作树当前版本重跑 `scripts\verify_release.bat --static-only`。全部静态检查和音频缓冲原生测试通过，包括此前失败的 PC segment ID 与 Android STOP 检查。音频任务队列及共享 wire codec 的宿主测试也通过。另在 Debian 复制当前网络测试及其依赖后运行 `scripts/test_mobile_network_server.sh`，覆盖同段取消后重用、半关闭后多条响应、换连接隔离、旧段 ID 与显式零 ID、STOP 收尾，结果通过。参数与源文件指纹在 `$EVIDENCE/pocketvoice-apk-policy/offline-network-20261202-005706/`。本次为当前源树的离线验证，未验证签名 Release 和同版长测。
 
+下一轮同版前台验收可用 APK 分支 `6d3e619` 的 `scripts/verify_ar1_release_soak.py`。传入 `--apk <隔离 Release APK>`、`--short-receipt <签名短测回执目录>`、`--fixture-receipt <原配对音频回执目录>`、`--packet <冻结 FINAL 音频帧>` 和 `--stager <隔离模型暂存器>`。先加 `--preflight` 在宿主核对，实跑时改传 `--device <EasyTier ADB 端点> --output <新证据目录> --seconds 1800`。该入口绑定已通过签名短测的 APK，文本和模型则绑定先前配对夹具，记录各自来源。它要求最后一条正确响应在连续 1,800 秒后发起，核验同 PID 前台、设备未重启、正常 STOP、服务和监听退出，并记录 STOP 前后的内存快照。已用归档真实 APK 和夹具通过离线检查，模拟设备验证了协议拒绝、完整流程及清理。真机前台长测仍待执行。
+
 ### 验收、分工与发布
 
 - 精度按 ASCEND 覆盖率、全量和语言分层 CER/WER/MER 核查。0.6B 冻结原版的全量 MER 增量为 +0.517 个百分点，覆盖版 Head 为 +0.362。无损路径仍以固定 HTP AR1 的逐条 token 与 EOS 为准。
