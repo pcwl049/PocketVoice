@@ -93,3 +93,11 @@ AR4 连续写入另用六条留出录音逐条对照原生 HTP AR1，真实耳�
 复现先生成并构建 `$EXPERIMENT_SCRIPTS/pocketvoice-glm-live-ctc-source.py` 对应的 Android runner，再用 `pocketvoice-glm-live-ngram-device.py <输出目录> --ctc --shared-matrix <共享图目录>`。回执见 `build/glm-live-ctc-shared-20261202-035213/{summary,performance-audit}.json`。
 
 同一组现场 CTC 数据按每条录音相邻的 AB/BA 请求重新配对。六对的热路径 B/A 变化中位数为 −1.22%，仅 1/6 对达到 −10%；配对解码变化中位数为 +7.44%。此前 −7.12% 是两臂各自取汇总 P50 后的比值。普通话、耳语、粤语分别接受 8/8、0/8、4/8 个候选，这三条录音不足以验证按语种选用 Draft。逐臂顺序、时间比值和一致性核对记录在 `build/glm-live-ctc-shared-20261202-035213/paired-order-audit.json`，复核来自 AgentIO 请求 `f20e1d24-1a6a-4ed3-936c-4ab8d3d4b3de`。保留原生 AR1 默认。
+
+### ASCEND 分层原生 AR1 筛查
+
+从相同修订的 ASCEND test 另选 18 条未分片录音，按普通话、英语、混说各 6 条，三个时长区间各取 2 条。排除了原 GLM ASCEND 三条及其衰减变体的原音。每条保留原始 WAV 摘要、人工转写、语种和时长；使用同一冻结官方 processor 生成 128 槽输入。选择脚本为 `pocketvoice-glm-ascend-stratify.py`。
+
+在 onyx 核对原生图包的 29 个运行资产后，以冻结的 prompt 校准版 Decoder 和原生 AR1 逐条运行。18/18 均 EOS，实机冷进程请求墙钟为 11.11–16.10 秒，范围含冷加载和 ADB 采集。用 ASCEND 原计分器和冻结 GLM tokenizer，对人工文本的中文 CER 为 9/68（13.24%），英语 WER 为 11/45（24.44%），混说 MER 为 3/72（4.17%）。这是分层筛查的实测分母。Debian 官方 BF16 的同样本配对仍在运行，完成后核对两端 Mel 与 prompt 逐字节一致，才比较 token、终止原因与人工转写误差。
+
+材料在 `build/glm-ascend-stratified/`。已留存 `selection.json`、`mobile-fixtures/manifest.json`、`phone/results.json`、逐请求日志和 `htp-score.json`。用 `score_glm_ascend.py <实验目录> <tokenizer.json> <结果.json>` 重算；加 `--bf16` 要求两端样本和输入全部匹配。
