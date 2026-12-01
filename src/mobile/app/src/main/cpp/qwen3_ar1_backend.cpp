@@ -23,6 +23,11 @@ constexpr int sampleRate = 16000;
 constexpr unsigned maxNewTokens = 64;
 constexpr char tag[] = "Qwen3Ar1";
 
+struct DecodeCancelled {};
+void checkRunning(const std::atomic<bool>* keepRunning) {
+    if (keepRunning && !keepRunning->load()) throw DecodeCancelled{};
+}
+
 template<typename T>
 std::vector<T> readArray(const std::filesystem::path& path) {
     const auto bytes = std::filesystem::file_size(path);
@@ -69,7 +74,7 @@ bool useTurbo() {
 
 class UtteranceVote {
 public:
-    explicit UtteranceVote(qwen::QnnRuntime& runtime) {
+    UtteranceVote(qwen::QnnRuntime& runtime, bool nominalOnly, bool disablePolling) {
         QnnDevice_Infrastructure_t infra = nullptr;
         if (!runtime.api.deviceGetInfrastructure ||
             runtime.api.deviceGetInfrastructure(&infra) != QNN_SUCCESS ||
@@ -80,8 +85,12 @@ public:
             perf_ = nullptr;
             return;
         }
-        const bool turbo = useTurbo();
+        const bool turbo = !nominalOnly && useTurbo();
         if (turbo && clockVote(DCVS_VOLTAGE_VCORNER_TURBO)) {
+            if (disablePolling) {
+                __android_log_print(ANDROID_LOG_INFO, tag, "HTP vote turbo, RPC polling disabled for validation");
+                return;
+            }
             QnnHtpPerfInfrastructure_PowerConfig_t control{};
             control.option = QNN_HTP_PERF_INFRASTRUCTURE_POWER_CONFIGOPTION_RPC_CONTROL_LATENCY;
             control.rpcControlLatencyConfig = 100;
@@ -242,22 +251,37 @@ struct Qwen3Ar1Backend::Impl {
     Impl(const std::filesystem::path& bundle, const std::string& runtimeDir,
          size_t width, size_t slots)
         : width(width), slots(slots), audioWidth(width == 1024 ? 896 : 1024),
+          traceEnabled(std::filesystem::is_regular_file(bundle / "ar1-trace.txt")),
+          nominalOnly(std::filesystem::is_regular_file(bundle / "ar1-nominal-only.txt")),
+          disablePolling(std::filesystem::is_regular_file(bundle / "ar1-disable-polling.txt")),
+#if STT_QWEN_STARTUP_PROBES
+          graphFailureMarker(bundle / "ar1-inject-graph-failure-once.txt"),
+#endif
           rope(readArray<float>(bundle / "rope.raw")), norm(readArray<float>(bundle / "norm.raw")),
           prefix(readArray<int32_t>(bundle / "prefix.i32")), suffix(readArray<int32_t>(bundle / "suffix.i32")),
-          mel(loadMel(bundle, width)), runtime(runtimeDir, true), table(bundle / "embedding.fp16", std::ios::binary),
-          halfRow(width), headRow(width) {
+          mel(loadMel(bundle, width)), runtime(runtimeDir, true, traceEnabled ? +[](const char* stage) {
+              __android_log_print(ANDROID_LOG_INFO, tag, "AR1 trace: %s", stage);
+          } : nullptr), table(bundle / "embedding.fp16", std::ios::binary),
+          halfRow(width), headRow(width), decodeMask(slots + 1),
+          prefillStates(prefillRows * width), prefillMask(prefillRows * (slots + prefillRows)) {
         if (rope.size() != slots * 2 * headWidth || norm.size() != width ||
             prefix.empty() || suffix.empty() || prefix.size() + suffix.size() + 1 >= slots ||
             !table || std::filesystem::file_size(bundle / "embedding.fp16") != vocabSize * width * sizeof(_Float16)) {
             throw std::runtime_error("Qwen3 AR1 assets do not match bundle variant");
         }
+        trace("load CNN");
         cnn = std::move(qwen::QnnGraph::load(runtime, (bundle / "audio_cnn.bin").string(), {"layer0_ar1"}).front());
+        trace("load encoder window");
         window = std::move(qwen::QnnGraph::load(runtime, (bundle / "audio_window.bin").string(), {"layer0_ar1"}).front());
+        trace("load head");
         head = std::move(qwen::QnnGraph::load(runtime, (bundle / "head.bin").string(), {"layer0_ar1"}).front());
         blocks.reserve(blockCount);
         prefill.reserve(blockCount);
         for (size_t idx = 0; idx < blockCount; ++idx) {
             const auto index = std::to_string(idx);
+            if (traceEnabled) {
+                __android_log_print(ANDROID_LOG_INFO, tag, "AR1 trace: load decoder block %zu", idx);
+            }
             auto graphs = qwen::QnnGraph::load(runtime, (bundle / ("shared-" + index + ".bin")).string(),
                                               {"layer0_ar1", "decoder_ar64"});
             blocks.emplace_back(std::move(graphs[0]), bundle / ("block-" + index), slots, 1);
@@ -265,35 +289,66 @@ struct Qwen3Ar1Backend::Impl {
         }
     }
 
-    std::vector<int> transcribe(std::span<const float> pcm) {
+    std::vector<int> transcribe(std::span<const float> pcm, const std::atomic<bool>* keepRunning) {
+        checkRunning(keepRunning);
         const auto maxSamples = static_cast<size_t>(sampleRate * (width == 1024 ? 8 : 24));
         if (pcm.empty() || pcm.size() > maxSamples) throw std::runtime_error("Audio outside validated AR1 range");
-        UtteranceVote vote(runtime);
-        for (auto& block : blocks) block.reset();
-        for (auto& block : prefill) block.reset();
+        trace("request start");
+        UtteranceVote vote(runtime, nominalOnly, disablePolling);
+        trace("vote returned");
+#if STT_QWEN_STARTUP_PROBES
+        if (std::filesystem::remove(graphFailureMarker)) {
+            throw qwen::QnnError("injected graphExecute failure", QNN_COMMON_ERROR_GENERAL);
+        }
+#endif
+        for (auto& block : blocks) {
+            checkRunning(keepRunning);
+            block.reset();
+        }
+        for (auto& block : prefill) {
+            checkRunning(keepRunning);
+            block.reset();
+        }
 
-        const auto prompt = assemblePrompt(pcm);
+        trace("KV reset complete");
+        const auto prompt = assemblePrompt(pcm, keepRunning);
+        trace("audio encoding complete");
         const size_t positions = prompt.size() / width;
         if (positions < 2 || positions >= slots) throw std::runtime_error("AR1 prompt exceeds context");
         const auto limit = std::min<size_t>(maxNewTokens, slots - positions);
         std::vector<float> hidden(width);
-        runPrefill(prompt, hidden);
+        trace("prefill start");
+        runPrefill(prompt, hidden, keepRunning);
+        trace("prefill complete");
 
         std::vector<int> tokens;
         tokens.reserve(limit);
         for (size_t i = 0; i < limit; ++i) {
+            checkRunning(keepRunning);
             if (i) {
                 embed(tokens.back(), hidden);
-                runAr1(hidden, positions + i - 1);
+                runAr1(hidden, positions + i - 1, keepRunning);
             }
+            trace(i ? "decode head start" : "first head start");
+            checkRunning(keepRunning);
             const auto token = selectToken(hidden);
+            checkRunning(keepRunning);
+            trace(i ? "decode head complete" : "first head complete");
             tokens.push_back(token);
             if (token == 151643 || token == 151645) return tokens;
         }
         throw std::runtime_error("AR1 token budget exhausted before EOS");
     }
 
+    void trace(const char* stage) const {
+        if (traceEnabled) __android_log_print(ANDROID_LOG_INFO, tag, "AR1 trace: %s", stage);
+    }
+
     const size_t width, slots, audioWidth;
+    const bool traceEnabled, nominalOnly, disablePolling;
+#if STT_QWEN_STARTUP_PROBES
+    const std::filesystem::path graphFailureMarker;
+#endif
     std::vector<float> rope, norm;
     std::vector<int32_t> prefix, suffix;
     Mel mel;
@@ -301,6 +356,7 @@ struct Qwen3Ar1Backend::Impl {
     std::ifstream table;
     std::vector<_Float16> halfRow;
     std::vector<float> headRow;
+    std::vector<float> decodeMask, prefillStates, prefillMask;
     std::unique_ptr<qwen::QnnGraph> cnn, window, head;
     std::vector<DecoderBlock> blocks, prefill;
 
@@ -328,7 +384,8 @@ struct Qwen3Ar1Backend::Impl {
         embed(token, std::span(out).subspan(start, width));
     }
 
-    std::vector<float> assemblePrompt(std::span<const float> pcm) {
+    std::vector<float> assemblePrompt(std::span<const float> pcm, const std::atomic<bool>* keepRunning) {
+        checkRunning(keepRunning);
         size_t frames = 0;
         const auto features = std::visit([&](auto& extractor) {
             return extractor.compute(pcm.data(), pcm.size(), frames);
@@ -336,6 +393,7 @@ struct Qwen3Ar1Backend::Impl {
         std::vector<float> packed;
         std::vector<float> cnnOut(13 * audioWidth);
         for (size_t start = 0; start < frames; start += 100) {
+            checkRunning(keepRunning);
             std::array<float, 128 * 100> input{};
             for (size_t m = 0; m < 128; ++m) {
                 for (size_t row = 0; row < 100; ++row) {
@@ -343,7 +401,9 @@ struct Qwen3Ar1Backend::Impl {
                 }
             }
             encode(input, named(cnn->inputs, "mel"));
+            trace("audio CNN start");
             cnn->execute();
+            trace("audio CNN complete");
             decode(named(cnn->outputs, "audio_hidden"), cnnOut);
             const auto n = (std::min<size_t>(100, frames - start) + 7) / 8;
             packed.insert(packed.end(), cnnOut.begin(), cnnOut.begin() + n * audioWidth);
@@ -357,6 +417,7 @@ struct Qwen3Ar1Backend::Impl {
         result.reserve((prefix.size() + audioTokens + suffix.size()) * width);
         for (const auto token : prefix) appendEmbedding(token, result);
         for (size_t from = 0; from < audioTokens; from += 104) {
+            checkRunning(keepRunning);
             const auto count = std::min<size_t>(104, audioTokens - from);
             std::vector<float> input(104 * audioWidth), output(104 * width);
             std::array<float, 104> mask{};
@@ -364,7 +425,9 @@ struct Qwen3Ar1Backend::Impl {
             std::fill(mask.begin() + count, mask.end(), -10000.0f);
             encode(input, named(window->inputs, "hidden"));
             encode(mask, named(window->inputs, "key_mask"));
+            trace("audio window start");
             window->execute();
+            trace("audio window complete");
             decode(named(window->outputs, "audio_hidden"), output);
             result.insert(result.end(), output.begin(), output.begin() + count * width);
         }
@@ -372,35 +435,45 @@ struct Qwen3Ar1Backend::Impl {
         return result;
     }
 
-    void runAr1(std::span<float> hidden, size_t pos) {
-        std::vector<float> mask(slots + 1);
-        std::fill(mask.begin() + pos, mask.begin() + slots, -10000.0f);
+    void runAr1(std::span<float> hidden, size_t pos, const std::atomic<bool>* keepRunning) {
+        std::fill(decodeMask.begin(), decodeMask.begin() + pos, 0.0f);
+        std::fill(decodeMask.begin() + pos, decodeMask.begin() + slots, -10000.0f);
+        decodeMask.back() = 0.0f;
         const std::span cos(rope.data() + pos * 2 * headWidth, headWidth);
         const std::span sin(rope.data() + pos * 2 * headWidth + headWidth, headWidth);
-        for (auto& block : blocks) block.run(hidden, cos, sin, mask, pos, 1);
+        for (size_t i = 0; i < blocks.size(); ++i) {
+            checkRunning(keepRunning);
+            if (traceEnabled) {
+                __android_log_print(ANDROID_LOG_INFO, tag, "AR1 trace: decode %zu block %zu start", pos, i);
+            }
+            blocks[i].run(hidden, cos, sin, decodeMask, pos, 1);
+        }
+        trace("decode blocks complete");
     }
 
-    void runPrefill(std::span<const float> prompt, std::span<float> hidden) {
+    void runPrefill(std::span<const float> prompt, std::span<float> hidden,
+                    const std::atomic<bool>* keepRunning) {
         const auto positions = prompt.size() / width;
         for (size_t pos = 1; pos < positions; pos += prefillRows) {
             const auto valid = std::min(prefillRows, positions - pos);
-            std::vector<float> states(prefillRows * width);
-            std::copy_n(prompt.data() + pos * width, valid * width, states.data());
+            std::fill(prefillStates.begin(), prefillStates.end(), 0.0f);
+            std::copy_n(prompt.data() + pos * width, valid * width, prefillStates.data());
             std::array<float, prefillRows * headWidth> cos{}, sin{};
             const auto maskWidth = slots + prefillRows;
-            std::vector<float> mask(prefillRows * maskWidth, -10000.0f);
+            std::fill(prefillMask.begin(), prefillMask.end(), -10000.0f);
             for (size_t row = 0; row < prefillRows; ++row) {
                 const auto* ropeRow = rope.data() + std::min(pos + row, slots - 1) * 2 * headWidth;
                 std::copy_n(ropeRow, headWidth, cos.data() + row * headWidth);
                 std::copy_n(ropeRow + headWidth, headWidth, sin.data() + row * headWidth);
-                auto* maskRow = mask.data() + row * maskWidth;
+                auto* maskRow = prefillMask.data() + row * maskWidth;
                 std::fill_n(maskRow, pos, 0.0f);
                 std::fill_n(maskRow + slots, row + 1, 0.0f);
             }
             for (size_t i = 0; i < prefill.size(); ++i) {
-                prefill[i].run(states, cos, sin, mask, pos, valid, &blocks[i]);
+                checkRunning(keepRunning);
+                prefill[i].run(prefillStates, cos, sin, prefillMask, pos, valid, &blocks[i]);
             }
-            std::copy_n(states.data() + (valid - 1) * width, width, hidden.data());
+            std::copy_n(prefillStates.data() + (valid - 1) * width, width, hidden.data());
         }
     }
 
@@ -460,10 +533,14 @@ bool Qwen3Ar1Backend::init(const std::string& modelDir, const std::string& runti
     return impl_ != nullptr;
 }
 
-std::optional<std::vector<int>> Qwen3Ar1Backend::transcribe(std::span<const float> audio) {
+std::optional<std::vector<int>> Qwen3Ar1Backend::transcribe(std::span<const float> audio,
+                                                           const std::atomic<bool>* keepRunning) {
     if (!impl_) return std::nullopt;
     try {
-        return impl_->transcribe(audio);
+        return impl_->transcribe(audio, keepRunning);
+    } catch (const DecodeCancelled&) {
+        __android_log_print(ANDROID_LOG_INFO, tag, "AR1 request cancelled");
+        return std::nullopt;
     } catch (const qwen::QnnError& error) {
         __android_log_print(ANDROID_LOG_ERROR, tag, "Decode %s: %llu", error.operation,
                             static_cast<unsigned long long>(error.status));

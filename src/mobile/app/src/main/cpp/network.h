@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <functional>
 #include <thread>
@@ -19,6 +20,8 @@ struct AudioData {
     uint32_t segment_id = 0;
     bool is_final = false;
     bool is_cancel = false;
+    uint64_t connection_generation = 0;
+    std::shared_ptr<std::atomic<bool>> request_active;
 };
 
 class NetworkServer {
@@ -36,14 +39,16 @@ public:
     void setAudioCallback(AudioCallback callback);
     void setErrorCallback(ErrorCallback callback);
     
-    bool sendText(const std::string& text, const std::string& emotion, const std::string& event, uint32_t segmentId = 0);
+    bool sendText(const std::string& text, const std::string& emotion, const std::string& event, const AudioData& request);
+    void finishAudio(const AudioData& request);
     
 private:
     void acceptThread();
     void clientThread(int clientSocket);
     void closeClientIfCurrent(int clientSocket);
-    void markPendingFinalSegment(uint32_t segmentId);
-    void notifySegmentSent(uint32_t segmentId);
+    void retireClient();  // Called with m_clientMutex held.
+    void markPendingFinalSegment(const AudioData& request);
+    void notifyRequestFinished(const std::shared_ptr<std::atomic<bool>>& active);
     
     struct Impl;
     std::unique_ptr<Impl> m_impl;
@@ -60,11 +65,16 @@ private:
     
     int m_port = 18080;
     int m_clientSocket = -1;
+    bool m_clientRetiring = false;
     uint64_t m_connectionGeneration = 0;
+    struct PendingRequest {
+        std::optional<uint32_t> segmentId;
+        std::shared_ptr<std::atomic<bool>> active;
+    };
+    std::vector<PendingRequest> m_pendingRequests;
     std::mutex m_responseMutex;
     std::condition_variable m_responseCv;
-    uint32_t m_pendingFinalSegmentId = 0;
-    bool m_waitingFinalResponse = false;
+    std::vector<std::shared_ptr<std::atomic<bool>>> m_pendingFinalRequests;
 };
 
 }

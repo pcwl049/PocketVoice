@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <span>
@@ -14,7 +15,7 @@ public:
     ~Qwen3Ar1Backend();
 
     bool init(const std::string& modelDir, const std::string& runtimeDir);
-    std::optional<std::vector<int>> transcribe(std::span<const float> audio);
+    std::optional<std::vector<int>> transcribe(std::span<const float> audio, const std::atomic<bool>* keepRunning);
 
 private:
     struct Impl;

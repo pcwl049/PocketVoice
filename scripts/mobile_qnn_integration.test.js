@@ -336,15 +336,28 @@ assert(
 assert(
   jniBridge.includes("audio.segment_id") &&
     networkSource.includes("FLAG_HAS_SEGMENT_ID") &&
-    networkSource.includes("audio.segment_id") &&
-    networkSource.includes("segmentId"),
+    networkSource.includes("message->segment_id") &&
+    networkSource.includes("request.segment_id") &&
+    /wire::encodeText\(text,[^\n]+segmentId\)/.test(networkSource),
   "Android native transport should parse audio segment ids and return them with text responses",
 );
+const stopNetwork = networkSource.match(/void NetworkServer::stop\(\) \{[\s\S]*?^\}/m)?.[0] ?? "";
+const closeNetworkClient =
+  networkSource.match(/void NetworkServer::closeClientIfCurrent\(int clientSocket\) \{[\s\S]*?^\}/m)?.[0] ?? "";
+const retireNetworkClient = networkSource.match(/void NetworkServer::retireClient\(\) \{[\s\S]*?^\}/m)?.[0] ?? "";
+const listenerShutdown = stopNetwork.indexOf("shutdown(m_impl->serverSocket, SHUT_RDWR)");
+const clientRetire = stopNetwork.indexOf("retireClient()");
+const acceptJoin = stopNetwork.indexOf("m_acceptThread.join()");
+const clientJoin = stopNetwork.indexOf("m_clientThread.join()");
 assert(
-  networkSource.includes("shutdown(m_impl->serverSocket, SHUT_RDWR)") &&
-    networkSource.includes("shutdown(clientSocket, SHUT_RDWR)") &&
-    networkSource.includes("closeClientIfCurrent") &&
-    networkSource.includes("if (m_clientThread.joinable())"),
+  listenerShutdown >= 0 &&
+    clientRetire >= 0 &&
+    retireNetworkClient.includes("shutdown(m_clientSocket, SHUT_RDWR)") &&
+    acceptJoin > Math.max(listenerShutdown, clientRetire) &&
+    clientJoin > acceptJoin &&
+    stopNetwork.slice(0, clientRetire).includes("lock(m_clientMutex)") &&
+    networkSource.includes("closeClientIfCurrent(clientSocket)") &&
+    /lock\(m_clientMutex\)[\s\S]*?m_clientSocket == clientSocket[\s\S]*?close\(m_clientSocket\)/.test(closeNetworkClient),
   "NetworkServer should shutdown sockets before joining worker threads and close client sockets through the shared lock",
 );
 assert(

@@ -1,6 +1,7 @@
 #include "network.h"
 #include "wire_codec.h"
 #include <android/log.h>
+#include <algorithm>
 #include <cerrno>
 #include <fcntl.h>
 #include <chrono>
@@ -66,13 +67,12 @@ bool NetworkServer::start(int port) {
 
 void NetworkServer::stop() {
     m_running = false;
-    m_responseCv.notify_all();
     // Accept owns the client-thread handle until it exits. Interrupt both sockets
     // without closing/reusing their descriptors while a reader can still use them.
     if (m_impl->serverSocket >= 0) shutdown(m_impl->serverSocket, SHUT_RDWR);
     {
         std::lock_guard lock(m_clientMutex);
-        if (m_clientSocket >= 0) shutdown(m_clientSocket, SHUT_RDWR);
+        retireClient();
     }
     if (m_acceptThread.joinable()) m_acceptThread.join();
     if (m_impl->serverSocket >= 0) {
@@ -119,17 +119,10 @@ void NetworkServer::acceptThread() {
         
         {
             std::lock_guard<std::mutex> lock(m_clientMutex);
-            if (m_clientSocket >= 0) {
-                shutdown(m_clientSocket, SHUT_RDWR);
-            }
+            retireClient();
         }
 
         if (m_clientThread.joinable()) {
-            {
-                std::lock_guard lock(m_responseMutex);
-                m_waitingFinalResponse = false;
-            }
-            m_responseCv.notify_all();
             m_clientThread.join();
         }
 
@@ -141,13 +134,9 @@ void NetworkServer::acceptThread() {
             }
             ++m_connectionGeneration;
             m_clientSocket = clientSocket;
+            m_clientRetiring = false;
         }
 
-        {
-            std::lock_guard lock(m_responseMutex);
-            m_waitingFinalResponse = false;
-            m_pendingFinalSegmentId = 0;
-        }
         m_clientThread = std::thread(&NetworkServer::clientThread, this, clientSocket);
     }
 }
@@ -166,18 +155,11 @@ void NetworkServer::clientThread(int clientSocket) {
     
     while (m_running && clientSocket >= 0) {
         if (!readAll(headerBuf)) {
-            bool shouldWaitForResponse = false;
-            uint32_t pendingSegmentId = 0;
-            {
-                std::lock_guard<std::mutex> lock(m_responseMutex);
-                shouldWaitForResponse = m_waitingFinalResponse;
-                pendingSegmentId = m_pendingFinalSegmentId;
-            }
-            if (shouldWaitForResponse) {
-                LOGI("Client write side closed; waiting for final response, segment=%u", pendingSegmentId);
-                std::unique_lock<std::mutex> waitLock(m_responseMutex);
+            std::unique_lock waitLock(m_responseMutex);
+            if (!m_pendingFinalRequests.empty()) {
+                LOGI("Client write side closed; waiting for %zu final responses", m_pendingFinalRequests.size());
                 m_responseCv.wait_for(waitLock, std::chrono::seconds(15), [&]() {
-                    return !m_waitingFinalResponse || !m_running;
+                    return m_pendingFinalRequests.empty() || !m_running;
                 });
             } else {
                 LOGI("Client disconnected");
@@ -192,18 +174,39 @@ void NetworkServer::clientThread(int clientSocket) {
         if (header->type != static_cast<uint8_t>(MessageType::Audio)) continue;
         auto message = wire::decodeAudio(*header, wire::asBytes(payload));
         if (!message) break;
+        const auto segmentKey = message->hasSegmentId()
+            ? std::optional{message->segment_id} : std::nullopt;
         AudioData audio{std::move(message->samples), message->sample_rate, message->channels,
                         message->segment_id, message->isFinal(), message->isCancel()};
-        if (audio.is_final) markPendingFinalSegment(audio.segment_id);
+        {
+            std::lock_guard lock(m_clientMutex);
+            if (!m_running || m_clientRetiring || m_clientSocket != clientSocket) break;
+            if (audio.is_cancel) {
+                std::erase_if(m_pendingRequests, [&](const PendingRequest& request) {
+                    if (request.segmentId != segmentKey) return false;
+                    request.active->store(false);
+                    notifyRequestFinished(request.active);
+                    return true;
+                });
+                continue;
+            }
+            audio.connection_generation = m_connectionGeneration;
+            audio.request_active = std::make_shared<std::atomic<bool>>(true);
+            m_pendingRequests.push_back({segmentKey, audio.request_active});
+            if (audio.is_final) markPendingFinalSegment(audio);
+        }
         AudioCallback callback;
         { std::lock_guard lock(m_callbackMutex); callback = m_audioCallback; }
         if (callback) callback(std::move(audio));
+        else finishAudio(audio);
     }
 
     closeClientIfCurrent(clientSocket);
 }
 
-bool NetworkServer::sendText(const std::string& text, const std::string& emotion, const std::string& event, uint32_t segmentId) {
+bool NetworkServer::sendText(const std::string& text, const std::string& emotion, const std::string& event,
+                             const AudioData& request) {
+    const auto segmentId = request.segment_id;
     auto eventCode = AudioEvent::Unknown;
     if (event == "Speech" || event == "<|Speech|>") eventCode = AudioEvent::Speech;
     else if (event == "Music" || event == "<|Music|>") eventCode = AudioEvent::Music;
@@ -221,21 +224,59 @@ bool NetworkServer::sendText(const std::string& text, const std::string& emotion
     uint64_t generation;
     {
         std::lock_guard lock(m_clientMutex);
-        if (m_clientSocket < 0) return false;
+        if (!m_running || m_clientRetiring || m_clientSocket < 0 || request.connection_generation != m_connectionGeneration ||
+            !request.request_active || !request.request_active->load()) return false;
+        if (!text.empty()) {
+            socket.fd = fcntl(m_clientSocket, F_DUPFD_CLOEXEC, 0);
+            if (socket.fd < 0) return false;
+        }
+        // Claim publication under the same lock as CANCEL and connection replacement.
+        request.request_active->store(false);
+        std::erase_if(m_pendingRequests, [&](const PendingRequest& pending) {
+            return pending.active == request.request_active;
+        });
         generation = m_connectionGeneration;
-        socket.fd = fcntl(m_clientSocket, F_DUPFD_CLOEXEC, 0);
     }
-    if (socket.fd < 0) return false;
     std::span<const uint8_t> remaining{*packet};
+    if (text.empty()) remaining = {};
+    bool sent = true;
     while (!remaining.empty()) {
         const auto n = send(socket.fd, remaining.data(), remaining.size(), MSG_NOSIGNAL);
         if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) { shutdown(socket.fd, SHUT_RDWR); return false; }
+        if (n <= 0) {
+            sent = false;
+            break;
+        }
         remaining = remaining.subspan(static_cast<size_t>(n));
     }
     std::lock_guard lock(m_clientMutex);
-    if (generation == m_connectionGeneration) notifySegmentSent(segmentId);
-    return true;
+    if (generation == m_connectionGeneration) {
+        if (sent) notifyRequestFinished(request.request_active);
+        else retireClient();
+    }
+    return sent;
+}
+
+void NetworkServer::finishAudio(const AudioData& request) {
+    std::lock_guard lock(m_clientMutex);
+    if (request.connection_generation != m_connectionGeneration || !request.request_active ||
+        !request.request_active->exchange(false)) return;
+    std::erase_if(m_pendingRequests, [&](const PendingRequest& pending) {
+        return pending.active == request.request_active;
+    });
+    notifyRequestFinished(request.request_active);
+}
+
+void NetworkServer::retireClient() {
+    m_clientRetiring = true;
+    for (const auto& request : m_pendingRequests) request.active->store(false);
+    m_pendingRequests.clear();
+    {
+        std::lock_guard lock(m_responseMutex);
+        m_pendingFinalRequests.clear();
+    }
+    m_responseCv.notify_all();
+    if (m_clientSocket >= 0) shutdown(m_clientSocket, SHUT_RDWR);
 }
 
 void NetworkServer::closeClientIfCurrent(int clientSocket) {
@@ -243,23 +284,20 @@ void NetworkServer::closeClientIfCurrent(int clientSocket) {
 
     std::lock_guard<std::mutex> lock(m_clientMutex);
     if (m_clientSocket == clientSocket) {
-        shutdown(m_clientSocket, SHUT_RDWR);
+        retireClient();
         close(m_clientSocket);
         m_clientSocket = -1;
     }
 }
 
-void NetworkServer::markPendingFinalSegment(uint32_t segmentId) {
+void NetworkServer::markPendingFinalSegment(const AudioData& request) {
     std::lock_guard<std::mutex> lock(m_responseMutex);
-    m_pendingFinalSegmentId = segmentId;
-    m_waitingFinalResponse = true;
+    m_pendingFinalRequests.push_back(request.request_active);
 }
 
-void NetworkServer::notifySegmentSent(uint32_t segmentId) {
+void NetworkServer::notifyRequestFinished(const std::shared_ptr<std::atomic<bool>>& active) {
     std::lock_guard<std::mutex> lock(m_responseMutex);
-    if (m_waitingFinalResponse && segmentId == m_pendingFinalSegmentId) {
-        m_waitingFinalResponse = false;
-        m_pendingFinalSegmentId = 0;
+    if (std::erase(m_pendingFinalRequests, active) && m_pendingFinalRequests.empty()) {
         m_responseCv.notify_all();
     }
 }

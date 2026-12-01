@@ -1360,7 +1360,10 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
     return true;
 }
 
-RecognitionOutcome SttEngine::recognize(std::span<const float> audio) {
+RecognitionOutcome SttEngine::recognize(std::span<const float> audio,
+                                              const std::atomic<bool>* keepRunning) {
+    const auto cancelled = [keepRunning] { return keepRunning && !keepRunning->load(); };
+    if (cancelled()) return std::unexpected(RecognitionError::Cancelled);
     if (audio.empty() || audio.size() > static_cast<size_t>(std::numeric_limits<int32_t>::max())) {
         return std::unexpected(RecognitionError::InvalidAudio);
     }
@@ -1371,7 +1374,7 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio) {
 
 #if STT_HAVE_QWEN_AR1
     if (m_backendType == BackendType::Qwen3Ar1Qnn) {
-        if (auto tokens = m_impl->qwenAr1->transcribe(audio)) {
+        if (auto tokens = m_impl->qwenAr1->transcribe(audio, keepRunning)) {
             tokens->pop_back();  // The backend includes EOS in its token trace.
             // Some tokenizer versions omit the marker when decoding. Delimit at the ID.
             const int marker = m_impl->qwen3Tokenizer->getTokenId("<asr_text>");
@@ -1381,11 +1384,12 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio) {
             result.text = m_impl->qwen3Tokenizer->decode(ids);
             return result;
         }
+        if (cancelled()) return std::unexpected(RecognitionError::Cancelled);
         if (!m_impl->qwenAr1CpuModelDir.empty()) {
             SttEngine fallback;
             if (fallback.init(m_impl->qwenAr1CpuModelDir, {})) {
                 LOGW("Qwen3 AR1 utterance retried on CPU");
-                return fallback.recognize(audio);
+                return fallback.recognize(audio, keepRunning);
             }
         }
         return std::unexpected(RecognitionError::BackendFailure);

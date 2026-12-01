@@ -18,6 +18,7 @@ public:
     bool tryPush(const AudioData& audio);
     bool waitPop(AudioData& audio);
     void stop();
+    void cancel();
     void clear();
 
     size_t size() const;

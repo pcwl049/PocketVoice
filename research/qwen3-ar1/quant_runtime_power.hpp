@@ -195,12 +195,15 @@ public:
         }
         PerformanceVote(const PerformanceVote&)=delete;
     };
-    explicit QnnRuntime(const std::string& directory, bool requireSharedIo = false) {
+    explicit QnnRuntime(const std::string& directory, bool requireSharedIo = false, void (*trace)(const char*) = nullptr) {
         try {
+            if (trace) trace("QNN open HTP library");
             backend_library_=dlopen((directory+"/libQnnHtp.so").c_str(),RTLD_NOW|RTLD_LOCAL);
             if(!backend_library_)throw std::runtime_error(dlerror());
+            if (trace) trace("QNN open System library");
             system_library_=dlopen((directory+"/libQnnSystem.so").c_str(),RTLD_NOW|RTLD_LOCAL);
             if(!system_library_)throw std::runtime_error(dlerror());
+            if (trace) trace("QNN resolve providers");
             auto providers=reinterpret_cast<decltype(&QnnInterface_getProviders)>(dlsym(backend_library_,"QnnInterface_getProviders"));
             auto system_providers=reinterpret_cast<decltype(&QnnSystemInterface_getProviders)>(dlsym(system_library_,"QnnSystemInterface_getProviders"));
             if(!providers || !system_providers)throw std::runtime_error("Missing QNN provider entry point");
@@ -218,11 +221,15 @@ public:
                 system=systems[i]->QNN_SYSTEM_INTERFACE_VER_NAME; found=true; break;
             }
             if(!found)throw std::runtime_error("QNN system API does not match compiled SDK");
+            if (trace) trace("QNN backendCreate");
             checked(api.backendCreate(nullptr,nullptr,&backend),"QNN backend create");
+            if (trace) trace("QNN deviceCreate");
             checked(api.deviceCreate(nullptr,nullptr,&device),"QNN device create");
+            if (trace) trace("QNN configure shared IO");
             const char* shared=std::getenv("QWEN_HTP_SHARED_IO");
             shared_io=requireSharedIo || (shared && std::string(shared)=="1");
             if(shared_io) {
+                if (trace) trace("QNN open FastRPC library");
                 rpc_library_=dlopen("libcdsprpc.so",RTLD_NOW|RTLD_LOCAL);
                 if(!rpc_library_)throw std::runtime_error(dlerror());
                 rpc_alloc=reinterpret_cast<decltype(rpc_alloc)>(dlsym(rpc_library_,"rpcmem_alloc"));

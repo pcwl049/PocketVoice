@@ -54,6 +54,29 @@ int main() {
         assert(woke);
     }
 
+    {
+        stt::AudioJobQueue queue(1);
+        assert(queue.tryPush(makeAudio(6)));
+        queue.cancel();
+        assert(queue.size() == 0);
+        assert(!queue.tryPush(makeAudio(7)));
+        stt::AudioData audio;
+        assert(!queue.waitPop(audio));
+    }
+
+    {
+        stt::AudioJobQueue queue(1);
+        auto cancelled = makeAudio(8);
+        cancelled.request_active = std::make_shared<std::atomic<bool>>(true);
+        assert(queue.tryPush(cancelled));
+        cancelled.request_active->store(false);
+        assert(queue.tryPush(makeAudio(9)));
+        assert(queue.droppedJobs() == 0);
+        stt::AudioData audio;
+        assert(queue.waitPop(audio));
+        assert(audio.samples[0] == 9.0f);
+    }
+
     puts("audio_job_queue tests passed");
     return 0;
 }

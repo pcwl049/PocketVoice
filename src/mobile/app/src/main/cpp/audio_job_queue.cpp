@@ -18,6 +18,9 @@ bool AudioJobQueue::tryPush(const AudioData& audio) {
 template <class T>
 bool AudioJobQueue::pushIfSpace(T&& audio) {
     std::unique_lock lock(m_mutex);
+    std::erase_if(m_queue, [](const AudioData& pending) {
+        return pending.request_active && !pending.request_active->load();
+    });
     if (m_stopped || m_queue.size() >= m_capacity) {
         ++m_droppedJobs;
         return false;
@@ -48,6 +51,15 @@ void AudioJobQueue::stop() {
     {
         std::lock_guard lock(m_mutex);
         m_stopped = true;
+    }
+    m_cv.notify_all();
+}
+
+void AudioJobQueue::cancel() {
+    {
+        std::lock_guard lock(m_mutex);
+        m_stopped = true;
+        m_queue.clear();
     }
     m_cv.notify_all();
 }

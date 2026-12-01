@@ -4,6 +4,7 @@
 #include <thread>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <mutex>
 #include <cstdlib>
 #include <utility>
@@ -23,6 +24,8 @@ static std::atomic<bool> g_running{false};
 static std::atomic<bool> g_serverReady{false};
 static std::atomic<bool> g_starting{false};
 static std::mutex g_threadMutex;
+static std::mutex g_stopMutex;
+static std::condition_variable g_stopCv;
 static std::mutex g_errorMutex;
 static std::mutex g_backendMutex;
 static std::string g_modelDir;
@@ -44,6 +47,7 @@ static bool isCpuFallbackBackend(const std::string& backendName) {
 }
 
 static void recognizeOneAudio(stt::SttEngine& engine, stt::NetworkServer& server, const stt::AudioData& audio) {
+    if (!g_running || !audio.request_active->load()) return;
     if (audio.sample_rate != 16000 || audio.channels != 1) {
         LOGE("Unsupported audio: %u Hz, %u channels", audio.sample_rate, audio.channels);
         return;
@@ -57,18 +61,18 @@ static void recognizeOneAudio(stt::SttEngine& engine, stt::NetworkServer& server
     }
 
     auto cached = g_runtimeState.findCached(audio.samples.data(), audio.samples.size());
+    if (!g_running || !audio.request_active->load()) return;
     if (cached.hit) {
-        g_runtimeState.recordCacheHit(audio.samples.data(), audio.samples.size(), audio.sample_rate, cached.text);
-        LOGI("Recognize cache hit: \"%s\"", cached.text.c_str());
-        if (!cached.text.empty()) {
-            server.sendText(cached.text, "", "", audio.segment_id);
-            LOGI("  Sent cached response");
+        if (server.sendText(cached.text, "", "", audio)) {
+            g_runtimeState.recordCacheHit(audio.samples.data(), audio.samples.size(), audio.sample_rate, cached.text);
+            LOGI("Recognize cache hit: \"%s\"", cached.text.c_str());
         }
         return;
     }
 
     auto recognizeStart = std::chrono::steady_clock::now();
-    auto outcome = engine.recognize(audio.samples);
+    auto outcome = engine.recognize(audio.samples, audio.request_active.get());
+    if (!g_running || !audio.request_active->load()) return;
     auto recognizeMs = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - recognizeStart
     ).count();
@@ -86,6 +90,7 @@ static void recognizeOneAudio(stt::SttEngine& engine, stt::NetworkServer& server
             result.text = std::move(postprocessed.text);
         }
 
+        if (!g_running || !server.sendText(result.text, result.emotion, result.event, audio)) return;
         g_runtimeState.recordRecognition(
             audio.samples.data(),
             audio.samples.size(),
@@ -93,17 +98,12 @@ static void recognizeOneAudio(stt::SttEngine& engine, stt::NetworkServer& server
             static_cast<int>(recognizeMs),
             result.text);
         LOGI("Recognize OK in %lld ms: \"%s\"", (long long)recognizeMs, result.text.c_str());
-        if (!result.text.empty()) {
-            server.sendText(result.text, result.emotion, result.event, audio.segment_id);
-            LOGI("  Sent response");
-        } else {
-            LOGI("  Empty text, not sending");
-        }
     } else {
         const char* reason = "backend failure";
         switch (outcome.error()) {
             case stt::RecognitionError::InvalidAudio: reason = "invalid audio"; break;
             case stt::RecognitionError::NotInitialized: reason = "engine not initialized"; break;
+            case stt::RecognitionError::Cancelled: return;
             case stt::RecognitionError::BackendFailure: break;
         }
         LOGE("Recognize failed in %lld ms: %s", static_cast<long long>(recognizeMs), reason);
@@ -186,8 +186,16 @@ static std::string buildRuntimeSnapshotJson() {
     return os.str();
 }
 
+static void requestEngineStop() {
+    {
+        std::lock_guard lock(g_stopMutex);
+        g_running = false;
+    }
+    g_stopCv.notify_all();
+}
+
 static void stopEngineThreadLocked() {
-    g_running = false;
+    requestEngineStop();
     if (g_engineThread.joinable()) {
         g_engineThread.join();
     }
@@ -209,15 +217,21 @@ static void runEngine() {
         g_starting = false;
         return;
     }
+    if (!g_running) return;
     setBackendSnapshot(engine.backendName());
     LOGI("Recognizer backend: %s", engine.backendName().c_str());
 
     stt::NetworkServer server;
     stt::AudioJobQueue audioQueue(1);
-    server.setAudioCallback([&audioQueue](stt::AudioData audio) {
+    server.setAudioCallback([&audioQueue, &server](stt::AudioData audio) {
+        if (!g_running) {
+            server.finishAudio(audio);
+            return;
+        }
         if (!audioQueue.tryPush(std::move(audio))) {
             const float duration = audio.sample_rate ? static_cast<float>(audio.samples.size()) / audio.sample_rate : 0.0f;
             LOGI("Audio queue full, dropping %.2f sec, %zu samples, segment=%u", duration, audio.samples.size(), audio.segment_id);
+            server.finishAudio(audio);
         }
     });
 
@@ -233,6 +247,7 @@ static void runEngine() {
         stt::AudioData audio;
         while (audioQueue.waitPop(audio)) {
             recognizeOneAudio(engine, server, audio);
+            server.finishAudio(audio);
         }
         LOGI("Recognizer worker stopped");
     });
@@ -242,12 +257,13 @@ static void runEngine() {
     g_serverReady = true;
     setLastError("");
 
-    while (g_running) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    {
+        std::unique_lock lock(g_stopMutex);
+        g_stopCv.wait(lock, [] { return !g_running; });
     }
 
+    audioQueue.cancel();
     server.stop();
-    audioQueue.stop();
     if (recognizerWorker.joinable()) {
         recognizerWorker.join();
     }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <string>
 #include <cstddef>
 #include <expected>
@@ -19,7 +20,7 @@ struct RecognizeResult : RecognizedSpeech {
     bool success = false;
 };
 
-enum class RecognitionError { InvalidAudio, NotInitialized, BackendFailure };
+enum class RecognitionError { InvalidAudio, NotInitialized, BackendFailure, Cancelled };
 // A successful decode with no speech has an empty text, not an error.
 using RecognitionOutcome = std::expected<RecognizedSpeech, RecognitionError>;
 
@@ -54,7 +55,8 @@ public:
     
     bool init(const std::string& modelDir, const std::string& qnnLibDir);
     
-    [[nodiscard]] RecognitionOutcome recognize(std::span<const float> audio);
+    [[nodiscard]] RecognitionOutcome recognize(std::span<const float> audio,
+                                               const std::atomic<bool>* keepRunning = nullptr);
     [[nodiscard]] RecognizeResult recognize(const float* samples, std::size_t numSamples);
     bool isInitialized() const;
     BackendType backendType() const;
