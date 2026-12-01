@@ -109,3 +109,5 @@ AR4 连续写入另用六条留出录音逐条对照原生 HTP AR1，真实耳�
 共享 AR1/AR4 Context 另跑 `00869`（普通话）、`00110`（英语）、`01312`（混说）及 `01312` 的 7-token 上限臂。设备逐件验明八份共享文件的摘要；每个 Context 只加载一次并取出两档图，七块 Decoder 检查两档可写 KV 指针均独立。独立原生 AR1 在同包上先复现各请求 tape，链式臂覆盖提前 EOS、非末位普通错词和真实末 EOS 被替换。实际 **11 次拒绝与纠正**全部命中，17 个窗口批量提交 40 个 token，最终 **51/51 token**、三次 EOS 和一次无 EOS 的 limit 均一致。纠正前后分别核对 39,911,424 和 39,596,032 个不应改写的 KV 值，逐码保持原样。各请求独立启动，数据范围为共享图包正确性，不覆盖自然草稿收益或同进程跨请求重置。
 
 复现为 `pocketvoice-glm-shared-reject-source.py` 加 `pocketvoice-glm-ascend-shared-reject-device.py <实验目录> <原包清单> <共享矩阵目录>`。资产摘要、逐窗日志及 `commit-audit.json` 保存在 `build/glm-ascend-stratified/shared-chain-reject/`。同目录上层的 `decoder-calibration-audit.json` 另核对七块 AR1 Decoder 的校准/留出来源均与 18 条新选样无交集。AgentIO 请求 `1fa45aab-8237-4b5c-ba38-dbbb006e13d5` 独立复核了共享加载和拒绝的 KV 边界。
+
+可用仓库内 `python -B research/glm-asr/audit_glm_chain.py <归档目录> --layout split --expect-cases 6` 复算独立图回归。共享图改用 `--layout shared --expect-cases 4`。工具从原始日志重建发布和纠正，检查每窗的实际注入及不可写 KV 覆盖，并将 tape 和注入配置与设备回执的摘要核对。两套归档重算与原 JSON 一致。
