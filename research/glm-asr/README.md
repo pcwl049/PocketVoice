@@ -100,7 +100,7 @@ AR4 连续写入另用六条留出录音逐条对照原生 HTP AR1，真实耳�
 
 在 onyx 核对原生图包的 29 个运行资产后，以冻结的 prompt 校准版 Decoder 和原生 AR1 逐条运行。18/18 均 EOS，实机冷进程请求墙钟为 11.11–16.10 秒，范围含冷加载和 ADB 采集。用 ASCEND 原计分器和冻结 GLM tokenizer，对人工文本的中文 CER 为 9/68（13.24%），英语 WER 为 11/45（24.44%），混说 MER 为 3/72（4.17%）。这是分层筛查的实测分母。Debian 官方 BF16 的同样本配对仍在运行，完成后核对两端 Mel 与 prompt 逐字节一致，才比较 token、终止原因与人工转写误差。
 
-材料在 `build/glm-ascend-stratified/`。已留存 `selection.json`、`mobile-fixtures/manifest.json`、`phone/results.json`、逐请求日志和 `htp-score.json`。用 `score_glm_ascend.py <实验目录> <tokenizer.json> <结果.json>` 重算；加 `--bf16` 要求两端样本和输入全部匹配。
+材料在 `build/glm-ascend-stratified/`。已留存 `selection.json`、`mobile-fixtures/manifest.json`、`phone/results.json`、逐请求日志和 `htp-score.json`。用 `score_glm_ascend.py <实验目录> <tokenizer.json> <结果.json>` 重算；加 `--bf16` 要求两端样本和输入全部匹配，并按语种报告 HTP 减 BF16 的误差百分点及 token 和停因均匹配的条数。评分前按该试验固定的 128 槽和最多 32 个新 token 校验两端轨迹，包括词表范围、完整长度和 EOS/容量/生成上限停因。
 
 用新样本再独立测试 GLM 链式 verifier 的故障路径。AR2 选 `00092/00581`，AR4 选 `00358/00186`，AR8 选 `00110/01312`，覆盖三种语音。核对 24 个独立批量图的指纹；每条先提交一完整窗，再注入提前 EOS，另在真实终止位注入非 EOS。每个用例都从独立原生 AR1 再现冻结 tape。20 个窗口中批量提交 51 个 token，12 次注入全部抵达及纠正，最终 **63/63 token、6/6 EOS**。原生纠正前后分别逐码核对 43,495,424 和 43,151,360 个不可写 KV 值，均保持原样。审计从原始日志重新构造每个窗的游标、接受行和纠正位置。不可写区域相同的结果不证明已提交的混合 KV 与独立 AR1 全部逐码相同。
 

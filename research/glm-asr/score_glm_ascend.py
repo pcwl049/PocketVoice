@@ -10,6 +10,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "qwen3-ar1"))
 from score_ascend import METRICS, edit_distance, units
 
 
+CONTEXT_SLOTS = 128
+MAX_NEW_TOKENS = 32
+EOS_IDS = {59246, 59253, 59255}
+VOCAB_SIZE = 59264
+
+
 def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -24,6 +30,22 @@ def indexed(records):
 def digest(path):
     with path.open("rb") as source:
         return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def validate_tape(wav, mode, tokens, stop, prompt_tokens):
+    available = CONTEXT_SLOTS - prompt_tokens
+    budget = min(MAX_NEW_TOKENS, available)
+    if not (0 < len(tokens) <= budget and all(type(token) is int and 0 <= token < VOCAB_SIZE for token in tokens)):
+        raise ValueError(f"Invalid {mode} token count or vocabulary: {wav}")
+    if EOS_IDS.intersection(tokens[:-1]):
+        raise ValueError(f"Premature {mode} EOS: {wav}")
+    expected_stop = "capacity" if available < MAX_NEW_TOKENS else "limit"
+    if tokens[-1] in EOS_IDS:
+        expected_stop = "eos"
+    elif len(tokens) != budget:
+        raise ValueError(f"Incomplete {mode} token tape: {wav}")
+    if stop != expected_stop:
+        raise ValueError(f"Invalid {mode} stop: {wav} ({stop}; expected {expected_stop})")
 
 
 def main():
@@ -59,6 +81,7 @@ def main():
             raise ValueError(f"HTP prompt differs from its frozen fixture: {wav}")
         if digest(root / "wav" / wav) != sample["sha256"] or sample["sha256"] != actual["sha256"]:
             raise ValueError(f"WAV fingerprint differs: {wav}")
+        validate_tape(wav, "HTP", actual["output_tokens"], actual["stop"], fixture["tokens"])
         actual_text = tokenizer.decode(actual["output_tokens"], skip_special_tokens=True)
         human = units(sample["transcription"])
         row = {**sample, "units": len(human), "htp_text": actual_text,
@@ -74,6 +97,7 @@ def main():
                 ):
                     raise ValueError(f"BF16 input differs from HTP input: {wav}/{file}")
             tape = expected["bf16"]
+            validate_tape(wav, "BF16", tape["tokens"], tape["stop"], fixture["tokens"])
             expected_text = tokenizer.decode(tape["tokens"], skip_special_tokens=True)
             row.update(bf16_text=expected_text, bf16_tokens=tape["tokens"], bf16_stop=tape["stop"],
                        bf16_edits=edit_distance(human, units(expected_text)),
@@ -91,6 +115,9 @@ def main():
             fields[mode] = dict(edits=edits, rate_pct=100 * edits / total if total else None,
                                 stops=Counter(row[f"{mode}_stop"] for row in clips))
         if reference is not None:
+            fields["htp_minus_bf16_pp"] = (
+                100 * (fields["htp"]["edits"] - fields["bf16"]["edits"]) / total if total else None
+            )
             fields["exact_tokens_and_stop"] = sum(row["exact_tokens"] and row["exact_stop"] for row in clips)
         totals[language] = fields
 
