@@ -114,6 +114,12 @@ AR4 连续写入另用六条留出录音逐条对照原生 HTP AR1，真实耳�
 
 可用仓库内 `python -B research/glm-asr/audit_glm_chain.py <归档目录> --layout split --expect-cases 6` 复算独立图回归。共享图改用 `--layout shared --expect-cases 4`。工具从原始日志重建发布和纠正，检查每窗的实际注入及不可写 KV 覆盖，并将 tape 和注入配置与设备回执的摘要核对。两套归档重算与原 JSON 一致。
 
+### 原生 AR1 冷进程计时
+
+用 `python -B research/glm-asr/profile_glm_ascend.py <含 selection.json 和 phone/ 的目录> <报告.json>` 将每条原日志的 token、停因和阶段计时绑定到冻结样本，分语种和时长输出 P50/P95/P99。18 条 ASCEND 冷进程整请求墙钟为 **14.08/16.09/16.10 秒**，音频阶段为 5.48/5.53/5.56 秒，prefill 为 5.32/6.74/6.76 秒。用整请求墙钟除以源音频长度的冷请求 RTF 为 5.03/7.99/10.14。墙钟包括加载、命令传输及日志采集，音频阶段包括音频图加载。归档缺失的首 token、解码和资源计时保留为空。明细见 `build/glm-ascend-stratified/cold-timings.json`。
+
+最新 runner 可加环境变量 `PV_GLM_PROFILE=1`，输出从原生 main 开始到首个 token 的时间、prefill 结束后的解码时间、进程累计 CPU 时间与峰值 RSS。在 `00077`、`00092`、`01312` 三种语言样本的独立冷进程上通过 **33/33 token、3/3 EOS** 对拍。首 token 为 11.13–13.90 秒，解码为 0.79–1.58 秒，峰值 RSS 为 209,688–210,176 KiB。此处的 RSS 为进程读数。报告和复算所需日志在 `build/glm-ascend-stratified/profiling/`。
+
 ### 同进程跨请求重置
 
 在 onyx 只加载一套八份共享 Context，同进程按 `01312 → 00092 → 01312` 顺序各跑完整 AR1 对照和 AR4 错词回放。两个输入的 prompt 分别占 64 和 37 槽。13 个验证窗共提交 30 个批量 token，8 次错词注入全部抵达并由原生行纠正。完整输出 **38/38 token、3/3 EOS**，三次请求结束时均无差异。第二、第三条开始前分别发现 2,235,746 和 1,261,124 个仍非零编码的历史值，随后逐条确认 3,670,016 个原生 KV 码全部恢复其各自的量化零。该试验使用冻结候选，不计真实 Draft 收益。

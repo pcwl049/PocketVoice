@@ -2,6 +2,7 @@
 
 #include <charconv>
 #include <chrono>
+#include <sys/resource.h>
 
 namespace {
 constexpr size_t width = 2048;
@@ -146,6 +147,9 @@ void embed(std::ifstream& table, int32_t token, std::span<float> state) {
 }
 
 int main(int argc, char** argv) try {
+    const auto requestStart = Clock::now();
+    const char* profileMode = std::getenv("PV_GLM_PROFILE");
+    const bool profile = profileMode && std::string_view(profileMode) == "1";
     if (argc != 6) throw std::runtime_error("usage: glm-ar1 RUNTIME BUNDLE FIXTURE PROMPT_TOKENS MAX_NEW_TOKENS");
     const Path root = argv[2];
     const Path fixture = argv[3];
@@ -217,6 +221,25 @@ int main(int argc, char** argv) try {
         step(pos);
     }
     std::cout << "prefill_ms," << elapsedMs(promptStart) << std::endl;
+    const auto decodeStart = Clock::now();
+    double firstTokenMs = 0;
+    const auto finish = [&](std::string_view stop) {
+        const auto decodeMs = elapsedMs(decodeStart);
+        std::cout << "stop," << stop << '\n';
+        if (profile) {
+            std::cout << "profile_first_token_ms," << firstTokenMs << '\n'
+                      << "profile_decode_ms," << decodeMs << '\n';
+            struct rusage usage{};
+            if (getrusage(RUSAGE_SELF, &usage) == 0) {
+                const auto millis = [](const timeval& stamp) {
+                    return stamp.tv_sec * 1000.0 + stamp.tv_usec / 1000.0;
+                };
+                std::cout << "profile_cpu_ms," << millis(usage.ru_utime) + millis(usage.ru_stime) << '\n'
+                          << "profile_peak_rss_kib," << usage.ru_maxrss << '\n';
+            }
+        }
+        return 0;
+    };
     const auto budget = std::min(requested,contextSlots-promptSize);
     for (size_t i = 0; i < budget; ++i) {
         float sum = 0.f;
@@ -230,17 +253,16 @@ int main(int argc, char** argv) try {
         const auto* codes = static_cast<const uint16_t*>(logits.pointer());
         const int32_t token = std::max_element(codes,codes+vocab)-codes;
         std::cout << "token," << i << ',' << token << std::endl;
+        if (profile && i == 0) firstTokenMs = elapsedMs(requestStart);
         if (token == 59246 || token == 59253 || token == 59255) {
-            std::cout << "stop,eos\n";
-            return 0;
+            return finish("eos");
         }
         if (i+1 < budget) {
             embed(table,token,state);
             step(promptSize+i);
         }
     }
-    std::cout << "stop," << (budget < requested ? "capacity" : "limit") << '\n';
-    return 0;
+    return finish(budget < requested ? "capacity" : "limit");
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;
