@@ -1,0 +1,75 @@
+# GLM-ASR-Nano-2512 HTP 研究 runner
+
+下文用 `$EVIDENCE` 指报告归档根目录，用 `$EXPERIMENT_SCRIPTS` 指本地实验脚本目录。仓库内的复现工具见本目录。
+
+`glm_ar1.cc` 复用 Qwen3 AR1 研究 runner 的 QAIRT Context、共享 I/O 和 U16 重编码。GLM 的音频输入、Llama KV、词表和 EOS 独立处理。当前版本是 128 槽的 AR1 真机验证入口。
+
+参考权重来自官方 ModelScope 镜像 revision `d17ac1a44329454bbb989fe0c1a4ef88eb028689`。CPU BF16 中文、英文和混合语音各一条，分别生成 23、9、8 个 token，均以 EOS 结束。
+
+使用 Android NDK 29.0.14206865 和 QAIRT 2.52.1.261105 在 Windows 构建。
+
+    $clang = Join-Path $env:ANDROID_NDK_ROOT 'toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android28-clang++.cmd'
+    & $clang -std=c++20 -O3 -ffp-contract=off -static-libstdc++ "-I$env:QAIRT_SDK_ROOT/include/QNN" glm_ar1.cc -o glm-ar1 -ldl
+
+手机上设置 `LD_LIBRARY_PATH`、`ADSP_LIBRARY_PATH` 指向运行时目录，`QWEN_HTP_SHARED_IO=1`。命令参数依次是运行时目录、图包目录、音频输入目录、prompt token 数和最大生成 token 数。
+
+    ./glm-ar1 "$RUNTIME" "$BUNDLE" "$FIXTURE" "$PROMPT_TOKENS" 32
+
+图包内有以下输入。
+
+- `glm_encoder_frontend` 是 128×3000 的 log-mel 输入。32 层音频塔按两个相邻层分图，从 `glm_encoder_00_01` 到 `glm_encoder_30_31`，末块带最终 LayerNorm。
+- `glm_projector` 将每四个音频帧合并投影到 Llama 隐藏宽度。官方处理器生成的 59260 占位符决定实际保留的音频行数。
+- `glm_decoder_00_128` 至 `glm_decoder_06_128` 每块四层，有独立的新旧 K/V 编码。每步在有效位置写入本步的 KV，再推进位置。
+- `glm_head_ar1` 计算完整的 59,264-token logits，使用首个最大值并按模型定义识别三个 EOS ID。
+- 每张图在对应目录下使用 `layer0_w8a16.bin`。模型根目录包含 `embedding.fp16`、`norm.f32` 和 `rope.f32`。
+- 音频输入目录包含官方处理器从 16 kHz 单声道 PCM 得到的 `input_features.f32` 和 `prompt.i32`。终端逐条输出 token ID 和终止原因，文本使用同一模型的 tokenizer 在主机侧解码。
+
+`prepare_glm_ar1.py --checkpoint <checkpoint> --output <fixtures> --bf16 <wav> [wav ...]` 可生成官方前处理输入和 BF16 参考。加 `--bundle <dir>` 写出 embedding、norm 和 RoPE。
+
+`freeze_glm_bundle.py <bundle> <manifest.json> --decoder-dir <bundle>/prompt-calibration --checkpoint <checkpoint> --verifier-receipts <receipts>` 生成相对路径的资产清单。最后一个参数指向含 `ar2/contexts.json`、`ar4/contexts.json` 和 `ar8/contexts.json` 的真机转换回执目录。已核对 26 张原生图、3 个运行张量的摘要与此前冻结清单一致，并补录 tokenizer、prompt 共 5 个资产及三个宽度各 8 张验证图。图包和清单记录见 `$EVIDENCE/pocketvoice-glm-batch-oracle-20261201/bundle-manifest-20261201.json`。
+
+首版整链三条均只输出 EOS。Head 单独接官方 BF16 的 18 个留出 hidden 向量时，argmax 18/18 一致。混合语音把 HTP 全音频路径替换为 BF16 的 projected audio，仍输出 EOS。第一组四层 Decoder 在最后一个 prefill 位置已出现约 102% 的 hidden 相对 L2 差异。
+
+完整 prompt 校准将首块递推 hidden 的相对 L2 中位数从 85.48% 降至 2.94%。代入 BF16 KV 后为 2.67%。用同一策略重编七块后，onyx 上的原生 HTP 整链与三条 BF16 参考逐 token 和 EOS 一致，分别为 23、9、8 个输出 token。证据在 `$EVIDENCE/pocketvoice-glm-asr/full-prompt-ar1/parity.json`。
+
+独立样本继续使用相同校准图。
+
+| 语音 | 逐 token 与终止原因均一致 | 终止原因 | 来源 |
+| --- | ---: | ---: | --- |
+| 英文真实耳语 | 3/4 | 4/4 EOS | Expresso 四位说话者，测试 fixtures 来自固定修订 `f39f747149951c55d401c25b1a68819f93295912` |
+| 数字衰减 | 3/6 | 6/6 EOS | ASCEND 中文、英文及混合语音各取一条，分别衰减 18 dB 和 30 dB |
+| 粤语 | 3/6 | 5/6 EOS，1/6 两端同达 128 槽容量上限 | FLEURS `yue_hant_hk` 测试划分，固定修订 `b4971260d3bde4000939827aa02801896b37d430`，IEEE 浮点 WAV 转为 16 kHz 单声道 PCM16 |
+
+与数据集人工文本比较，英文耳语 WER 为 HTP 1/34、BF16 0/34，计算时保留词内撇号。粤语 CER 为 HTP 9/133、BF16 12/133，包含容量受限那条，使用 Unicode NFKC、大小写折叠和汉字分割。数字衰减按语言及增益分别计分，英语两档均 0/6，中文 −18/−30 dB 的 HTP 为 3/32、3/32，BF16 为 3/32、2/32。混合语音的 HTP 为 5/6、6/6，BF16 两档为 3/6。同一语种仅一条 ASCEND 原音，数字减幅结果用于整链筛查。
+
+用 `compare_glm_tokens.py` 复核 `real-whisper`、`attenuated-three-levels` 与 `cantonese-htp` 的 `results.json` 和对应 BF16 fixture `manifest.json`。使用 `--require-complete --tokenizer <checkpoint>` 检查覆盖率并解码输出。三个目录均位于 `$EVIDENCE/pocketvoice-glm-asr/`，内有 `parity.json` 和 `score.json`。计分命令为 `python $EXPERIMENT_SCRIPTS/pocketvoice-score-glm-heldout.py`。按语种的大样本精度、资源占用和其他槽数仍待验收。
+
+首块 AR2/4/8 使用实际官方权重，在 CPU 上与同权重逐行 AR1 对比 9 组。AR2 hidden/KV 最大绝对差 3.05e−5/2.86e−6，AR4/8 为 1.07e−4/1.10e−5。受遮挡的未来候选和无效历史槽被污染时，首行仍保持一致。进一步在 Debian 将 AR2 首块按完整 prompt 位置打包校准。46 个校准窗口和 6 个留出窗口通过浮点对照，QAIRT 生成 194,609,152 B 的 W8A16 v73 Context。
+
+onyx 上先用三组真实状态完成 AR2 与两次顺序 AR1 的首块对照。第一行使用相同逻辑 past，第二次 AR1 显式提交第一行的 AR1 K/V 后继续。首行 hidden 最大绝对差分别为 0.02297、0.06573、0.04570，第二行为 0.01861、0.02140、0.02444，全部 8 个新 K/V 张量也逐项记录。图包和对照位于 `build/glm-hpt/glm-ar2-linux/` 下各 `validation-*/device-comparison.json`。
+
+Debian 同样产出了首块 AR4 与 AR8 的 W8A16 v73 Context，分别为 194,637,824 B 和 194,686,976 B。Torch 的 AR4/8 留出对照分别覆盖 6/3 窗口，ORT 留出最大绝对差均为 1.91e−5。AR8 留出只有 6 行有效候选。随后在 onyx 对拍首块。AR4 覆盖 6 个窗口的 24 行，AR8 覆盖 3 个窗口的 18 行。每个窗口用同一 logical past 初始化宽图和 AR1，并在顺序 AR1 行间提交真实的新 KV。与顺序 AR1 相比，AR4 的逐行 hidden 最大绝对差范围为 0.01926–0.06990，新 KV 最大绝对差为 0.18681。AR8 对应范围为 0.02005–0.06898，新 KV 最大绝对差为 0.28401。AR8 每窗口只有 6 行有效候选。回执逐窗口保存在 `$EVIDENCE/pocketvoice-htp-m0-rerun-20261130/followup-20261201-123202/glm-ar{4,8}/`。
+
+Debian 上其余六块的 AR2、AR4、AR8 共 18 张图通过 Torch 顺序参照、ONNX Runtime 留出对照和 v73 Context I/O 验证。使用同一批完整 prompt 校准数据，每个 AR 宽度保留独立回执。批量 LM Head 的 CPU 对照直接使用 GLM 官方输出权重和 30 行真实归一化 hidden，AR2/4/8 输出与单行参考的最大绝对差为 7.63e−6，argmax 一致。三档 Head 均已生成 W8A16 v73 Context 并通过 I/O ABI 校验。
+
+在 onyx 用完整七块和各自批量 Head 跑三条冻结 AR1 请求，分别覆盖普通话、英语及中英混合。每个窗口起始复制独立 AR1 的真实历史，再按各图编码转换。AR2、AR4、AR8 每档都匹配 40/40 个 token 以及 3/3 个 EOS，覆盖满批及填充尾批。测试沿冻结 tape 推进，由 AR1 管理已提交 KV。证据为 `$EVIDENCE/pocketvoice-htp-m0-rerun-20261130/followup-20261201-123202/glm-full-widths-retry/`。本轮覆盖这三条录音。
+
+在同三条录音上另跑跨轮 AR4。请求从相同 prompt 独立初始化，通过共用 `verifyGreedy` 计算匹配前缀，并将批量新 KV 转码写入相应历史槽。三条正常回放合计 40/40 token 和 3/3 EOS。每条再注入一次首位候选错误，批量缓存只提交接受的行，纠正行用 AR1 重算，合计 40/40 token 和 3/3 EOS，三次拒绝均纠正。仅计解码，已知正确候选时为 AR1 用时的 20–37%，含一次纠正时为 36–58%。该样本未覆盖容量停止、录音实时输入和真实 Draft 开销。脚本在 `$EXPERIMENT_SCRIPTS/pocketvoice-glm-chain-{source,device}.py`，日志在 `followup-20261201-123202/glm-chained-ar4/`。
+
+使用同一事务实现跑 AR2 和 AR8，两档在同三条录音各匹配 40/40 token、3/3 EOS。AR4 另将总生成上限设为 3，故意在最后一个候选位置拒绝，验证后仍由 `limit` 终止且 3/3 token 匹配。测试记录位于 `followup-20261201-123202/glm-chained-ar{2,8}/` 与同级 `glm-chained-boundary/`。
+
+容量夹具使用同一音频特征，将音频占位符延长到使 prompt 占 124 槽。独立 AR1 生成 4 个 token 后以 `capacity` 停止。AR4 在最后一个候选位置注错，保留已接受行，并用 AR1 纠正最后一行。结果 4/4 token 且 `capacity` 一致。原 prompt 内补换行的对照提前生成 EOS，保留在原始记录。该夹具用于验证缓存边界。日志在 `followup-20261201-123202/glm-chained-capacity-audio/`。
+
+AR4 连续写入另用六条留出录音逐条对照原生 HTP AR1，真实耳语、粤语和数字衰减语音各两条。101/101 token 一致，五条 EOS 和一条容量停止全部一致，无自然拒绝或错误。给定正确候选时，六条批量解码总耗时 3.74 秒，独立 AR1 为 15.12 秒，约为 AR1 的 24.7%。该轮以冻结的 AR1 候选作为输入。证据见 `$EVIDENCE/pocketvoice-htp-m0-rerun-20261130/followup-20261201-123202/glm-chained-ar4-heldout/summary.json` 及同目录逐条日志。
+
+另对六条冻结语音按绝对 token 位置故意替换 11 处候选。AR2 和 AR8 各覆盖一条核心样本，AR4 覆盖真实耳语、粤语容量边界和数字衰减的四条留出。用例包含首行拒绝、AR2/4/8 的末行拒绝、错误提前 EOS、真实 EOS 的纠正和同请求三次拒绝。11/11 都由原生 AR1 纠正，完整输出 101/101 token 一致，五次 EOS 和一次容量停止一致。构建生成器为 `pocketvoice-glm-chain-absolute-reject.py`，运行器为 `pocketvoice-glm-chain-reject-at-device.py`。计划、冻结 tape、原始日志和摘要在 `$EVIDENCE/pocketvoice-glm-batch-oracle-20261201/reject-at-20261201-201433/`。
+
+三次拒绝的数字衰减样本另加逐码核查。分别在批量可接受前缀写入后、原生 AR1 纠正槽写入后检查所有其余历史槽。三组比较覆盖各七块、全部 K/V 端口与各 head，每次排除本阶段确实允许提交的槽后比对 3,555,328–3,670,016 个码，全部一致。三次纠正位置为 0、5、21，完整输出仍为 22/22 和 EOS。两个脚本均传 `--kv-audit` 可复现，证据在 `$EVIDENCE/pocketvoice-glm-batch-oracle-20261201/reject-at-20261201-201952/summary.json`。
+
+已验证共用 greedy 决策、纠正和提交机制在上述 GLM 请求中正常工作。真实 GLM Draft 的候选接受率、端到端收益和更大分层样本上的一致性仍待实测。
+
+用已冻结的 19 条 GLM AR1 轨迹（303 token）筛查仅使用当前请求已确认 token 的 1–3 gram 草稿。宽度 2、4、8 下，1-gram 分别提出 28、48、64 个候选，最长匹配前缀累计均只接受 6 个。2-gram 各宽度只接受 1 个，3-gram 均为 0。本样本上的历史重复不足以支持扩大该策略。筛查采用 GLM 自己的 EOS ID，保留原 Qwen 评估默认值。脚本为 `$EXPERIMENT_SCRIPTS/pocketvoice-glm-ngram-screen.py`，明细在 `$EVIDENCE/pocketvoice-glm-batch-oracle-20261201/reject-at-20261201-201433/ngram-summary.json`。
+
+用同一批 19 条实际 WAV 离线运行单线程 SenseVoice INT8。直接将文本交给 GLM 官方 tokenizer，去除文本首尾空白，从 GLM 已生成的第一个 token 对齐。先逐条确认 tokenizer 能解码归档 AR1 文本，并检查 GLM 自己的 EOS 及容量边界。AR2/4/8 分别有 19/19/12 条具备足够候选，接受前缀合计 11/17/27 个 token，其中全拒绝 12/12/7 条，整批匹配 4/3/3 条。AR4 和 AR8 的三个整批命中都来自同一原音及其两个衰减版本。PC 草稿加重分词 P50 为 134.10 ms。保留离线筛选结果和原生默认，真机 Draft 净收益仍未验证。复现入口为 `$EXPERIMENT_SCRIPTS/pocketvoice-glm-ctc-screen.py <summary.json>`，证据在 `$EVIDENCE/pocketvoice-glm-batch-oracle-20261201/ctc-screen-20261201-2112.json`。
+
+只计 13 条独立原音时，AR2/4/8 分别提出 26/52/80 个候选，接受前缀合计 6/8/11 个，整批命中仅 2/1/1 条。全体筛查包含 6 条已有原音的衰减变体，做留出时按原音归组。
