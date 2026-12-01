@@ -30,6 +30,11 @@ GLM AR1 与 Qwen 128/256 槽 runner 共用 `kv_writeback.hpp` 的按 head KV 前
 
 `freeze_glm_bundle.py <bundle> <manifest.json> --decoder-dir <bundle>/prompt-calibration --checkpoint <checkpoint> --verifier-receipts <receipts>` 生成相对路径的资产清单。最后一个参数指向含 `ar2/contexts.json`、`ar4/contexts.json` 和 `ar8/contexts.json` 的真机转换回执目录。已核对 26 张原生图、3 个运行张量的摘要与此前冻结清单一致，并补录 tokenizer、prompt 共 5 个资产及三个宽度各 8 张验证图。图包和清单记录见 `$EVIDENCE/pocketvoice-glm-batch-oracle-20261201/bundle-manifest-20261201.json`。
 
+生成清单时加 `--qairt-sdk <SDK>` 可与 Qwen 冻结基线逐个对照并记录 5 个 Android/HTP 运行库。加 `--shared-matrix <目录>` 绑定 AR1/AR4 的 8 份共享 Context，逐份验证文件大小、摘要、两张图的名字和转换回执端口数。加 `--decoder-calibration-audit <报告>` 记录 7 个原生 Decoder 块的校准与留出来源。扩展清单成功复算了原清单的全部字段，另有 24 张独立验证图和 5 个参考前处理文件的已有资产记录。
+
+启动前可执行 `python -B research/glm-asr/verify_glm_bundle.py <清单> <回执> --device <EasyTier 端点> --runtime <设备运行库目录> --bundle <设备图包目录>`。使用共享包时加 `--shared <设备共享 Context 目录>`。本轮原生包在 onyx 上验证了 5 个运行库和 29 个模型文件，共享 Context 在宿主机和转换回执逐份核对。扩展清单与原生部署回执在 `build/glm-ascend-stratified/model-bundle/`。
+
+
 首版整链三条均只输出 EOS。Head 单独接官方 BF16 的 18 个留出 hidden 向量时，argmax 18/18 一致。混合语音把 HTP 全音频路径替换为 BF16 的 projected audio，仍输出 EOS。第一组四层 Decoder 在最后一个 prefill 位置已出现约 102% 的 hidden 相对 L2 差异。
 
 完整 prompt 校准将首块递推 hidden 的相对 L2 中位数从 85.48% 降至 2.94%。代入 BF16 KV 后为 2.67%。用同一策略重编七块后，onyx 上的原生 HTP 整链与三条 BF16 参考逐 token 和 EOS 一致，分别为 23、9、8 个输出 token。证据在 `$EVIDENCE/pocketvoice-glm-asr/full-prompt-ar1/parity.json`。

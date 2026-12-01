@@ -16,6 +16,40 @@ def file_entry(root, path):
     return dict(path=relative.as_posix(), bytes=path.stat().st_size, sha256=digest)
 
 
+def runtime_files(sdk):
+    """Use the same QAIRT runtime identity as the frozen Qwen bundle."""
+    baseline_path = Path(__file__).resolve().parents[1] / "qwen3-ar1" / "baseline-manifest.json"
+    baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
+    root = sdk.resolve(strict=True)
+    result = {}
+    for name, expected in baseline["runtime"].items():
+        directory = "hexagon-v73/unsigned" if name == "libQnnHtpV73Skel.so" else "aarch64-android"
+        entry = file_entry(root, root / "lib" / directory / name)
+        if entry["sha256"] != expected:
+            raise ValueError(f"QAIRT library differs from the frozen Qwen runtime: {name}")
+        result[name] = entry["sha256"]
+    return result
+
+
+def shared_contexts(directory):
+    root = directory.resolve(strict=True)
+    receipt = json.loads((root / "matrix.json").read_text(encoding="utf-8"))
+    graphs = {f"{i:02d}": {f"glm_decoder_{i:02d}_128": 21, f"glm_decoder_{i:02d}_ar4": 21} for i in range(7)}
+    graphs["head"] = {"glm_head_ar1": 2, "glm_head_ar4": 2}
+    if set(receipt) != set(graphs):
+        raise ValueError("Unexpected shared Context matrix coverage")
+    entries = {}
+    for block, ports in graphs.items():
+        row = receipt[block]
+        filename = f"shared-block-{block}.bin"
+        entry = file_entry(root, root / block / filename)
+        if (row["ports"] != ports or row["metadata_exact"] is not True
+                or entry["sha256"] != row["sha256"] or entry["bytes"] != row["shared_bytes"]):
+            raise ValueError(f"Shared Context differs from its ABI or asset receipt: {block}")
+        entries[block] = dict(entry, deployment_path=filename, ports=ports)
+    return dict(slots=128, decode_widths=[1, 4], contexts=entries)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
@@ -23,6 +57,9 @@ def main():
     parser.add_argument("--decoder-dir", type=Path, required=True)
     parser.add_argument("--checkpoint", type=Path, help="pin the reference tokenizer and prompt assets")
     parser.add_argument("--verifier-receipts", type=Path, help="directory containing ar2/4/8 context receipts")
+    parser.add_argument("--qairt-sdk", type=Path, help="check and pin the shipped Android QAIRT runtime")
+    parser.add_argument("--shared-matrix", type=Path, help="check and pin the AR1/AR4 shared Context files")
+    parser.add_argument("--decoder-calibration-audit", type=Path, help="pin the native Decoder source audit")
     args = parser.parse_args()
     root = args.bundle.resolve(strict=True)
     decoder = args.decoder_dir.resolve(strict=True)
@@ -76,6 +113,19 @@ def main():
                 "decode_width": width, "slots": 128,
                 "graphs": {name: dict(path=f"{name}/{graph}", sha256=row[1]) for name, row in rows.items()},
             }
+    if args.qairt_sdk:
+        manifest["runtime"] = runtime_files(args.qairt_sdk)
+    if args.shared_matrix:
+        manifest["shared_bundle"] = shared_contexts(args.shared_matrix)
+    if args.decoder_calibration_audit:
+        audit_file = args.decoder_calibration_audit.resolve(strict=True)
+        audit = json.loads(audit_file.read_text(encoding="utf-8"))
+        if (audit["no_overlap"] is not True or set(audit["blocks"]) != set(map(str, range(7)))
+                or any(not row["calibration"] or not row["validation"] for row in audit["blocks"].values())):
+            raise ValueError("Incomplete native Decoder calibration audit")
+        manifest["decoder_calibration_audit"] = {
+            **file_entry(audit_file.parent, audit_file), "sources": audit["blocks"],
+        }
     args.output.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"Recorded {len(names)} contexts and {len(manifest['assets'])} host tensors")
 
