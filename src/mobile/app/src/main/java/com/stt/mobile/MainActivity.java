@@ -128,7 +128,7 @@ public class MainActivity extends ComponentActivity {
         addLog("Model path: " + modelDir);
         addLog("Ready");
 
-        requestNotificationPermissionIfNeeded();
+        if (!isVisibleValidation(getIntent())) requestNotificationPermissionIfNeeded();
         handler.postDelayed(statusChecker, 1000);
         maybeAutoStart(getIntent());
     }
@@ -155,9 +155,17 @@ public class MainActivity extends ComponentActivity {
     }
 
     private void maybeAutoStart(Intent intent) {
+        if (isVisibleValidation(intent)) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
         if (intent != null && intent.getBooleanExtra("autoStart", false)) {
             handler.postDelayed(() -> startServer(), 500);
         }
+    }
+
+    private boolean isVisibleValidation(Intent intent) {
+        return intent != null && "com.stt.mobile.ar1validation".equals(getPackageName())
+                && intent.getBooleanExtra("keepScreenOnForValidation", false);
     }
 
     private void requestNotificationPermissionIfNeeded() {

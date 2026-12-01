@@ -107,8 +107,8 @@ public class SttForegroundService extends Service {
         }
 
         startInForeground();
-        acquireWakeLock();
         if (!running) {
+            acquireWakeLock(modelDir);
             MainActivity.nativeInit(modelDir, runtimeDir);
             MainActivity.nativeStart();
             running = true;
@@ -172,13 +172,19 @@ public class SttForegroundService extends Service {
         }
     }
 
-    private void acquireWakeLock() {
+    private void acquireWakeLock(String modelDir) {
         if (wakeLock != null && wakeLock.isHeld()) return;
         PowerManager powerManager = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (powerManager == null) return;
-        wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PocketVoice:SttService");
+        boolean ar1 = modelDir != null && new File(modelDir, "qwen3_ar1.txt").isFile();
+        wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,
+                ar1 ? "PocketVoice:Startup" : "PocketVoice:SttService");
         wakeLock.setReferenceCounted(false);
-        wakeLock.acquire();
+        if (ar1) {
+            wakeLock.acquire(15000L);
+        } else {
+            wakeLock.acquire();
+        }
     }
 
     private void stopServer() {
