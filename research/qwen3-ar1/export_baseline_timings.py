@@ -9,6 +9,7 @@ import statistics
 STAGES = ("mel_ms", "encoder_ms", "prefill_ms", "first_token_wall_ms", "inference_ms", "warm_wall_ms")
 PROFILE = ("prefill_graph_ms", "decode_graph_ms", "block_host_ms", "head_graph_ms", "head_host_ms")
 UNAVAILABLE = ("graph_calls", "cpu_ms", "peak_rss_kib", "peak_pss_kib", "dsp_bytes", "battery_temperature_c")
+PERFORMANCE = ("first_token_wall_ms", "warm_wall_ms", "real_time_factor")
 
 
 def indexed_logs(directory):
@@ -30,6 +31,21 @@ def indexed_logs(directory):
             elif active is not None and fields[0] in STAGES:
                 active[fields[0]] = float(fields[1])
     return by_wav
+
+
+def summarize(rows, fields):
+    measures = {}
+    for key in fields:
+        values = [row[key] for row in rows if row[key] is not None]
+        if len(values) > 1:
+            quantiles = statistics.quantiles(values, n=100, method="inclusive")
+            p95, p99 = quantiles[94], quantiles[98]
+        else:
+            p95 = p99 = values[0] if values else None
+        measures[key] = dict(coverage=len(values), p50=statistics.median(values) if values else None,
+                             p95=p95, p99=p99)
+    return dict(utterances=len({row["id"] for row in rows}), requests=len(rows),
+                stop_reasons=Counter(row["stop"] for row in rows), measures=measures)
 
 
 def main():
@@ -60,6 +76,10 @@ def main():
                        audio_seconds=(segment["end_frame"] - segment["start_frame"]) / 16000,
                        matching_log_records=len(matches))
             row.update({key: segment.get(key) for key in STAGES})
+            if row["audio_seconds"] <= 0:
+                raise ValueError(f"Non-positive segment duration for {wav}")
+            warm_ms = row["warm_wall_ms"]
+            row["real_time_factor"] = warm_ms / (1000 * row["audio_seconds"]) if warm_ms is not None else None
             profile = segment.get("profile")
             row.update(dict(zip(PROFILE, profile, strict=True)) if profile else dict.fromkeys(PROFILE))
             row.update(dict.fromkeys(UNAVAILABLE))
@@ -67,11 +87,21 @@ def main():
 
     if not rows:
         raise ValueError("No accepted requests")
-    summary = dict(utterances=len({row["id"] for row in rows}), requests=len(rows),
-                   stop_reasons=Counter(row["stop"] for row in rows), measures={})
-    for key in (*STAGES, *PROFILE, *UNAVAILABLE):
-        values = sorted(row[key] for row in rows if row[key] is not None)
-        summary["measures"][key] = dict(coverage=len(values), p50=statistics.median(values) if values else None)
+    summary = summarize(rows, (*STAGES, *PROFILE, *UNAVAILABLE, "real_time_factor"))
+    summary["percentile_method"] = "inclusive linear interpolation"
+    summary["by_language"] = {
+        language: summarize([row for row in rows if row["language"] == language], PERFORMANCE)
+        for language in sorted({row["language"] for row in rows})
+    }
+    duration_ranges = (
+        ("under_2_seconds", 0, 2),
+        ("2_to_under_4_seconds", 2, 4),
+        ("at_least_4_seconds", 4, float("inf")),
+    )
+    summary["by_segment_duration"] = {
+        name: summarize([row for row in rows if lower <= row["audio_seconds"] < upper], PERFORMANCE)
+        for name, lower, upper in duration_ranges
+    }
     args.requests.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8")
     args.summary.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(f"Matched {len(rows)} requests in {summary['utterances']} utterances to raw runner logs")

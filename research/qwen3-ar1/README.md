@@ -180,6 +180,8 @@ AR4 原始图中有 32/56 个历史 KV 输入编码与 AR1 不同。编码覆盖
 
 用 `export_baseline_timings.py <archive> <requests.jsonl> <summary.json>` 从 `ascend-htp-06` 和 `ascend-htp-17` 分别重建 1,315 条、1,410 个请求。每行通过 WAV、完整 token 序列、终止原因和阶段计时与原始批次日志配对。0.6B / 1.7B 的首 token P50 为 123.21 / 153.47 ms，热整段 P50 为 572.20 / 864.90 ms。结果在 `$EVIDENCE/pocketvoice-htp-m0-rerun-20261130/baseline-timings-{06,17}.{jsonl,json}`。历史日志没有逐请求的图调用次数、CPU、PSS/RSS、DSP 内存或温度，输出将缺项保留为空值。
 
+同一原始计时补充 P95/P99 与实时率。0.6B / 1.7B 热整段 P95 为 1,119.39 / 1,701.17 ms，P99 为 1,320.79 / 2,012.09 ms。首 token P95 为 220.24 / 270.80 ms，P99 为 245.09 / 293.12 ms。实时率按热整段墙钟除以该段原始音频时长，P50/P95/P99 分别为 0.290/0.857/1.151 与 0.434/1.281/1.716。百分位采用线性插值。两档输出均含中文、英文、混说及小于 2 秒、2 至不足 4 秒、至少 4 秒的请求统计，三个时长组各有 695、496、219 段。新增统计与既有 P50、计时覆盖及终止原因一致。本次重算在 `build/ascend-baseline-tail/`。AgentIO 请求 `f20e1d24-1a6a-4ed3-936c-4ab8d3d4b3de` 独立复核了完整计时与 DSP 资源缺项。
+
 补录使用 `$EXPERIMENT_SCRIPTS/pocketvoice-agentio-ascend-resource-rerun.py`，每批最多 16 条音频，通过 EasyTier 回放。两模型各完成 1,315 条、1,410 段，所有 token 和终止原因与原始 HTP 基线匹配。所有请求有邻近电池温度和系统热状态，0.6B / 1.7B 的最大采样时间差为 1,326 / 1,251 ms。
 
 | 模型 | 用户态 CPU P50 | 内核态 CPU P50 | 进程峰值 RSS | 观察到的电池温度 |
