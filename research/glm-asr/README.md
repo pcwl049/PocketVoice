@@ -105,7 +105,15 @@ AR4 连续写入另用六条留出录音逐条对照原生 HTP AR1，真实耳�
 
 从相同修订的 ASCEND test 另选 18 条未分片录音，按普通话、英语、混说各 6 条，三个时长区间各取 2 条。排除了原 GLM ASCEND 三条及其衰减变体的原音。每条保留原始 WAV 摘要、人工转写、语种和时长；使用同一冻结官方 processor 生成 128 槽输入。选择脚本为 `pocketvoice-glm-ascend-stratify.py`。
 
-在 onyx 核对原生图包的 29 个运行资产后，以冻结的 prompt 校准版 Decoder 和原生 AR1 逐条运行。18/18 均 EOS，实机冷进程请求墙钟为 11.11–16.10 秒，范围含冷加载和 ADB 采集。用 ASCEND 原计分器和冻结 GLM tokenizer，对人工文本的中文 CER 为 9/68（13.24%），英语 WER 为 11/45（24.44%），混说 MER 为 3/72（4.17%）。这是分层筛查的实测分母。Debian 官方 BF16 的同样本配对仍在运行，完成后核对两端 Mel 与 prompt 逐字节一致，才比较 token、终止原因与人工转写误差。
+在 onyx 核对原生图包的 29 个运行资产后，以冻结的 prompt 校准版 Decoder 和原生 AR1 逐条运行。18/18 均 EOS，实机冷进程请求墙钟为 11.11–16.10 秒，范围含冷加载和 ADB 采集。用 ASCEND 原计分器和冻结 GLM tokenizer，对人工文本的中文 CER 为 9/68（13.24%），英语 WER 为 11/45（24.44%），混说 MER 为 3/72（4.17%）。Debian 用冻结官方 checkpoint 完成 18 条 BF16 greedy 对照，最多生成 32 个新 token。两端 18 条 WAV 的覆盖一致，Mel 与 prompt 文件逐字节相同。
+
+| 语种 | HTP 编辑数 / 计分单位 | BF16 编辑数 / 计分单位 | HTP − BF16 | 完整 token 与停因一致 |
+| --- | ---: | ---: | ---: | ---: |
+| 普通话 CER | 9/68 | 9/68 | 0.00 个百分点 | 6/6 |
+| 英语 WER | 11/45 | 11/45 | 0.00 个百分点 | 4/6 |
+| 中英混说 MER | 3/72 | 3/72 | 0.00 个百分点 | 6/6 |
+
+两端全部 18 条均 EOS。两个英文反例分别为 `01088`（HTP 3 处、BF16 4 处编辑）和 `01224`（HTP 2 处、BF16 1 处编辑），逐条变化在汇总中抵消。范围为这 18 条分层留出录音的筛查。运行回执见 `bf16-debian-retry.log` 和 `fixtures/manifest.json`，配对结果见同目录 `paired-bf16-score.json`。
 
 材料在 `build/glm-ascend-stratified/`。已留存 `selection.json`、`mobile-fixtures/manifest.json`、`phone/results.json`、逐请求日志和 `htp-score.json`。用 `score_glm_ascend.py <实验目录> <tokenizer.json> <结果.json>` 重算；加 `--bf16` 要求两端样本和输入全部匹配，并按语种报告 HTP 减 BF16 的误差百分点及 token 和停因均匹配的条数。评分前按该试验固定的 128 槽和最多 32 个新 token 校验两端轨迹，包括词表范围、完整长度和 EOS/容量/生成上限停因。
 
