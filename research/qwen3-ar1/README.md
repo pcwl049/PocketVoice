@@ -466,6 +466,12 @@ Debian 用相同边界编码导出对应 U16 投影码。W8 精确点积对照�
 
 复现用 `pocketvoice-qwen17-block0-qkv-probe.sh`、`pocketvoice-qwen17-block0-qkv-device.py` 和同目录下的离线对照脚本。逐码重放、整数参考、K 上界和历史 KV 结果在 `build/m2-strict-window-capture/qkv/replay/`。AgentIO 请求 `80b2b8e6-f34f-4aee-a723-f5fe4fd51853` 独立复核了两窗端点与槽 100 的裁剪位置。
 
+继续用同一原码重放首层 Q RoPE、K norm 和加权注意力。AR1 的第三个输出是 `/MatMul_1_output_0`，AR4 读同一步之后的 `/o_proj/MatMul_pre_reshape`，按各自布局还原为 16 个头。初次给 AR1 请求 AR4 的端口名时只注册了两个探针，修正后八次重放的 72 个原端点全部逐码匹配。两个目标行的真机加权注意力跨宽相对 L2 为 1.5694% 和 1.4065%。
+
+对 `00764` 只恢复索引 13 的投影 K 通道 928。按实际 DLC 权重重算 KV 头 7 的 128 维 K norm 和 split-half RoPE，其他 K、Q、V、历史和 mask 均不变。从索引 14 读取的浮点注意力只改变共享该 KV 头的 Q 头 14、15。连续值和按端口重编码后的干预分别使加权输出改变 0.1447% 和 0.08285%。按 DLC 中逐算子的 U16 编码再计算，缩放后 QK 分数仍移动，但两头在 mask 相加后落入相同的码，Softmax 与加权输出完全相同。该端口的量化步长为 0.1531101。浮点和逐算子重编码的 CPU 参考分别与真机存在约 1% 和 1–2% 的偏差，结果未证明原 HTP 融合实现会舍弃同一扰动，也未接入后续 Decoder 和 Head 验证是否改回 3837。
+
+复现及回执见 `build/m2-strict-window-capture/attn/` 下的构建脚本、`replay/report.json`、`replay/preceding-key-effect.json` 和 `replay/preceding-key-effect-quantized.json`。AgentIO 请求 `ce924293-d348-41bf-b928-165b186dcd6c` 复核了 GQA 映射、RoPE 配对与窗口列位。
+
 在 1.7B AR4/256 严格原生判定中，将后续窗口的 token 暂存到发布前，先验证影子执行已恢复原生历史，再在原生验证阶段施加中断。容量夹具先提交 13 个 token，定向线程信号在下一条暂算后中断该窗，检测到 57,307 个历史码改动；恢复后从原游标发起独立回放，16/16 token 和容量停因一致。`00950` 先提交 5 个 token，第二条暂算前设置 1 ms 的时钟预算，在 86.69 ms 的同步原生行返回后回滚，检测到 114,601 个码改动。从该游标用原生 AR1 续跑得到 31/31 token 和 EOS。两臂均逐码核对 14,680,064 个历史值，发布游标在中断时保持原值。取消臂的后缀记录属于测试恢复回放。复现先运行 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-strict-interrupt-source.py` 再运行 `pocketvoice-qwen17-strict-publish-source.py`，回放用 `--strict-interruption cancel` 或 `--strict-interruption deadline`。回执在 `build/qwen17-strict-interrupt/publish-{cancel,deadline}-20261202-040951/`。
 
 另用与冻结资产摘要一致的 QAIRT 2.52.1 HTP provider 查出同步 `graphExecute` 支持 signal，异步版本未提供相同能力。在一份冻结 GLM AR4 首块输入上，1,000 µs 的 SDK 超时返回 `QNN_GRAPH_ERROR_TIMED_OUT`，用时 5.72 ms。由辅助线程约 1 ms 后触发 SDK abort，返回 `QNN_GRAPH_ERROR_ABORTED`，用时 4.69 ms。两次 signal 均成功释放，随后对同一个图无 signal 重跑，24,576 个 U16 输出码逐项恢复，解码输出也与归档一致。回执为 `build/qwen17-strict-interrupt/htp-signal-capabilities.log` 和 `htp-signal-graph-20261202-041455/raw.log`。
