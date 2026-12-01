@@ -141,6 +141,10 @@ AR4 原始图中有 32/56 个历史 KV 输入编码与 AR1 不同。编码覆盖
 
 用 `generate_qwen_head_crossover.py <归档 oracle-ar4-cross.cc> <probe.cc> --width <2|4|8>` 选择宽度并生成探针。逐块复跑将输入源改为 `oracle-ar4-block-cross.cc`。沿用 0.6B/256 的 NDK 参数和上面的冻结短句 tape，以原始日志首行的环境和调用参数复现。逐行交叉和逐块回执见 `build/m2-oracle-matrix/short-06-256/head-cross/`。
 
+随后用 0.6B/256 AR2 在 `00002@10`、`00364@4/28`、`validation-zh-short-alt@12` 四个真实反例上测试 16 种原生块替换。每窗从原生位置与历史重建，原 AR2 图的控制回放在干预前后逐值一致。把各窗原来选错的 token 作为候选时，原 AR2 四窗均误接受。只替换第 0 块能纠正短句窗口，不能纠正三处长窗口。在短句同时替换第 0、1 块时错词重新出现。所测组合中，前四块、前五块和全部七块切回原生均在四个完整窗口恢复参考 token。前四块是这 16 种组合中最少的共同修正，仍需在未用于选组合的请求及实际连续使用中检验。
+
+每个换入的原生块均临时按行执行，随后恢复并逐码核对全部 2,097,152 个历史 U16 值。正常候选和错词候选两臂分别核对，全部七块的每臂覆盖 14,680,064 个码。用 `generate_qwen_native_swap.py <上一步生成的 AR2 head crossover 源码> <swap.cc>` 生成。NDK 还需使用原 0.6B/256 归档的 `wave_prompt_power06.hpp`（18 秒允许范围），该目录的 include 参数置于研究源目录前。原始调用和判定见 `build/m2-oracle-matrix/short-06-256/native-swap/`。
+
 ### AR4 Decoder 与 Head 交叉对拍
 
 沿用 0.6B / 128 槽的 90 条归档音频，按相同 token 位置比较 1,168 行隐藏状态。AR1 Decoder 的输出交给四行 Head 后全部匹配。AR4 Decoder 的输出分别交给原 AR1 Head 与四行 Head，两种 Head 得到的 token 逐项相同，并复现了原始 AR4 的全部 25 个差异。整套编码覆盖版同样复现 69 个差异。这两组对照将本批样本的差异定位到 Decoder / KV 路径。
