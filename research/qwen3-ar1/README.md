@@ -137,6 +137,10 @@ AR4 原始图中有 32/56 个历史 KV 输入编码与 AR1 不同。编码覆盖
 
 完整报告为 `build/m2-oracle-matrix/summary.json`，包括逐请求和分层汇总。窗口耗时来自固定原生候选，实际草稿、纠正执行和跨窗提交需单独测量。两条短样本的通过结果不能抵销长样本反例，批量发布门槛仍未通过。
 
+两条 0.6B/256 短句另以原生与批量 Head 交叉对照。AR2、AR4 和 AR8 每档 18 个位置，三档原始比较结果全部复现。AR2 的唯一差异 `00002@10` 中，两个 Head 在批量 Decoder hidden 上均选 30，在原生 hidden 上均选 13。末块 hidden 相对 L2 差为 7.26%。逐块复跑全程保留这处差异；第 0 块已偏离 17.49%。逐块单独改喂对应原生 hidden 时，第 1–6 块仍分别偏离 9.72%、6.76%、5.02%、3.02%、1.67%、2.08%。这些值比较的是各自图的输出，说明偏差在首块即出现，后续块也有独立差异。
+
+用 `generate_qwen_head_crossover.py <归档 oracle-ar4-cross.cc> <probe.cc> --width <2|4|8>` 选择宽度并生成探针。逐块复跑将输入源改为 `oracle-ar4-block-cross.cc`。沿用 0.6B/256 的 NDK 参数和上面的冻结短句 tape，以原始日志首行的环境和调用参数复现。逐行交叉和逐块回执见 `build/m2-oracle-matrix/short-06-256/head-cross/`。
+
 ### AR4 Decoder 与 Head 交叉对拍
 
 沿用 0.6B / 128 槽的 90 条归档音频，按相同 token 位置比较 1,168 行隐藏状态。AR1 Decoder 的输出交给四行 Head 后全部匹配。AR4 Decoder 的输出分别交给原 AR1 Head 与四行 Head，两种 Head 得到的 token 逐项相同，并复现了原始 AR4 的全部 25 个差异。整套编码覆盖版同样复现 69 个差异。这两组对照将本批样本的差异定位到 Decoder / KV 路径。
