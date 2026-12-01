@@ -254,9 +254,11 @@ int main(int argc, char** argv) try {
         double firstTokenMs = 0;
         const auto finish = [&](std::string_view stop) {
             const auto decodeMs = elapsedMs(decodeStart);
+            const auto requestMs = elapsedMs(requestStart);
             std::cout << "stop," << stop << '\n';
             if (profile) {
                 std::cout << "profile_first_token_ms," << firstTokenMs << '\n'
+                          << "profile_request_ms," << requestMs << '\n'
                           << "profile_decode_ms," << decodeMs << '\n';
                 struct rusage usage{};
                 if (getrusage(RUSAGE_SELF, &usage) == 0) {

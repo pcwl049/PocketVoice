@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "qwen3-ar1"))
 from export_baseline_timings import summarize
 
 
-PROFILE = ("decoder_setup_ms", "first_token_ms", "decode_ms", "cpu_ms", "peak_rss_kib")
+PROFILE = ("decoder_setup_ms", "first_token_ms", "request_ms", "decode_ms", "cpu_ms", "peak_rss_kib")
 MEASURES = ("audio_ms", "prefill_ms", "cold_request_wall_ms", "cold_wall_rtf", *PROFILE)
 
 
