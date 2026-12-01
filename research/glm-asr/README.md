@@ -91,3 +91,5 @@ AR4 连续写入另用六条留出录音逐条对照原生 HTP AR1，真实耳�
 含音频图、prefill、并行草稿、验证和纠正的热处理路径 P50/P95 为 18,720.60/20,509.65 → 17,388.20/20,314.08 ms，P50 改善 7.12%，低于 10% 初筛目标。仅解码的 P50/P95 为 2,573.61/2,915.12 → 2,481.51/3,112.97 ms。SenseVoice P50 为 303.97 ms，分词 P50 为 1.19 ms。计时从预先计算的 GLM Mel 输入开始，模型冷加载、原始音频到 Mel 和请求 I/O 另测。样本量足以保留这版一次验证的筛选结论，原生 AR1 继续作为默认。设备样本峰值进程 RSS 472,560 KiB，最低可用内存 2,625,412 KiB，电池最高 39.3 °C。
 
 复现先生成并构建 `$EXPERIMENT_SCRIPTS/pocketvoice-glm-live-ctc-source.py` 对应的 Android runner，再用 `pocketvoice-glm-live-ngram-device.py <输出目录> --ctc --shared-matrix <共享图目录>`。回执见 `build/glm-live-ctc-shared-20261202-035213/{summary,performance-audit}.json`。
+
+同一组现场 CTC 数据按每条录音相邻的 AB/BA 请求重新配对。六对的热路径 B/A 变化中位数为 −1.22%，仅 1/6 对达到 −10%；配对解码变化中位数为 +7.44%。此前 −7.12% 是两臂各自取汇总 P50 后的比值。普通话、耳语、粤语分别接受 8/8、0/8、4/8 个候选，这三条录音不足以验证按语种选用 Draft。逐臂顺序、时间比值和一致性核对记录在 `build/glm-live-ctc-shared-20261202-035213/paired-order-audit.json`，复核来自 AgentIO 请求 `f20e1d24-1a6a-4ed3-936c-4ab8d3d4b3de`。保留原生 AR1 默认。
