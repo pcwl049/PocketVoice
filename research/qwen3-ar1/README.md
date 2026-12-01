@@ -400,6 +400,10 @@ Debian 用相同边界编码导出对应 U16 投影码。W8 精确点积对照�
 
 在 EasyTier onyx 上，按原配置重建的 O=3 共享图及单残差探针各重复执行两次，均逐位复现槽 166 的全部九个原生 AR1 输出。新增 MLP 前残差在两次探针执行之间也逐位相同。两份重建二进制与原包的摘要不同，运行保真证据以冻结输入上的 AR1 端点为范围。此次对照同时恢复了原生 O=3 与共享打包，尚未拆开两者的影响。使用构建入口的 `--shared-rebuild` 与 `--shared-residual` 重建，回执分别在 `shared-rebuild-phone/report.json`、`shared-residual-phone/report.json`，编译摘要为新捕获目录的同名 `*-compile.json`。
 
+为拆开编译优化级别和共享打包，保留同一冻结的 AR1 尾块 DLC、QAIRT 版本和设备配置，将无探针单图的 O=2 改为 O=3，再加一臂 O=3 单残差输出。固定 `00364` 槽 166 的 12 份输入。O=2 单图在 hidden、最后一份 K 和 V 分别有 800、211 和 705 个读回值不同；O=3 两臂各执行两次，九个原端点均与冻结原图逐位相同。O=3 的单图和共享图残差探针连同新增残差在内的十个输出也逐位一致。本窗口可用 O=3 单图保留原生端点和残差，权重共享并非这个对照的必要条件。结果范围限该尾块和快照，AR1/AR4 的跨规格差异及误接受仍待解决。
+
+在 Debian 将 `pocketvoice-qwen17-native-tail-tap.sh` 单图配置的 O 从 2 改为 3，分别传 `--stock-rebuild` 和 `--residual-only`。用 `pocketvoice-qwen17-native-tail-tap-device.py` 对两份产物重放同一快照。配置、构建日志、端点回执与 O=2/O=3 差异统计在 `build/m2-ar1-o3-single/`。AgentIO 请求 `c3684cac-0650-4532-b588-3cfafbaad4bc` 核对了另一组误接受夹具。后续先冻结 `00040@4` 和 `00764@14` 的窗口输入、原生 KV 与 Head 路径，再确认首层 RMSNorm 输出探针对 hidden 和八份 KV 端点透明后对拍。
+
 真实 AR1 和 AR4 的末层 MLP 前残差相对 L2 差 4.04%。用同一残差分别重放两图的 DLC 后缀，AR1 权重和编码在 AR1 残差上为 +0.256791，与真机 +0.259388 接近；换 AR4 残差仍为 +0.401124。AR4 权重和编码在 AR1 残差上仍为 −0.191022。归档 AR1 的 gate、up、down 是有符号 W8、按输出通道量化；归档 AR4 三者为 U8、逐张量量化。固定已采集的 AR4 归一化输出、剩余算术、端口和 Head 分别替换三份 W8 权重，gate、up、down 单换为 −0.013374、−0.169056、+0.446924，三者同换为 +0.400231。该对照表明仅替换下投影权重足以翻转本窗口评分，待真机验证可用候选。复现给末层 MLP 脚本加 `--ar1-probe`、`--ar1-dlc` 与 `--ar1-norm-report`；回执保存在新捕获目录的 `shared-residual-phone/ar1-ar4-residual-cross.json`。
 
 冻结 DLC 下只把 AR4 尾块 O=2 改为 O=3，四行 hidden 和六个新 KV 端点发生变化，目标分差仍为 −0.055037，原 O=2 为 −0.073725。优化档位单独改变没有恢复此窗。构建选项 `--o3-control`，回执为原捕获目录的 `ar4-o3-phone/{report,focus-scores}.json`。另用原始 ONNX 与相同校准样本生成 W8A16 逐输出通道版本，检查了四层 28 个全连接权重的有符号码、量化轴、零偏移和正步长。该版本将多个权重一起改变，区别于 CPU 单换末层 down 的对照。构建脚本为 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-ar4-per-row.sh`，Debian 目录为 `ar4-tail-per-row-UkMb8Nev/`。
