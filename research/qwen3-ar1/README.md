@@ -1,5 +1,7 @@
 # Qwen3-ASR AR1 在 Snapdragon 8s Gen 4 上的实验
 
+下文用 `$EVIDENCE` 指报告归档根目录，`$EXPERIMENT_SCRIPTS` 指本地实验脚本目录，`$DEBIAN_BUILDS` 指 Debian 转换产物目录。仓库内的复现工具见本文末尾。
+
 这里提供验证过的 Android ARM64 独立 runner 和汇总数据。测试设备为 Redmi Turbo 4 Pro，SM8735 / HTP v73，QAIRT 2.52.1.261105。PocketVoice APK 仍使用其原有 Qwen 后端。
 
 ## 128 槽真机结果
@@ -16,6 +18,560 @@
 1.7B 256 槽另测了 24 条边界样本，Nominal 长轮询和 Turbo 长轮询均为 24/24 完整 token 和 EOS 一致。Turbo 的 AR1 P50 最低（79.42 ms），Nominal 长轮询的 AR1 P95 最低（89.15 ms）。
 
 合并图和 W4 首块出现了 token 变化。跨图查表保持输出一致，整句收益很小。仅在 AR1 开启长轮询减少了短批的进程 CPU 时间，同时增加首 token 延迟，单组电池对照未显示节能。数据见 [results.json](results.json)。
+
+## ASCEND 全量精度与基线复现
+
+以研究提交 `41485cb` 重建 0.6B、1.7B 的 128 槽 runner 和 1.7B 的 256 槽 runner，三者与归档二进制逐字节一致。128 槽两款模型各取归档中的 90 条，分别复跑 Nominal 和 Turbo + 9,999 µs。256 槽单独复跑 24 条边界样本的两个档位。合计 408 次，token 序列和停止原因全部匹配。全量评测中的重叠 90 条也分别和两款模型的 Nominal 归档逐条匹配。
+
+全量评测使用 CAiRE/ASCEND 官方 test 划分（修订 `737e9800ae31be9932ba8464c80366559bd28424`）。两款 128 槽 HTP 模型以 Nominal 运行，对照为本地 Hugging Face 模型的 BF16 greedy 解码。双方生成上限均为 64 token，共用参考文本、计分归一化和分段清单。对超过 6.3 秒的 95 条音频作近等长、无重叠分段，共得到 1,410 段，逐字节核对确认分段覆盖了原始 PCM。
+
+| 模型 | 全量 MER | 中文 CER（685 条） | 英文 WER（257 条） | 混说 MER（373 条） |
+| --- | ---: | ---: | ---: | ---: |
+| 0.6B | 12.05% → 12.57% | 8.07% → 8.40% | 22.18% → 22.49% | 13.14% → 13.86% |
+| 1.7B | 11.40% → 11.18% | 7.28% → 7.42% | 21.48% → 21.48% | 12.62% → 12.04% |
+
+表中箭头从 BF16 指向 HTP。全量 MER 按全部参考计分单位汇总。0.6B 全量 MER 增幅为 0.517 个百分点，略高于 0.5 个百分点的研究目标。1.7B 的 BF16 样本 `00361` 有一段达到 64 token 上限，正式结果保留该样本。其余 1,314 条音频均在双方正常结束，HTP 的全量 MER 高 0.009 个百分点。
+
+用原计分器重新核对 0.6B 的全部 1,315 条、1,410 段。BF16 和 HTP 分别为 1,400 和 1,460 处编辑，共 11,614 个参考计分单位。0.5 个百分点最多容许净增 58 处，实际净增 60 处。按一条录音各段最早发生分歧的位置分组，正文标记前 48 条、正文首位 55 条、后续 508 条，分别净增 16、15、29 处编辑。另有 704 条所有段的 token 完全相同，计分文本也相同。该分组定位首次分歧的位置，后续编辑可能受同一条录音的多处变化影响。重算入口为 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen06-ascend-first-difference.py <archive> <score_ascend.py> <output>`，逐条结果为 `ascend-06-first-difference.json`。AgentIO 请求 `c8e98f52-527e-4d36-963f-5fde892a6f8d` 独立复核精确门槛和分层口径。
+
+从正文前分歧组选择 8 条诊断录音，在 Debian 用相同 BF16 checkpoint 重放。逐条跑自由 greedy、强制原 BF16 语言 token 和只强制真机语言 token 三组。前两组均逐 token 复现冻结 BF16 的 7 条进入比较。仅替换语言 token 后，`00989` 完整复现 HTP token 和 EOS；`00226` 的编辑数同样从 6 到 12，后续序列仍不同；`00025` 从 9 到 2，HTP 为 1；`00553` 从 5 到 7，HTP 为 0；另三条分数未动。七条均以 EOS 完成。`00199` 的 Debian 自由 greedy 在索引 23 与冻结 BF16 不同，保留回执并排除该条的干预比较。结果说明语言 token 足以复现个别反例，也存在必须追踪正文生成的反例。全量计分口径和门槛保持原样。复现入口为 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen06-language-token-control.py <staged-cases-dir> <checkpoint>`，输入清单和 8 条 WAV 存在 Debian 的 `qwen06-language-token-control-Wh39hi53/`，逐条回执为 `ascend-06-language-token-control.json`。
+
+正文分歧另选 12 条单段诊断录音。在中文、英文、混说各自的正文首位和后续分歧组，各取编辑数改善最大及恶化最大的一条。Debian 用原 0.6B checkpoint 自由生成，10 条逐 token 复现冻结 BF16；`00159` 和 `00297` 的自由对照不同，留档并排除干预比较。对其余 10 条只在共享前缀后的首个不同位置换入 HTP token，再恢复 BF16 greedy。10 条均 EOS，7 条完整复现 HTP token，9 条复现 HTP 的编辑数。强制前两路在同一前缀的分数完全一致，HTP token 在 BF16 全词表排第 2 的有 9 条、第 3 的有 1 条。结果为诊断选样，不能估算全量收益。命令用 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen06-body-token-control.py prepare <archive> <cases-dir>` 后，在 Debian 用同脚本 `replay <cases-dir> <checkpoint>`；三线程，运行中主机最少有 21,257,828 KiB 可用内存。清单、逐条分数和运行日志在 `qwen06-body-token-control-20261202/`。AgentIO 请求 `2e74b96b-1229-4f81-83ee-4b389c22e479` 复核了计分、分层和诊断限制。
+
+在 onyx 用提交 `41485cb` 的冻结 0.6B/128 runner 加只读打分探针，复跑上述四条，每条完整匹配冻结 HTP token 和 EOS。`00158`、`00486` 的两路候选都进入原生重排，HTP 的获胜候选分数更高。`00869` 的 BF16 候选未进入，但将它计入同一 HTP 重排口径时仍比原获胜候选低。`00108` 的 BF16 候选 71791 未进入，所属 tile 提供的是 68049；在实际 HTP hidden 上，71791 的重排分数 36.8522，高于原获胜 token 24765 的 35.4154。保持同一图和重排规则，仅在索引 3 将 71791 加入候选，其后自由解码，最终 **19/19 token 和 EOS 与冻结 BF16 一致**，这一录音的编辑数从 2 恢复到 0。这个干预使用已知答案定位候选筛选损失；正式全量 MER 不变。复现用 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen06-ar1-head-pair.py instrument <冻结 candidate06.cc> <探针.cc>`，按原 128 槽 NDK 参数构建后用该脚本 `run <runner> <cases-dir> <output> <id>`，加 `--add-candidate` 执行单点干预。回执在 `qwen06-ar1-head-pair-20261202-012726/` 和 `qwen06-ar1-head-add-20261202-012835/`。
+
+用非 ASCEND 的项目录音 `zh-short-alt.wav` 冻结的八个 Head 输入做离线对照。按 tile 流式计算 CPU Top2，再与设备归档的候选取并集，沿用原逐项重排。152 个原生 tile 首选中 150 个与 CPU 首选相同，152 个均在 CPU 前二；并入候选前后均 8/8 正确，未改变最终选择。这批中文输入只作对照，不能推断 `00108` 的 71791 是 HTP tile 的第二名，仍需独立混说和英文样本及实际 HTP Top2 召回证据。复现用 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen06-head-cpu-top2.py <pocketvoice-qwen3-htp-research-20261130> <output>`，回执为 `qwen06-head-cpu-top2-development-20261202.json`。AgentIO 请求 `f79d6e3e-0dff-4ec7-8aee-814bc293aa04` 复核了候选干预和原生 Head 资产。
+
+固定 0.6B/128 的音频、W8 Decoder、Nominal 档和原重排，仅换归档的 W16 Head。中文、英文和混说共六条，指定位的 1,024 个输入浮点值逐项相同，两臂 **77/77 token 与 6/6 EOS 一致**，逐条编辑数均不变，总计 15。两张图的 hidden 输入编码一致，输出 score 编码不同，候选以各图的整数位置读取，重排仍使用同一份浮点 hidden、FP16 embedding 和 FP32 norm。`00108` 两张图都在目标 tile 选出 68049，最终都选 24765；W16 图包 313,810,944 B，原 W8 为 158,232,576 B。这个对照只覆盖六条诊断样本，当前默认路径保留 W8。AgentIO 请求 `8c0dda84-9f89-432b-839d-19021a074145` 复核了图口和旧的 13 条试验，旧试验更换的是 Decoder，沿用同一个 W8 Head。
+
+另对六个真机 hidden，固定实际重排权重，在对应 tile 流式计算完整候选分数，分别用浮点 hidden 和按两张 Head 的同一 U16 输入编码量化再反量化后的 hidden。两种入口下六行均无裁剪，tile 前二均一致。`00108` 的 CPU 同 tile 顺序均为 71791、68049，分差分别为 +10.66457 和 +10.66421。该反例无法由 Head 输入的量化重编码单独复现，实际 QAIRT 图的内部激活、投影和候选筛选仍待拆开对拍。两张原图都只输出 tile 首位，本轮未测 HTP Top2。复现用 Head 探针的 `--head-context <W16 Context>`，再用 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen06-head-ab-report.py` 核对逐值 hidden 和计分，用 `pocketvoice-qwen06-head-input-encoding.py` 重算入口干预。原始 run、计分和入口回执在 `qwen06-head-w8-w16-20261202-013511/`。
+
+流式读取冻结 ONNX，原 RMSNorm 权重与部署 FP32 norm 逐项一致，19 个投影矩阵转 FP16 后 **155,582,464/155,582,464** 个权重与部署 embedding 一致。以同一真机 hidden 在原 ONNX 权重上执行 RMSNorm 与目标投影，`00108` 的 71791、68049 分别为 36.85218、26.18762。随后用冻结 W8 DLC 的实际 RMSNorm 权重、输入、内部编码与逐输出通道权重重放 `00108` 和对照 `00869`。38/38 个 tile 首选与真机一致，输出 score 码最多差 4。对 `00108` 的 tile 8，投影量化前两项分别为 36.84299、26.18084，量化后恰有这两项同时达到 U16 上限 65,535，首索引 68049 胜出。按 tile 汇总的原生输出码与模拟均为 48,757。只把该 tile 的内部投影范围放宽至两倍，离线首选恢复为 71791；`00869` 未在该 tile 饱和。原始日志及 `dlc-range-control.json` 位于 `qwen06-head-raw-20261202-014043/`。复现用 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen06-head-onnx-audit.py` 与 `pocketvoice-qwen06-head-dlc-range.py`。AgentIO 请求 `24f1c117-eaeb-4e6f-b1f8-212a5cec094f` 复核了真实图的 RMSNorm、投影、归约和读取方法。
+
+Debian 从冻结 W8 DLC 重编控制图，另用同一 DLC 仅加倍 tile 8 的投影输出、reshape 和局部 ReduceMax 三个张量的 U16 步长，零点不变。重开 DLC 核对静态权重、图连接及其余张量编码全部一致；两张 v73 Context 的公开输入输出 ABI 一致。EasyTier 真机上，控制图在两条录音的探针位均逐项复现原部署的 1,024 个 hidden、19 个 tile 位置及 19 个 score 码。放宽版的两条输入 hidden 仍逐项相同，只有 tile 8 输出变化。`00108` 的 tile 8 从 68049／26.0941 变为 71791／36.8444，未注入 token，整句自由解码 **19/19 token 和 EOS 与 BF16 一致**，编辑数 2→0。`00869` 的 tile 8 只差一个分数码，17/17 token 和 EOS 与原生一致。两图均为 158,232,576 B。复现用 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen06-head-dlc-widen.py <原 DLC> <输出 DLC>`，按原图的 layer0_ar1、v73、SoC 85、O=2 生成 Context，用 Head 探针分别传 `--head-context <重编控制或放宽 Context>`。编译、真机和逐值验收见上段目录的 `range-device-20261202-014447/`。这是单点诊断，正式精度仍沿用冻结基线。另用八行项目中文录音的原生归档做离线负对照，模拟复现 152/152 个原生 tile 首选，逐 tile 加倍步长未改变任何首选，见 `dlc-validation-range-control.json`。
+
+无标签版本让每个 tile 的投影输出覆盖其原有区间与冻结 `tile_scores` 公共区间的并集。取能覆盖两端的最细 U16 网格，按 FP32 向上补足覆盖。定标只读取冻结图的编码，未用录音或参考文本选范围。Debian 再序列化时只改变 19 个 tile 各三个内部张量的编码，公开 ABI、拓扑、静态权重和其他编码均通过核对。八行项目留出的离线模拟中，触到内部上限的 tile 数从 9 降为 0，152 个 tile 首选全部保持一致。真机固定张量回放中，原版的 152 个位置和分数全部复现旧归档；无标签版本保持 152/152 个位置，118/152 个输出分数逐值相同。
+
+非 ASCEND test 的 `zh-short-alt`、SenseVoice 英文样例、Paraformer 中英混样例使用同一录音切片做自由解码，长于 6.3 秒的两条取前 100,800 帧，分析清单记录源文件和帧数。真机两臂三个独立样例共 **53/53 token 与 3/3 EOS** 一致，中文首尾重复一致，另两条颠倒运行顺序。Debian 同 checkpoint 的 BF16 重放用同一 PCM，中文和混说完整 token 一致，英语有 token 差异，两张 HTP 图在该例输出相同。该小样本用于稳定性回归。AgentIO 请求 `633b70d7-0272-4c2d-b499-bb1cc2d28646` 复核无标签规则和样本来源。复现向 DLC 工具传 `--cover-final-score`，按原 v73 配置生成 Context，再用 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen06-head-cover-device.py` 回放。记录见 `qwen06-head-raw-20261202-014043/score-cover-20261202/`。
+
+规则和 Context 冻结后，用同一真机图重跑两个已知诊断点。`00108` 的 tile 8 真机提名 71791，自由解码 19/19 token 和 EOS 与冻结 BF16 一致。`00869` 保留 17/17 HTP token 和 EOS。没有向图或生成过程注入参考 token。日志在 `score-cover-20261202/device-known/`。该 Context 具备固定资产和独立短测回执，全量 1,315 条需要用原分段、评分和温度约束单独复测。
+
+正式复测入口为 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen06-head-cover-ascend.py <冻结 covered.bin> <证据目录> --batches <本次批数>`。沿用冻结的原生 0.6B/128 runner，在手机的临时 bundle 只换 `head.bin`，其余文件链接回已核验的冻结 bundle。按官方清单顺序每批八条原录音，逐段核对本机与手机 WAV，复用原分段、Nominal、生成预算及 scorer。每批验证退出、实际 WAV 次序、连续 token 索引、停因和原始日志后原子提交；续跑重新对账 raw 与 checkpoint，再继续下一个批次。证据目录固定为 `ascend-htp-06-head-cover-formal/`，`run.json` 固定图、设备资产清单、ASCEND manifest、原 HTP 和 BF16。进度分数只覆盖已提交的同一批录音；完整提交 1,315 条及 1,410 段后才给出 ≤0.5 个百分点判定。原设定要求电池低于 39.5 °C、系统热状态低于 2、可用内存至少 3,600,000 KiB。
+
+`--check-tokenizer` 已用冻结原 HTP 首批的八个原始分段日志复原 token、停因、转写和断点，另验证异 run 标识的断点会被拒绝。这个检查在本机和 Debian 完成，未写入正式分数目录。AgentIO 请求 `fcf5f44a-2246-42f6-a521-6e82ae77d4cc` 独立复核了全量分母、分段、终止条件和资产绑定。
+
+两次早期启动在上传后因电池温度超过启动门槛退出，临时 bundle 已清理。降温后，首轮已提交 32/1,315 条录音和 32/1,410 段，均以 EOS 结束。按共同的 161 个参考单位，覆盖版 Head 与原版均有 36 处编辑，BF16 有 46 处。8 段 token 不同，其中 `00006` 与 `00012` 的原始文本不同，32 条录音的归一化计分单位序列全部相同。续跑从 `batch-0004` 开始，累计结果见 `ascend-htp-06-head-cover-formal/progress.json`。全量分母为 11,614 个参考单位，覆盖版相对 BF16 最多可净增 58 处编辑。AgentIO 请求 `f3b7740b-b3b0-4be0-b1b1-48f23427ed87` 复核了资产绑定、原始日志与连续批次。
+
+断点审计参数 `--report-only --verify-checkpoint-text` 只读真机日志和本地断点，无须连接手机。它核对 WAV、token 与停因，再用冻结 tokenizer 重解码断点，验证 EOS 和 64-token 上限后重新出分。首轮四个断点的副本复现了 32/32 EOS 和原始分数。另一个副本篡改缓存文本，审计在出分前明确拒绝。两份记录位于 `ascend-cover-audit-control-20261202-023643/` 和 `ascend-cover-audit-negative-20261202-025320/`。
+
+`00361` 的 BF16 首段在相同的 64-token 预算中重复生成 `358,11`（“ I,”），HTP 首段正常结束，第二段两端逐 token 相同。该录音共 30 个参考计分单位，BF16 和 HTP 分别有 29 和 3 处编辑。全量 1.7B 的 HTP−BF16 为 −0.215 个百分点，由此保留上段双 EOS 子集作为敏感性对照。
+
+复现实验的本地记录包括 `ascend-test/manifest.json`、逐条 token 与阶段日志、`ascend-paired-summary.json`、`reproduction-summary.json` 和 `phone-asset-sha256.json`。全量精度结果采用相同分段协议，可据此比较 HTP 和 BF16。
+
+## 逐块计时与 AR4 探针
+
+开启逐块计时后，用两款 128 槽 runner 和 1.7B 256 槽 runner 复跑 52 次。token 和停止原因全部匹配归档，逐块耗时之和与原有阶段计时一致。七个 Decoder 块耗时接近，历史快速档中 Decoder 图执行约占热整句耗时的 70%。
+
+0.6B 128 槽 AR4 探针使用七块 Decoder 和四行 LM Head，从独立 AR1 状态拷贝有效 KV，并回放已知正确的 AR1 token。中文、英文、混说各一条，12 轮共验证 44 个 token，全部匹配，包含 3 个 EOS。含 KV 快照拷贝的探针平均耗时为 12.77 ms/验证 token。同样本独立 AR1 解码为 34.37 ms/token。
+
+该结果支持扩大 AR4 对拍。真实 Draft 接受率、拒绝回退和热稳态下的整句加速仍待验证。探针逐轮耗时和逐 token 对照保存在 `oracle-ar4-summary.json`，汇总指标见 `oracle-ar4-metrics.json`。
+
+### AR2 / AR4 / AR8 扩样对拍
+
+使用同一组 90 条归档 ASCEND 音频和固定 0.6B 128 槽 AR1 token 带。每档包含七块 Decoder 和对应宽度的批量 Head。每条首轮注入首 token 与次 token 拒绝各一次，检查纠正 token、从已接受前缀续跑和从 AR1 快照重试。AR1 单独运行的同样本均值为 35.06 ms/token。
+
+| 规格 | token 匹配 | 涉及 EOS 的差异 | 注入拒绝用例通过 | 探针 ms/候选 token |
+| --- | ---: | ---: | ---: | ---: |
+| AR2 | 1,146 / 1,168 | 6 | 180 / 180 | 21.21 |
+| AR4 | 1,143 / 1,168 | 9 | 180 / 180 | 11.54 |
+| AR8 | 1,145 / 1,168 | 6 | 176 / 180 | 8.06 |
+| AR4 + AR1 编码覆盖 | 1,099 / 1,168 | 10 | 124 / 180 | 11.87 |
+
+另选 10 条实际耗尽 128 槽的音频，AR2、AR4、AR8 均为 95/95 token 匹配，且各通过 20/20 个注入拒绝用例。AR4 编码覆盖版的容量组为 86/95，拒绝用例通过 7/20。
+
+将原 90 条的三种宽度按 WAV 和 AR1 token 索引对齐。1,168 个位置中，有 33 个至少一档出错，13 个只错一档，3 个错两档，17 个三档都错。三档都错的 17 个位置中，有 16 个选中同一个错误 token。已冻结的三档图即使全票一致也无法提供严格判据。复现用 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen06-cross-width-agreement.py <归档> <回执>`，回执为 `qwen06-cross-width-agreement-20261202.json`。AgentIO 请求 `10b4d435-a104-4fd5-b05c-b96b5455c267` 独立重算。
+
+0.6B 的原生 AR1 与 AR2、AR4、AR8 Head 另做 DLC 静态核对。每档的 RMSNorm epsilon、静态权重和偏置、输入输出编码相同。19 组投影共 155,582,464 个权重码，每档全部与原生相同；投影权重编码和投影输出编码均 19/19 相同。这个结果支持用同一 hidden 做跨宽度隔离实验。复现用 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen06-head-width-dlcs.py <AR1 DLC> <AR2 DLC> <AR4 DLC> <AR8 DLC> <回执>`，回执为 `followup-20261201-123202/qwen06-head-width-dlc-audit-20261202.json`。
+
+真机以 8 个项目留出 hidden 和 6 个 ASCEND 已捕获原生 hidden 对照。各图的输入和 score 编码相同，14 行先走独立 AR1；六个 ASCEND 原生重排赢家也与原请求一致。再用异质批次轮转，让每个输入遍历各档所有物理 lane。AR2、AR4、AR8 分别 **28/28、56/56、112/112** 个重排赢家与原生一致，所有 **3,724 个 tile 候选位置和 3,724 个 U16 score 码**均逐项一致。这个对照覆盖固定 hidden 的 Head 路径，批量 Decoder 与跨轮 KV 提交仍有独立误接受。复现用 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen06-head-width-device.py <输出目录>`，真机原始码与清单位于 `followup-20261201-123202/qwen06-head-width-fixed-20261202-022044/`。
+
+另选三档共同错词中最早的两条，`00287` 和 `01082` 的零基索引 4。每窗只从相应位置的原生 AR1 历史拷贝有效前缀，七块批量输出随后分别进原生和批量 Head。三档都复现旧窗口的 436→14945、43744→13，两个 Head 对每个批量 hidden 均给同一结果。再把目标移到窗口首行，拷入此时最新的原生前缀，并与只启用目标一行对照。两种位置控制对各自宽度的首末块误差相同，`00287` 三档仍选 14945，`01082` 的 AR2 仍选 13、AR4 和 AR8 改选 11。18 个位置对照均与原生目标不同。输入 embedding 逐元素相同，旧窗口的 `00287` 首块相对 L2 为 11.00–11.98%、末块为 16.03–16.07%，`01082` 分别为 4.11–4.41%、4.55–4.88%。该实验表明这些差异在纯原生前缀、没有更早批量行时仍可出现。AgentIO 请求 `4605d47a-4cf6-413e-be88-8d001f875ecc` 核对首个错词、窗口索引和快照起点。复现用 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen06-cross-width-decoder-source.py` 生成源码，分别定义 `PV_ORACLE_WIDTH=2/4/8` 构建，再运行 `pocketvoice-qwen06-cross-width-decoder-device.py`。逐块日志在 `followup-20261201-123202/qwen06-cross-width-decoder-20261202-022510/`。
+
+固定 AR4 单活跃行和同一原生历史，对每条分别只将一个块的当前输入替换为对应的原生中间值，再由剩余批量图继续计算。每次重新拷贝相同原生前缀，未替换的控制在干预前后完整复现七块 hidden 与赢家。`00287` 只有替换块 6（从零计数）的输入才得到 436。块 5 即使接收原生输入，输出相对 L2 仍为 16.45%；块 6 接收原生输入时为 3.15%。`01082` 替换块 5 或 6 的输入均得到 43744，其余位置仍选错。两种 Head 对所有干预的赢家一致。尾块入口是两条录音共同有效的干预点；这组用的是完整原生中间值，尚需验证实际混合路径只改变一个块的效果。复现先生成跨宽度源码，再运行 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen06-width-boundary-source.py`，用 `PV_ORACLE_WIDTH=4` 构建 `verifier-boundary-4`，回放入口加 `--width 4 --boundaries`。两条原始日志及 14 次干预结果见 `followup-20261201-123202/qwen06-ar4-isolated-boundary-20261202-022644/`。
+
+AR8 的四个续跑差异出现在两条音频。对包含这两条的 27 条音频做 54 次诊断，清空 causal mask 屏蔽的尾部 KV 后，54 次续跑输出都与保留该尾部时一致；其中 4 次仍与原窗口不同。结果把差异缩小到重新分窗、已提交 KV 的数值路径或批量 Head，仍需拆开对拍。
+
+AR4 原始图中有 32/56 个历史 KV 输入编码与 AR1 不同。编码覆盖后，全部历史 KV 输入与 AR1 对齐。部分新 KV 输出仍采用 QAIRT 生成的编码，覆盖版的匹配和回退结果均退化。这轮三档均未通过严格 AR1 对拍，随后分开排查 KV、Head 和 1.7B 的批量图。
+
+探针耗时含快照拷贝和 Head 重排，使用 oracle 候选，独立 AR1 为另一次运行。实际加速需要计入真实候选生成、拒绝、纠错及回退，并配对测整句 P50/P95。实验源、导出配置和逐轮记录保存在本地研究构建与 AgentIO 实验目录。汇总文件为 `m2-verifier-comparison.json`。
+
+在原多行窗口和单活跃行上，用批量图实际产生的 hidden 调用选中的原生块。每次从对应 AR1 前缀开始，原生替换在窗口内按行写入 K/V，结束后逐码还原。每个单块核对 1,048,576 个 U16 码，双块核对 2,097,152 个。干预前后的未替换路径在八个边界和输出均一致；两个 Head 在所有干预上选同一个 token。对 `00287`，两种窗口的原批量赢家均为 14945，第 5 块或第 5+6 块切回原生都会恢复 436，单独替换第 6 块仍为 14945。对 `01082`，原多行窗口仍为 13，单活跃行仍为 11，三种替换均未恢复 43744。实验只在当前窗口回放，尚未验证连续提交。复现先生成跨宽度源码，再运行 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen06-width-swap-source.py`，用 `PV_ORACLE_WIDTH=4` 构建 `verifier-swap-4`，调用回放入口并传 `--width 4 --swaps`。原始结果见 `followup-20261201-123202/qwen06-ar4-mixed-native-block-20261202-023011/`，AgentIO 复核请求为 `f3b7740b-b3b0-4be0-b1b1-48f23427ed87`。
+
+`01082` 的单活跃行补做了写入目标槽之前的替换。每臂重新拷贝原生有效前缀，并把批量历史被遮罩的尾部归零。归零前后及干预后的三个控制在八个边界和赢家上均一致。单独替换块 0、1、3 或 4 仍选 11，单独替换块 2 改选 13；同时替换块 0 至 4 时，两种 Head 均恢复 43744。七块全用原生时，八个 hidden 边界与随后执行的真实 AR1 逐值一致，两个 Head 也选 43744。组合替换分别逐码还原 5,242,880 和 7,340,032 个原生历史码。这把该例的有效干预定位到前五块的组合，最小组合和跨样本效果仍待验证。复现以 `verifier-width-swap.cc` 为输入运行 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen06-width-early-swap-source.py`，按同一 NDK 参数构建 `verifier-early-swap-4`，调用回放入口并传 `--width 4 --wav 01082 --early-swaps`。记录见 `followup-20261201-123202/qwen06-ar4-early-native-block-20261202-023441/`。
+
+### AR4 Decoder 与 Head 交叉对拍
+
+沿用 0.6B / 128 槽的 90 条归档音频，按相同 token 位置比较 1,168 行隐藏状态。AR1 Decoder 的输出交给四行 Head 后全部匹配。AR4 Decoder 的输出分别交给原 AR1 Head 与四行 Head，两种 Head 得到的 token 逐项相同，并复现了原始 AR4 的全部 25 个差异。整套编码覆盖版同样复现 69 个差异。这两组对照将本批样本的差异定位到 Decoder / KV 路径。
+
+| AR4 Decoder 变体 | 首块输出相对 L2 中位数 | 末块输出相对 L2 中位数 | token 差异 |
+| --- | ---: | ---: | ---: |
+| 原始 AR4 | 4.34% | 5.90% | 25 / 1,168 |
+| 仅首块对齐历史 KV 输入（8/8） | 4.33% | 5.98% | 22 / 1,168 |
+| 仅替换为边界编码覆盖版首块 | 33.54% | 11.07% | 59 / 1,168 |
+| 整套边界编码覆盖版 | 33.54% | 11.85% | 69 / 1,168 |
+
+边界编码覆盖版请求使用 AR1 的外部张量编码，部分新 KV 输出仍由 QAIRT 定标。只替换首块已复现大部分回归，只对齐历史 KV 输入的小幅改善仍未达到逐 token 一致。后续排查集中在首块内的激活量化，以及同批早期行进入晚期行注意力时的 KV 数值路径。独立 AR1 仍用于输出基准。
+
+本地证据包括 `ar4-decoder-head-crosscheck.json`、`ar4-block-crosscheck.json`、`ar4-first-block-ablation.json` 和逐轮日志。
+
+### 首块单行、打包与历史 KV 分离
+
+对同一 90 条、1,168 个 token 使用原始 0.6B / 128 槽 AR4 图。每个窗口都以对应的 AR1 历史快照为起点。诊断只替换第一块的输出，后六块和批量 Head 保持相同。先用未经替换的对照复现了原有 25 个 token 差异。
+
+| 第一块执行方式 | 相对 AR1 首块的 L2 中位数 | 整链 token 差异 | 涉及 EOS 的差异 |
+| --- | ---: | ---: | ---: |
+| AR4 单次打包 | 4.34% | 25 / 1,168 | 9 |
+| 逐行从对应 AR1 历史快照调用 AR4 | 4.21% | 16 / 1,168 | 3 |
+| 从窗口起点逐行调用 AR4 并提交其自身 KV | 4.29% | 20 / 1,168 | 6 |
+| 直接使用 AR1 首块输出 | 0% | 24 / 1,168 | 7 |
+
+326 个窗口首行在三种 AR4 路径间逐值一致，和 AR1 的首块差异中位数为 3.53%。窗口后续行中，原始打包与逐行刷新 AR1 历史的首块差异中位数约 1.18%–1.52%。逐行刷新 AR1 历史能减少部分整链差异，剩余差异涉及更多 Decoder 块的量化执行。
+
+从有差异的样本中另取 3 条做 21 行 CPU FP32 对照。首块打包和逐行提交的最大相对 L2 为 `2.01e-6`。在同批 FP32 输入上单独模拟 AR1 与 AR4 的外部张量量化和反量化，首块输出差异中位数为 0.10%。该模拟使用 FP32 内部算子和历史状态，用于筛选原因。真机的历史状态、内部权重和激活量化仍需单独对照。下一步优先在首块的 Attention、MLP 和各层输出插入张量采样，随后用同一套方法定位后六块的贡献。
+
+本地证据见 `ar4-first-block-kv-crosscheck.json`、`ar4-first-block-float-control.json` 和 `ar4-first-block-io-control.json`。
+
+在同批真实校准、21 个留出位置上，AR1 与 AR4 第一层 input RMSNorm 输出逐元素相同，经过 attention 后相对 L2 中位数为 5.52%，首层残差与首块的输出分别为 5.63% 和 4.45%。导出探针与原图的块输出分别在两种规格上逐元素一致。QAIRT 对全量跨规格 activation encodings 覆盖在第一层 MatMul 拒绝编图（3110）。进一步一次导出八个 attention 内部张量时，两档 q/k/v 投影相同，但对原首块末输出的扰动中位数分别为 5.22% 和 5.88%，因此内部差值只描述诊断图。该图的 mask 屏蔽位置概率和为 0，误差从 QK 和 softmax 放大。单独暴露 QK 或 softmax 也使两档末输出改变，因此这两种探针均不能作为原图内部算子的直接对拍。实测记录为 `matched-tap-comparison.json` 和 `sublayer-tap-comparison.json`。
+
+## 原开发路线进度
+
+本节对应《PocketVoice 移动端 HTP 推理引擎开发路线》v1.0。目标平台是 SM8735 / HTP v73，优先验证单用户短句的延迟、精度和能耗。当前研究和 APK 集成分别在独立分支推进。
+
+| 里程碑 | 已有证据 | 仍待完成 |
+| --- | --- | --- |
+| M0 · 可复现基线 | 固定提交、runner、QAIRT 与模型资产指纹。完成 ASCEND 1,315 条的 HTP/BF16 配对和 256 槽独立复跑。0.6B 和 1.7B 的资源补录各覆盖 1,410 段，全部匹配冻结 token 和终止原因。 | 已补录 DSP 堆的加载前与释放后用量，推理峰值仍缺测。 |
+| M1 · Host、KV、图与功耗 | 已有量化 IO、KV seed、性能投票和跨图查表实验。新增逐块计时并通过 52 次 token/EOS 对拍。 | 按下表逐项验证数值一致性、尾延迟和功耗。 |
+| M2 · 多 token 验证 | 两款模型、128 和 256 槽都已完成 AR2、AR4、AR8 整链诊断，均找到差异。首块共享权重通过同规格一致性；真实容量夹具已核验取消和截止后的 KV 回滚。1.7B AR4/256 从原生历史重建的拒绝回退已在真错词注入和容量夹具上通过逐 token 与终止原因对拍。 | 1.7B 的批量 Head 与混合 Decoder 均有独立误接受反例。仅遇拒绝时回退无法覆盖误接受；严格批量 verifier 尚未通过。AR2/256 尾块完整轨迹仍超出原浮点容差。 |
+| M3 · Draft | S0 固定前缀在 1,410 个 ASCEND 分段上平均匹配 84.35% / 84.30% 的候选 token。段内 1–3 gram 候选最长可匹配的总 token 每模型不超过 82。S1 的 SenseVoice INT8 连续前缀匹配 27.92%（0.6B）/ 29.11%（1.7B），平均匹配 1.60 / 1.67 个 token。真机 1.7B / 256 槽并行草稿 24/24 次最终一致，8 组正式配对的 P50 慢 9.0%。 | S0 快速路径存在后续文本和 EOS 漂移。S1 在 0.6B 的离线候选真机回放解码慢 12.2%，在 1.7B 的实时测试中也未达到收益门槛。保留原生路径。DFlash、DSpark、MTP 和 EAGLE-3 待严格 verifier 及净收益门槛通过。 |
+| M4 · GLM-ASR / 引擎复用 | GLM 复用 QNN Runtime、Context、共享 I/O、量化转码和 greedy 判定，独立实现音频、prompt、词表、EOS 及 KV 接线。已冻结原生与三档验证图清单。中文、英文和混合语音 3/3 与 BF16 逐 token 和终止原因一致，真实耳语 3/4、数字衰减 3/6、粤语 3/6。 | AR2/4/8 在首批各匹配 40/40 token 与 3/3 EOS。六条跨宽度回放的 11 个错误候选均纠正，最终 101/101。13 条独立原音的 SenseVoice 草稿中，AR4 和 AR8 各只有 1 条整批前缀命中。真实 Draft 的端到端净收益仍未验证。分层结果见 [GLM runner](../glm-asr/README.md)。 |
+| M5 · APK 集成 | `b3a4cd6` 引入匹配 SM8735 的 QAIRT 打包。`44a1ca2` 实现 AR1 bundle 发现和 native 后端入口。同版隔离 Debug 通过边界短测、同连接取消恢复、解锁后同 PID 首条识别和 STOP。放电配对 48/48 文本一致，启用 RPC 延迟和轮询组合时 P50 降低 17.5%，整机每音频秒耗电增加 6.4%。 | 带 APK 指纹的长测返回 49/49 后由 HyperOS 停止，最后一次成功在第 1,298.5 秒。历史 68/68 长测无法绑定本版 APK。锁屏期间请求超时，真机未出现自然热降档。Release 尚未签名或安装验收。 |
+
+### M0 原始记录复核
+
+用 `export_baseline_timings.py <archive> <requests.jsonl> <summary.json>` 从 `ascend-htp-06` 和 `ascend-htp-17` 分别重建 1,315 条、1,410 个请求。每行通过 WAV、完整 token 序列、终止原因和阶段计时与原始批次日志配对。0.6B / 1.7B 的首 token P50 为 123.21 / 153.47 ms，热整段 P50 为 572.20 / 864.90 ms。结果在 `$EVIDENCE/pocketvoice-htp-m0-rerun-20261130/baseline-timings-{06,17}.{jsonl,json}`。历史日志没有逐请求的图调用次数、CPU、PSS/RSS、DSP 内存或温度，输出将缺项保留为空值。
+
+补录使用 `$EXPERIMENT_SCRIPTS/pocketvoice-agentio-ascend-resource-rerun.py`，每批最多 16 条音频，通过 EasyTier 回放。两模型各完成 1,315 条、1,410 段，所有 token 和终止原因与原始 HTP 基线匹配。所有请求有邻近电池温度和系统热状态，0.6B / 1.7B 的最大采样时间差为 1,326 / 1,251 ms。
+
+| 模型 | 用户态 CPU P50 | 内核态 CPU P50 | 进程峰值 RSS | 观察到的电池温度 |
+| --- | ---: | ---: | ---: | ---: |
+| 0.6B | 54.21 ms | 29.38 ms | 360,616 KiB | 31.4–39.6 °C |
+| 1.7B | 46.39 ms | 29.41 ms | 616,988 KiB | 34.5–39.8 °C |
+
+`merge_baseline_resources.py` 输出的完整 `resource-{06,17}.jsonl` 与汇总 JSON 位于 `$EVIDENCE/pocketvoice-htp-m0-rerun-20261130/followup-20261201-123202/`。断线后的两批从手机端完成标记和原始日志恢复，补录期间另清理了三项早先断线遗留的采样进程。热整段性能采用原始计时，功耗采用独立放电实验。
+
+已归档整机放电窗口按批次音频总时长计算能耗，包含批次间隙。0.6B 四对的 Nominal / Turbo 中位数为 1.263 / 0.820 J/音频秒，配对比中位数 0.742。1.7B 五对为 1.522 / 1.322 J/音频秒，配对比中位数 1.016。口径及逐批数值在同一目录的 `battery-joules-per-audio-second.json`。
+
+同机另跑两条隔离 I/O 诊断。原始 0.6B / 1.7B 所请求的 FastRPC 共享张量峰值为 39,535,952 / 41,644,624 B。两次分别注册 302 个缓冲区并全部成功注销，最终计数归零，输出与冻结 AR1 一致。系统的 DMA-BUF 目录对 ADB shell 拒绝读取，FastRPC tracefs 当前关闭。内部 DSP 分配字节仍无观测。回执在 `followup-20261201-123202/shared-io/summary.json` 和同级 `dsp-observability.txt`。
+
+另以 QAIRT HTP 的 `DSP_MEMORY_PROFILING_ENABLED` 配置对两款 128 槽冻结图各跑一次。两次均重新匹配完整 token 和终止原因，十个 Context 全部释放成功。两档各报告首个 Context 加载前 735,002 B、最后一个 Context 释放后 758,630 B。该 SDK 事件覆盖加载前和释放后，运行中堆峰值仍缺测。回执在 `followup-20261201-123202/dsp-heap-profile/`。
+
+复核 QAIRT 2.52.1 的 `include/QNN/HTP/QnnHtpProfile.h`。公开事件 2009–2016 属于 `QnnGraph_finalize` 的编译估算，包含输入和中间填充、溢出及输出等字节项。它们适用于编译方案比较。FastRPC 的文件映射大小与编译估算均未计入逐请求实测 DDR 流量，实机归因值仍缺测。
+
+在 onyx 追加只读进程资源采样。两款冻结 runner 各复跑同一段 0.64 秒音频两次，4/4 完整 token 和终止原因一致。用 `/proc/<pid>/fdinfo` 的 inode 去重，0.6B 的 5 个样本与 1.7B 的 7 个样本分别观察到最高 1,319,948,288 B 和 2,710,360,064 B 的打开 DMA-BUF，均为 408 个不同 inode。该计数覆盖图包和运行时打开的共享缓冲，私有 DSP 堆和物理留驻量仍缺测。FastRPC 文件名虽带请求进程 PID，文件内部却始终报另一 PID，因此未采用其中的 map 字节。复现入口为 `$EXPERIMENT_SCRIPTS/pocketvoice-fastrpc-resource-run.py`，采样与原始日志在 `followup-20261201-123202/fastrpc-maps-20261201-200704/`。
+
+
+### M1 逐项核对
+
+| 项目 | 当前证据与剩余验证 |
+| --- | --- |
+| H01 · Embedding / Head | runner 有 FP16 表读取和可选 NEON 重排。mmap 与 NEON 各在两模型通过 18/18 次 token + EOS 对拍。mmap 热整句 P50 改善 0.54% / 3.09%，同时增加主缺页（0→599 / 92→681）。64 行缓存与四路 NEON 批量重排各在两模型的 12/12 次请求匹配 token + EOS。缓存命中率约 17.3% / 17.6%。RMS 归一化因子已在候选循环外计算，保留乘法和累计顺序。 |
+| H02 · 量化 IO | 已有快速重编码和跨图 LUT。真机对 311 对编码穷举 20,381,696 个 U16 输入，并核对 20,382,629 个舍入和饱和用例，NEON 与标量全部一致。AR1 的 RoPE 预量化及二值 mask 写入在两模型各 12/12 次匹配 token + EOS。直接复制要求量化编码一致。 |
+| H03 · KV reset / sharing | 冻结 0.6B O3 中 56 个历史 KV 张量仅 11 个 layout/Type/scale/offset 全匹配。隔离 runner 按张量注册，共用张量避免二次写入和复位。两模型各 18/18 次与归档 token + EOS 一致，热整句 P50 改善 5.46% / 6.59%。普通及近容量长短交替、共享状态下的 AR64 错误前缀回退均已核验。0.6B/128 已覆盖近容量下的 AR2/4/8 私有临时 KV 拒绝与原生续跑。 |
+| H04 · 图 / RPC | 七个 Decoder 块已逐块计时。隔离 runner 又单列 KV 更新、CNN / Encoder / AR64 / AR1 / Head 调用数及进程 CPU、RSS 高水位和缺页。标量基线 KV 更新 P50 为 19.33 / 20.83 ms。已启用 QNN BASIC 独立回收三类计时。每模型各 12 次请求，0.6B 的 host RPC / HTP RPC / accelerator 累计 9.446 / 8.051 / 7.905 s，1.7B 为 14.976 / 13.479 / 13.312 s。计时口径相互包含，分别报告。合并图在两模型的 54 / 18 条对照上都出现 token 差异，小样本分层准确率已重算。 |
+| H05 · 功耗 / 生命周期 | runner 有解码期 RPC 轮询控制与释放路径。隔离 APK 预分配 decode mask 和 prefill states/mask，已通过前台长测、取消及注入错误后的轮询复位。放电配对测得轮询降低延迟并增加整机能耗。自然热降档仍待验证。 |
+| H06 · KV 精度 / 槽数 | 128 槽 A8 KV 将四层历史加新 KV 体积减半，hidden 相对 L2 中位数 21.93%，平均执行 13.43 ms（A16 为 12.47 ms）。七块 A16 64 槽真机热整句 P50 降低 18–20%，两轮均只有 9/12 匹配 token 与 EOS，128 槽两轮均为 12/12。默认继续使用 128 槽 A16。64 槽逐条结果存于 `build/pocketvoice-m2/qwen64-bundle/contexts/device-evidence/rows.json`。 |
+
+复核启用 KV 共享的旧真机原始日志。按 4 秒划分长短，每款模型各两次同进程、每次九条。每次有 4 次长→短、3 次短→长、1 次短→短，四次合计 36/36 完整 token 和 EOS 与冻结参考一致。逐条时长、前一条时长、原日志和参考写入 `$EVIDENCE/pocketvoice-ar1-host/20261201-005100/kv-share-length-switch.json`。这组覆盖普通长短切换。
+
+隔离 runner 又加了实际 KV 指针别名检查，用 8.4 秒拼接音频交替短句跑两款模型。两个模式各一进程四条，互换长短顺序，两模型总计 16/16 token 与停止结果一致。短句对冻结参考精确，长句的 124 槽提示加 4 个输出达到 128 槽生成预算，最后一个输出由槽 126 的输入预测，未写入槽 127。1.7B 直接记录 `context_capacity`，0.6B 用实测的 `limit`、64 个请求额和 128−124 的上限确认容量停止。关闭共享时两档均为 0 个别名，开启时分别为 11、14 个。0.6B 的隔离 WAV 读取上限仅为容纳该夹具扩大，正式入口的原 8 秒行为未改。原始日志及容量判定见 `$EVIDENCE/pocketvoice-h03-near-capacity/20261201-190250/`。
+
+另在两款模型、共享开启状态下给现有 AR64 前缀路径注入错误 token。每款分别两次，拒绝前约 286 万个历史端口码变化，恢复后每次完整比较 14,680,064 个码并与干净快照一致，共享端口的重复视图包含在该计数中。重新走原生路径后 4/4 请求保留完整冻结 token 和 EOS。证据见 `$EVIDENCE/pocketvoice-h03-near-capacity/reject-20261201-190533/summary.json`。这次验证覆盖已有 AR64 前缀拒绝路径。
+
+0.6B/128 的 AR2/4/8 联合容量回归先发现研究 runtime 的共享资格缺口。旧实现对同名张量仅比较形状和类型，实际 alias 56/56，开共享后独立 AR1 在首个 token 就偏离冻结基准。修复将共享限制为同 Context 内布局、类型、形状及量化 scale/offset 均兼容的历史 KV，不兼容时独立分配。实际共享数恢复到 11/56。旧失败保留于 `batch-joint-20261201-191034/ar2-share1.log`。
+
+修复后，三种宽度分别开关共享，用同一 124 槽容量夹具和随后短句。AR2 在最后一行各注错一次，AR4 与 AR8 各在末窗的三条有效行逐一注错，共 14/14 拒绝位置及纠正 token 与原生 AR1 一致。每次逐码比较的 14,680,064 个历史端口值保持原样，随后连续原生解码的 12/12 个请求匹配冻结 token 和停止原因。批量图使用私有临时 KV，拒绝后用原生路径续跑。这组未提交批量 KV，也未覆盖取消、超时或另一规格的量化一致性。日志与汇总在 `$EVIDENCE/pocketvoice-h03-near-capacity/batch-joint-20261201-191217/`。
+
+1.7B/256 的 AR4 事务探针使用已修复的共享资格规则，复跑 240 槽提示加 16 个输出的真实容量夹具。关共享时为 0 个别名，开启时观察到 21/56 个 AR1 和 AR64 历史张量共用。末窗确实把 3 行验证 KV 临时写到原生历史。从第一块写完处注入取消，从七块写完处注入超时。共享开启时，这两次在 AR1 历史分别改动 24,555 和 171,887 个码，AR64 的共享视图也分别观察到 9,210 和 64,432 个码改变。四次中断离开事务作用域后，逐码比较的 29,360,128 个历史端口值全部与中断前一致，计数含共享视图。两臂独立 AR1 都复现 16/16 冻结 token 和容量停止。该证据覆盖真实 HTP 批量输出写入后的中断回滚。取消和超时为确定性故障注入，另外保留应用取消及实际时钟超时的验收范围。复现与原始日志在 `$EVIDENCE/pocketvoice-h03-near-capacity/interrupt-20261201-191620/`。
+
+同一容量夹具再用 `steady_clock` 验证提交检查点。真实 AR4 的七块输出临时写入后，探针给检查阶段设置 5 ms 限期。检查点分别在 67.4 / 55.5 ms 观察到过期并回滚，共享关/开各恢复 29,360,128 个历史端口值，随后都走独立 AR1 到 16/16 冻结 token 和容量停止。计时包含完整历史快照对比，用于在提交前触发可复现的过期。宿主机也用原 `TemporaryRows` 和匹配布局的测试缓冲区通过五轮检查，覆盖写前已超时、写后超时回滚及未过期继续三个分支。Android 探针复现入口为 `pocketvoice-build-h03-clock-deadline.py` 和 `pocketvoice-run-h03-commit-interrupt.py --clock`，设备与二进制回执在 `$EVIDENCE/pocketvoice-h03-near-capacity/clock-deadline-20261201-195717/`。
+
+独立一轮把 1 ms 限期移到末窗首块 AR4 Decoder 执行前。共享关/开分别在第一块返回后的 12.2 / 15.2 ms 观察到过期，三条候选均跳过，后续 Decoder 块及批量 Head 未执行。每组重新比较 29,360,128 个原生及 prefill 历史端口值，全部保持原样。两组均由原生 AR1 复现 16/16 token 和容量停止。探针在同步图返回后检查截止时间，实测超时粒度包含单块执行时间。构建生成器和运行器分别传 `--graph`，日志与二进制回执在 `$EVIDENCE/pocketvoice-h03-near-capacity/clock-graph-20261201-195922/`。
+
+从 QAIRT Context ABI 逐个核对七块共享图。冻结 128 槽 Context 文件合计 459,116,544 B，64 槽为 458,702,848 B，相差 413,696 B（0.09%）。每轮 AR1 或 AR64 的历史 KV 输入合计由 14,680,064 B 降到 7,340,032 B，新 KV 输出大小保持。首块 128 槽 A8 则将历史加新 KV 的逻辑端口大小从 2,113,536 B 降到 1,056,768 B，Context 文件只减 53,248 B。128 槽基线文件与已归档真机摘要逐一匹配。这里统计的是端口容量和包文件大小，物理 DDR 带宽尚无实测。结合 64 槽的 token/EOS 反例及 A8 现有延迟，两种配置继续留在实验。证据见 `followup-20261201-123202/h06-context-io.json`，复算脚本为 `$EXPERIMENT_SCRIPTS/pocketvoice-audit-h06-context-io.py`。
+
+onyx 可枚举到 LLCC PMU 及 DDR bandwidth monitor 驱动。当前 PMU sysfs 无具名事件、编码格式或 HTP 来源过滤，DDR 驱动节点无公开的流量计数；FastRPC perf 事件只给调用计数和各阶段时间。QAIRT 的 DDR fill/spill 事件属于 Graph_finalize 估算。设备未启用 tracing，现有只读接口尚缺可用于 H06 的物理读写字节计数。现场记录在 `followup-20261201-123202/fastrpc-maps-20261201-200704/counter-observability.txt`。
+
+复核同批 Context 的编译器内存字段。七块 AR1 的 `ioTensorSize` 汇总从 128 槽的 15,425,536 B 降到 64 槽的 8,085,504 B；首块 A16 / A8 从 2,203,648 B 降到 1,179,648 B。所有比较图的 `ddrTensorSize` 和 `spillFillBufferSize` 均为 0。这些字段描述编译图内存要求，流量仍需设备计数。逐图值与汇总在同目录的 `h06-compiler-metadata.json`。
+
+H06 以 1,410 段 WAV 的实际 PCM 帧数和冻结前后缀计算 64 槽路由。至少留 8、12、16 个生成槽时分别可选择 942、882、809 段，使用 128 槽原生参考的完整 token 长度核对，分别有 73、20、0 段仍需要回退。64 槽真机对照两轮在同三条音频上改变输出，三条分别剩余 31、24、27 个槽，原生只需 6、6、9 个 token。因此容量回退覆盖不了已观测的数值差异，64 槽分流保持实验状态。复算入口 `$EXPERIMENT_SCRIPTS/pocketvoice-audit-slot-routing.py <output.json>`，报告见 `followup-20261201-123202/h06-slot-routing-audit-20261201.json`。
+
+隔离 H04 的 24 个逐请求记录已用 `export_request_profile.py` 从原始 `*-rpc-*.log` 提取至 `$EVIDENCE/pocketvoice-ar1-host/20261201-012751/request-profile.jsonl`。每条保留实际图调用数、分图 RPC 事件、用户态和内核态 CPU、进程 RSS 高水位及缺页。该样本与前述 ASCEND 全量计时档案独立。
+
+H04 合并图按归档 manifest 从手机原始日志重解码、重计分。0.6B 的 54 条中 49 条逐 token 和 EOS 一致，635 个计分单位的编辑数从 74 增至 75（+0.157 个百分点）；热整句 P50 为 587.94→583.25 ms。1.7B 的 18 条中 12 条一致，190 个单位的编辑数从 15 降至 14（−0.526 个百分点）；P50 为 849.93→884.09 ms。两款对照和合并图均以 EOS 终止。分层编辑数与原统计逐项一致。合并图在此样本存在数值差异，保留原路径。可用 `$EXPERIMENT_SCRIPTS/pocketvoice-audit-fused-decoder.py <output.json>` 复算，逐条报告在 `followup-20261201-123202/fused-accuracy-rescore-20261201.json`。
+
+在同一 Nominal 档把 KV 共享、RoPE/mask 预量化和批量 Head 重排一起启用，两档分别以 9 条音频做两轮反序配对。两档基线与组合各 18/18 匹配 token 和 EOS。0.6B 热整句 P50/P95 为 909.66/1,436.99 → 866.22/1,271.94 ms，1.7B 为 1,387.62/2,269.27 → 1,366.04/2,064.94 ms。P50 改善 4.8% 和 1.6%，均低于初筛的 10% 目标。回执在 `$EVIDENCE/pocketvoice-ar1-host/20261201-144254/summary.json`。
+
+另用同一构建做三组反序配对，将 NEON KV 写回单独加到三项组合上。两款模型在每组均为 18/18 token 和终止一致。与三项组合相比，0.6B 的 KV 写回 P50 从 36.64 降至 34.97 ms，1.7B 从 33.82 降至 33.56 ms。热整句 P50/P95 分别由 851.91/1,234.94 升至 855.64/1,240.21 ms，由 1,327.46/1,907.11 升至 1,369.29/2,055.89 ms。NEON 写回在这组样本没有整句收益，保留为实验选项。回执见 `$EVIDENCE/pocketvoice-ar1-host/20261201-163503/summary.json`。
+
+
+缩短 AR4 注意力 extent 与 AR1 相同的 129 列，在 FP32 对拍通过。真机 21 个位置的首块误差中位数从 4.45% 增至 6.50%，无完全相同位置。该变体没有进入扩样。
+
+AR1/2/4/8 首块共享权重 Context 由 256,507,904 B 降至 67,960,832 B，真机共享与独立 Context 的同规格输出 360/360 逐字节一致。记录在 `$EVIDENCE/pocketvoice-m2-first-block-taps/multi-width-sharing-comparison.json`。该对照验证的是同一 AR 规格内的权重共享，严格 verifier 仍需跨规格逐 token 和 EOS 对拍。
+
+1.7B / 128 槽 AR2 真机首轮对照使用四组输入和八行固定 hidden。批量 Head 经过原 FP16 重排后 8/8 的 token 与独立 AR1 一致，部分 tile 候选有差异。四组 Decoder 首块首行的相对 L2 为 6.04–7.08%。复现入口是 `$EXPERIMENT_SCRIPTS/pocketvoice-run-17-ar2-first-block-head.py`，逐行数据在 `build/agentio-17-decoder/device-pilot/comparison.json`。该轮只覆盖首块和独立 Head，整链及 256 槽仍待对拍。
+
+1.7B / 256 槽 AR4 首块以 18 条真实 trace 的 54 批做 CPU 对照。ONNX Runtime 与 PyTorch 的 hidden 最大绝对差为 1.34e−5，全部输出最大相对 L2 为 1.49e−6。Windows 留存的 W8A16 DLC 在 Debian 用 QAIRT 2.52.1 生成 203,296,768 B 的 v73 Context。onyx 上同一 past KV 的四组首行相对 AR1/256 的 hidden L2 为 1.15–2.53%。范围是首块、首行，不能作为整链 token 或 EOS 通过依据。产物在 `build/agentio-17-decoder/ar4-slots256-block0/linux-context/`，真机对照在 `build/agentio-17-decoder/device-pilot-ar4-256/comparison.json`。
+
+Debian 按同一规格完成起始层 4、8、12、16、20 的五块 AR4/256，每块各跑 54 批 CPU 对照并生成 v73 Context。起始层 24 的尾块在原浮点容差外出现 3 个元素，另产生独立实验图用于定位整链偏差。使用该实验导出按原阈值重放，ORT 默认与关闭优化各命中两组超差输入，保存了位置及实际/参考值。AR4 批量 Head 的 8 行 CPU 对照通过，152 个 tile 位置与逐行 AR1 一致，已生成 313,823,232 B 的 v73 Context。Debian 原始日志与复现入口位于 `~/pocketvoice-builds/htp-20261201-linux-converter/decoder-ar4-256/` 与同级 `head-ar4/`。
+
+onyx 使用上述实验尾块跑完 1.7B AR4/256 七块与批量 Head。六条留出样本中三条 prompt 长度为 151–161 槽；独立 AR1 全部匹配冻结 token 与 EOS。由 AR1 提供正确候选时，AR4 在 154 个比较位置中匹配 148 个，按每轮首拒绝截断后累计匹配 139 个前缀位置。本轮覆盖满批、尾批与 EOS，未覆盖 capacity / limit 终止。固定 oracle 排程本身的总耗时为独立 AR1 逐步时间的约 34–39%，尚未计入真实 Draft、纠正和提交，也未达到严格一致性门槛。逐位置记录见 `build/agentio-17-oracle/ar4-256-exp-20261201-104114/evidence.json`。
+
+另用 17.3 秒的双语音片段拼接夹具填满 256 槽。独立 AR1 的 prompt 占 240 槽，生成 16 个 token 后以 `context_capacity` 停止，oracle 中的独立 AR1 路径与该 tape 一致。AR4 在剩余 15 个可比较位置匹配 14 个，覆盖容量终止且仍有差异。独立 Head 对照使用同样的 8 行 hidden，AR4 与 AR1 最终重排 token 全部一致，152 个 tile 的局部候选有 150 个一致。数据位于上段目录内的 `capacity-20261201-111007/evidence.json` 及 `build/agentio-17-decoder/device-pilot-ar4-head/comparison.json`。
+
+`greedy_verification.hpp` 的判定断言在 onyx 退出码为 0。AgentIO 的主机事务原型另跑 124 个合成 KV 场景，覆盖 AR2/4/8 各拒绝位置、EOS、容量和失败后回退。该原型用 AR1 状态作 oracle，保存在 `build/pocketvoice-m2/agentio-kv-transaction.cpp`。1.7B AR4/256 隔离真机事务随后在六条留出录音和一条 240 槽 prompt 的容量夹具上通过 38 次逐步续跑或纠正对拍、45 次逐字节恢复。记录覆盖拒绝全部、遇 EOS 和 256 槽停止。对照在每个窗口重新从已知 AR1 状态开始，窗口后恢复原 KV。仍需验证连续提交多轮的跨规格数值一致性。证据位于上段实验目录的 `commit-20261201-123545/evidence.json`。
+
+1.7B AR4/256 的连续提交对照保留已接受的 KV，拒绝后缀不写，纠正由 AR1 从当前已提交历史计算。六条录音中五条与原生 AR1 完整一致。另四组通过，包括 240 槽 prompt 加 16 个 token 的真实满槽、首位注错后续跑、最后候选注错的提前 LIMIT，以及满槽夹具内注错。失败样本 `ascend-new-00645.wav` 在已提交 11 个 AR4 行后，位置 14 的 AR1 纠正将 `101909` 变为 `101036`。同请求只改为逐行 AR1 写回后，22/22 token 和 EOS 恢复一致，解码用时 2,136 ms，独立 AR1 为 1,612 ms。这组对照确认连续历史写回会影响纠正结果，逐行重算保留为定位手段。日志在 `followup-20261201-123202/qwen17-ar4-continuous{,-canonical}/`。
+
+对 `ascend-new-00645.wav` 的位置 14，冻结原生 AR1 与混合路径的历史，在槽 119 仅重跑相同的原生 AR1 纠正。此轮在位置 12 强制拒绝，以重现错误纠正，位置 13 的接受轨迹仍与初测不同。差异只落在解码写入的槽 106–118。七块均有码值变化，单独把起始层 16 的块换成混合历史便能在其余原生历史上触发 101036。反方向用该块的原生历史也能恢复 101909。另有部分块或槽恢复能使赢家翻转，并非所有组合都只受这一块影响。回执见 `qwen17-ar4-continuous-kv-intervention/summary.json`。
+
+同一录音的第二次回放强制重现位置 12、13 的两次拒绝，再分别替换直接提交的槽 106–116 和 AR1 纠正后的槽 117–118。混合控制仍选 101909，两个候选的打分差为 +0.0172043。只替换直接提交的槽把差值提高到 +0.414501。该次回放没有重现原始错误输出，只证明直接提交的历史可以影响纠正的打分。记录见 `qwen17-ar4-continuous-kv-replay/summary.json`。
+
+保留另外六块的 AR4，仅将起始层 16 的一块改为逐行 AR1，正确接受的行才写入历史。原有回归 10/10 精确匹配，含失败录音的 22/22 token、EOS、满槽、LIMIT 和注错。使用已知正确候选时，汇总解码耗时为独立 AR1 的 48.1%。另按语言和时长独立选样，排除原有校准和调参 ID，留出集 11/12 精确匹配。匹配请求的汇总解码耗时为独立 AR1 的 43.4%。英文 `ascend-00587-0.wav` 在位置 4 把 358 改成 11，验证图和混合历史上的 AR1 纠正都得到 11。严格门槛仍未通过，耗时口径也未计入真实 Draft 生成。证据见 `qwen17-ar4-continuous-one-native/summary.json` 和 `qwen17-ar4-one-native-heldout/{selection,summary}.json`。
+
+独立留出样本 `ascend-00587-0.wav` 在单块 AR1 方案下自然拒绝。固定槽 48、输入 token 641 和同一个 AR1 纠正图，混合 KV 输出 11，全原生 KV 输出 358，恢复混合 KV 后再次输出 11。差异只在七块的槽 45–47。将块 1、2 或 3 的混合历史分别放入全原生历史，均可使赢家变为 11。反过来，在混合历史中单独恢复块 1 或 4 可使赢家回到 358。逐个恢复槽 45、46、47 均未恢复。块 4 内部已用 AR1，写入的历史仍随上游批量结果变化。这个实验隔离了 AR1 纠正的失败，批量验证尾行直接选错仍需单独定位。复现脚本 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-one-native-probe-device.py ascend-00587-0.wav 4 358 11`，数据见 `qwen17-one-native-probe-ascend-00587-0/summary.json`。
+
+再用两条已知失败录音做干预，固定将块 1 和块 4 改为逐行 AR1，其余块保留 AR4。两条都与原生 AR1 一致，共 36/36 token、2/2 EOS。英文录音自然拒绝从一次降为零，解码为 504 ms，对照 1,027 ms。另一条录音仍有两次拒绝，均纠正，解码为 1,129 ms，对照 1,602 ms。块 1–4 全部改为 AR1 时第二条仍出现错误，表明多换一块并不保证单调改善。所有七块均逐行 AR1 的对照两条输出都匹配，英文仍有一次批量 Head 拒绝并被纠正，说明批量 Head 自身也可能改变验证选择。证据见 `qwen17-ar4-native-mask-controls/summary.json`，两条属于诊断样本。
+
+固定英文样本位置 4 的同一个 2,048 维 hidden，分别运行 AR1 Head 和 AR4 Head 的第 3 行。两图解码后的输入相对 L2 为 0.0209%。19 个 tile 中只有 tile 0 的候选不同，AR1 保留 358，AR4 保留 11，最终重排也分别选择 358、11。两个候选位于同一 tile，AR4 的单候选接口没有把 358 交给主机重排。此对照把这一处拒绝隔离到 Head 路径，仍包含 Head 入口的量化差异。记录见 `qwen17-ar4-head-probe/summary.json`。
+
+在 Debian 以原 AR4 Head 的 FP32 权重和相同校准集重建每个 tile 两个候选的版本。4 行留出 FP32 输入的 76 个首候选与原图一致，76 个次候选均有效且与首候选不同。生成 W8A16 v73 Context，输出候选维度由 19 变为 38，原生 AR1 ABI 保持 19。取同一个实际失败窗口的四行 hidden，分别在 onyx 回放原 AR1、原 AR4 和双候选 AR4，各重复两次。四行的原生 AR1 候选在双候选图中的逐 tile 覆盖为 76/76。失败行的 tile 0 得到 `[11, 358]`，FP32 重排恢复 358，四行最终 token 都与原生 AR1 一致。转换由 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-head-top2-debian.sh` 生成到 `$DEBIAN_BUILDS/htp-20261201/qwen17-head-top2-20261201-180544/`，真机原始候选与图包摘要在 `qwen17-ar4-head-top2-captured/summary.json`。
+
+用同一真机 1.7B 样本在第一轮第 3 行故意提交 11，原生 AR1 应为 358。七块均使用原生 AR1，以隔离 Head。单候选 AR4 对错误候选 11 作出接受判定，实验的独立 AR1 guard 阻止发布。双候选 AR4 则在该位置选出 358，拒绝 11，经 AR1 纠正并保留完整 14/14 token 和 EOS。复现入口 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-head-injection-device.py`，证据见 `qwen17-ar4-native-head-injected-00587/summary.json`。
+
+把双候选 Head 接入两块逐行 AR1、其余 AR4 的事务后，在同一批 12 条留出录音仍达到 187/187 token、12/12 EOS。四次自然拒绝都得到正确纠正。该组汇总解码用时 7.49 秒，独立 AR1 为 14.06 秒，候选来自冻结 tape。另复跑真实满槽、首轮注错后满槽及提前 LIMIT 三个用例，共 35/35 token，分别保持 CAPACITY、CAPACITY、LIMIT。留出证据见 `qwen17-ar4-native-mask18-top2-heldout/summary.json`，边界可用 `pocketvoice-qwen17-continuous-run.py --top2-boundary` 复现。
+
+双候选图也产生了新的严格反例。在此前单候选通过的留出录音 `ascend-00589-0.wav`，两块 AR1 组合的双候选验证在位置 10 将 40990 改判为 48583，正常 oracle 回放能纠正。随后在同一轮注入 48583。单候选图拒绝并保持 13/13 token 与 EOS，双候选图会接受错误 token，独立 AR1 guard 阻止了发布。两 token 同属 tile 5。尽管双候选回归的最终输出全部一致，此反例仍关闭该配置进入严格无损路径的资格。复现用 `pocketvoice-qwen17-head-injection-device.py --new-counterexample`，回执在 `qwen17-ar4-native-head-injected-00589/summary.json`。
+
+同一反例新增四路真机交叉回放。保留候选注入的位置和真实请求状态，分别捕获原生 AR1 与混合 Decoder 在位置 10 的 hidden，再把每份按原字节分别送入原生 AR1 Head 和 AR4 Top2 Head。两份 hidden 在原生 Head 上都选 40990，换到 Top2 时都选 48583。两个 Top2 输入在 tile 5 都包含 48583 和 40990，原生 Head 在该 tile 只提供 40990。直接使用原生 AR1 hidden 即可复现误接受。原始混合输入复跑仍保持同一结果，独立 AR1 guard 仍阻止发布错误候选。捕获与指纹在 `qwen17-head-cross-00589-20261201-202521/`，入口为 `pocketvoice-qwen17-head-cross-00589-{source,device}.py`。
+
+Debian 从冻结 BF16 checkpoint 分块还原 FP16 embedding 和 FP32 norm，两文件都与手机图包指纹一致。按原 CPU FP32 逐项累加，四套候选重排逐一复现真机选择。进一步对两份 hidden 扫全词表 151,936 项，FP64 点积得到 48583 第一、40990 第二，48583 的领先分数为 5.51 / 6.21。相对 L2 为 12.54% 的 hidden 差异保留相同排序。此例的 AR1 基准由原生量化 Head 提供的单候选集合决定；扩大候选和改用全词表精确重排都会改变其输出。严格校验仍以原生候选机制为准。复现用 `pocketvoice-qwen17-head-cross-{bundle,score}.py`，结果在同目录 `cpu-cross.json`。
+
+另用与冻结 1.7B/256 原生部署 Context 匹配的 W8 DLC 重放两份 `00589` hidden。tile 5 投影的 U16 上限为 31.49782。使用 DLC 实际 RMSNorm 和逐输出通道权重，原生 hidden 的 40990/48583 得分 33.22124/38.68091，混合 hidden 为 32.86715/39.02815。两份模拟都只有这两个词同时达到 65,535；原生 ArgMax 选择较早的 40990，匹配两份真实原生候选。由此复现了原生 shortlist 与全词表排名的分歧，真机内部投影码仍无直接观测。此证据说明保持严格 AR1 输出时要保留原生的饱和并列语义。复现用 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-head-tile5-saturation.py <原生 W8 DLC> <捕获目录> <回执>`，回执在上述 `00589` 目录的 `native-tile5-dlc-saturation-replay.json`。
+
+Debian 另对照 AR4 Top1 与 Top2 的冻结 DLC。RMSNorm、入口和内部投影编码一致，19 张投影的 311,164,928 个静态权重码及编码一致。两份 `00589` hidden 的 tile 5 在批量图中的投影上限为 30.75739，离线计算也只见 40990 和 48583 同时触顶。原生优先较小位置；真机 Top2 的候选顺序恰为 48583、40990。两份各有 18/19 个 tile 的模拟 Top2 有序列表与真机一致，唯一顺序差发生在这个 tile。两项均进入宿主重排时，48583 会获胜。离线结果还不能替代真机原始 score 码。复现用 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-head-batch-tie.py <Top1 DLC> <Top2 DLC> <捕获目录> <回执>`，回执为 `batch-top2-dlc-saturation-20261202.json`。
+
+将两份捕获 hidden 转为各自 ABI 的 U16 输入。onyx 用同一份已核验的 AR1、AR4 Top1 和 AR4 Top2 Context 独立重放，直接落盘 INT32 候选位置和 U16 输出分数码。AR1 在两份输入的 tile 5 给 40990／48846，批量 Top1 给 40990／48695；Top2 在两份输入各四条重复 lane 都给 `[48583,40990]`，两个分数码都为 48695。两个批量 Head 共 152 个 tile 对照，直接取 Top2 首位有 144 个与批量 Top1 一致；仅在同 tile 两个输出分数码相等时取较小 ID，恢复到 152/152，且这些 Top1 位置也均与原生 AR1 一致。152 个比较含重复 lane，实质覆盖两份 hidden。输出码同分不能保证内部精确同分，Top2 也不揭示更多并列候选。该结果验证的是特定反例的候选恢复。复现用 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-head-raw-tie-device.py <捕获目录> <输出目录>`，原始文件、ABI 和回执在 `native-score-codes-20261202-021309/`。
+
+另用隔离连续 runner，仅在同 tile 的两个原始输出码相等时，重排前保留较小 ID。冻结图、掩码 18 与已知错词注入保持不变。`00589` 索引 10 实际提议 48583，日志记录同码 48695 和被保留的 40990，验证器拒绝错词，原生纠正输出 40990。完整 **13/13 token 及 EOS** 与冻结原生一致，11 个后续 token 批量提交，1 次原生纠正，提交位置审计通过。该单例恢复保留了批量提交，仍需核对舍入同码、更多并列及混合 Decoder 的误接受。用 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-top2-tie-source.py` 生成隔离 runner，再运行连续入口 `stock <输出目录> --top2 --native-masks=18 --runner <新 runner> --archived-regression --inject ascend-00589-0.wav:9:1:48583 ascend-00589-0.wav`。回执为 `qwen17-top2-tie-filter-20261202-021429/`。
+
+用同一二进制和 `--compare-ties` 做 Top2 原样／同码保留较小 ID 的配对，具体错词按绝对 token 索引注入。五条录音完成共十臂。`00589` 原样臂实际接受错词 48583，被研究 guard 截停；同码臂拒绝并纠正为 40990，13/13 和 EOS。`00040@4`、`00188@15`、`00764@14` 两臂均实际到达注入点，同码处理仍分别会接受 498、101970、57553，原生参考为 11、6638、3837。`00031` 两臂均为 18/18 和 EOS。三臂完整一致的记录通过提交位置审计；五条的实验范围仍不足以通过严格 verifier。末臂电池达到 42.1 °C，回执落盘后退出，未开始该轮的 LIMIT 夹具。回执为 `qwen17-top2-tie-matrix-20261202-021710/`。AgentIO 请求 `857159e8-8084-48f2-8db1-e236c16603dd` 复核了实际注入触达、外部码与内部并列的区别。
+
+保留原试验的 Decoder、KV 提交和纠正，给实际检查的每行改用原生 AR1 Head。在 onyx 上，`00587` 的全原生 Decoder 拒绝错误候选 11 并纠正为 358，`00589` 的两块原生 Decoder 组合拒绝 48583 并纠正为 40990。另两条中文和混说留出均无自然拒绝。四条合计 56/56 token 和 4/4 EOS 一致。三条混合 Decoder 的后首 token 解码总用时 1.963 秒，独立 AR1 为 3.229 秒；每条有 10–17 次原生 Head 调用，验证 Head 耗时 82.8–139.5 ms。运行顺序固定先 AR1 后混合，候选来自冻结 tape，计时用于拆分成本。原生逐行 Head 属于诊断对照，批量 Head 及真实 Draft 净收益的门槛仍适用。复现入口为 `pocketvoice-qwen17-native-head-control-{source,device}.py`，回执在 `qwen17-native-head-control-20261201-203326/summary.json`。
+
+再把单候选和 Top2 都发生偏差的三条留出改成注错，在原回合分别提议 498、101970、57553，独立 AR1 对应位置应为 11、6638、3837。保留两块原生的混合 Decoder，逐行调用同一个原生 AR1 Head，三处仍选中注入的错误 token。三次都由诊断 tape guard 在错误发布前截停。这组反例表明混合 Decoder 和 KV 路径也能独立于批量 Head 造成误接受。复现传 `--decoder-candidates`，数据在 `qwen17-native-head-control-20261201-203645/summary.json`。
+
+对 `00040` 用同一个二进制、WAV、tape、原生 Head 和注错位置，只把 Decoder 的原生层掩码从 18 改为 127。七块全走 AR1 时拒绝 498、纠正为 11，完整 15/15 token 和 EOS 一致。后首 token 解码为 1,089.61 ms，同次独立 AR1 为 1,089.16 ms。这个控制把该处误接受与混合 Decoder 路径相联系，并记录了完全使用原生图的成本。复现传 `--all-native`，回执为 `qwen17-native-head-control-20261201-203840/summary.json`。
+
+在掩码 18（块 1 和 4 原生，从 0 编号）上逐个换回剩余块。块 0、2、3 或 6 单独换回均能修复 `00188`，`00040` 和 `00764` 的五种单块干预均未通过。对后两条枚举十种两块组合，`00040` 只有加块 3 和 6 的掩码 90 能拒绝已知错误并完整复现原生输出。`00764` 的掩码 86 和 114 能拒绝其已知错误，掩码 90 虽复现最终 token 与 EOS，但因前面一次拒绝移动了窗口，原计划的错误候选未被检查。改用按绝对 token 位置注错后，掩码 90 确实检查了三条原反例，`00040` 和 `00188` 正确纠正，`00764` 仍误接受 57553。因此三条反例至多换回两块时没有共同修正。日志分别在 `qwen17-native-head-control-20261201-{204215,204321,204335,204521}/`。
+
+继续枚举固定块 1、4 原生且总计至少五块原生的其余 16 种配置，每个配置从同一原生 prefill 重新开始。掩码 94、95、123、126、127 对三条全部到达指定绝对注错位置、拒绝并正确纠正，最终 53/53 token 和 3/3 EOS 一致。保留批量块最多的掩码 94 使用原生块 1、2、3、4、6，批量块 0、5，仍逐行调用原生 Head。其三条解码总用时 3.680 秒，同轮独立 AR1 为 4.155 秒，均从首 token 后计算。掩码 122 在 `00764` 能拒绝注入候选，但原生纠正仍给错误 token，说明不能以最终选中的块数推断一致性。生成器为 `pocketvoice-qwen17-native-block-sweep-source.py --absolute`，运行入口为 `pocketvoice-qwen17-native-head-control-device.py --decoder-candidates --absolute --masks ...`。当前矩阵和固定块 1、4 的全部 32 种掩码对账在 `qwen17-native-head-control-20261201-204640/{summary,coverage}.json`。
+
+同一掩码 94 再拒绝 `00587` 和 `00589` 的旧错误候选，并对三条其余中文、英文、混说留出完成回放。五条共 75/75 token 与 5/5 EOS，无额外目标漂移，后首 token 解码总时间 4.860 秒，同轮独立 AR1 为 5.765 秒。其中 `00589` 的混合解码略慢于对照。此结果覆盖固定录音和已知候选。真实 Draft、批量 Head 和更广验收仍待验证。复现传 `--joint-check --masks 94`，回执在 `qwen17-native-head-control-20261201-205237/summary.json`。
+
+第二批留出使用与冻结 AR1 相同的 NDK 29、`-O3 -ffp-contract=off` 构建选项。先前使用另一套编译选项时，`ascend-00764-0.wav` 的内嵌 AR1 在位置 11 就与独立 AR1 分歧（8553 / 52），不能用来评价批量图。对齐编译选项后该夹具的独立 AR1 一致性检查通过。同一上下文的两块方案真实输出 20/20 并保留 EOS，含一次成功纠正。两种构建的原始结果分别保留在 `qwen17-ar4-native-mask18-heldout/` 与 `qwen17-ar4-native-mask18-frozen-fp-heldout/`。
+
+用同一构建复跑第二批 12 条独立留出录音，分中文、英文、混说和两档时长，排除原校准、首批留出和诊断 ID。两块 AR1、其余 AR4 的组合与独立 AR1 共匹配 187/187 token 和 12/12 EOS，三次自然拒绝均纠正，共提交 172 个批量行。汇总解码时间 6.88 秒，独立 AR1 为 13.29 秒。回放使用已知正确候选，且仍有三次验证图 argmax 差异。这一批证明该组合在这些请求上保持最终输出，暂不据此放宽跨规格严格门槛。复现入口为 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-native-mask-heldout.py`，冻结选样及回执在同目录 `selection.json`、`summary.json`。
+
+### Debian 1.7B 规格矩阵
+
+1.7B 的 AR2/4/8 × 128/256 槽均覆盖了七个起始层。起始层 0、4、8、12、16、20 在六档均通过严格浮点对照并生成 v73 Context，其中 AR4/128 和 AR8/256 的起始层 20 在关闭 ORT 图优化后通过。六档的起始层 24 仍有超差。AR4/256 另留有实验尾块和真机整链记录。
+
+复跑 AR4 的首个失败窗口，128 槽起始层 20 只有一个填充行元素超差；128 和 256 槽的起始层 24 各有一个有效行元素超差。关闭 ORT 图优化能通过这些单独窗口，完整尾块复核仍失败。单独扰动该批填充行的输入 hidden 后，两种 ORT 设置的有效行均保持在原容差内。记录为基线档案下的 `ar4-tail-*-strict-replay.jsonl`。
+
+在 Debian 固定 AR4/128 尾块的 `ascend-00000.wav` 位置 35 原始 hidden、mask、RoPE 和 KV。ORT 禁用优化时复现通道 1999 的超差，PyTorch −0.30944824、ORT −0.30993652，绝对差 4.88e−4，原容差 3.31e−4。默认优化在该窗的差为 3.05e−4，仍保留其他窗的失败。加中间探针前后，两个 ORT 配置的九个原始输出都逐字节一致。逐层对照定位到最后一层大值相消，PyTorch 残差约 819.043、MLP 约 −819.352。只换 ORT 残差，差为 1.22e−4。只换 ORT MLP，差为 3.66e−4，已超过原容差。独立 MLP 图在 ORT 输入上逐字节复现全图 MLP 输出，同用 PyTorch 的归一化输入时两种引擎的该坐标仍差 1.83e−4。这个结果定位了该 FP32 窗口的误差来源，未调整门槛。Debian 证据为 `qwen17-tail-float-taps-20261201-182726/summary.json` 和 `qwen17-tail-float-mlp-20261201-182948/summary.json`，复现脚本为 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-float-tail-{taps,mlp}-debian.sh`。
+
+在同一归一化输入下，把门控投影、上投影、激活乘积和下投影分别导出并交叉回放。对固定的 PyTorch FP32 激活乘积，单独运行下投影仍相差 1.83e−4，且分别逐字节复现各自引擎的对应 MLP 输出。该坐标仅计算 FP64 参考点积时为 −819.35213942，ORT 距离 3.34e−5、PyTorch 距离 1.50e−4。对禁用优化的 ORT 归一化输入，固定 ORT 激活乘积后，下投影仍有 1.22e−4 跨引擎差异。结果将这部分差异隔离到 FP32 点积累加，单窗没有证明能用更高精度同时满足所有样本与冻结参考的容差。记录在 `qwen17-tail-float-projections-20261201-183308/summary.json`。
+
+对冻结 AR4/128 尾块的全部 18 个窗口（其中 2 个留出），以同一图和原容差交叉比较 ORT 优化开/关、权重预打包开/关。PyTorch 对原始 HF 的有效行全部通过。ORT 对 PyTorch 的四个配置仍各有 4、3、4、1 个端口窗口超差。误差最少的配置同时关闭优化与预打包，仍在 `ascend-00000.wav` 位置 35 通道 1999 有一个有效元素超差，绝对差 4.27e−4。关闭预打包不能解锁该规格的浮点门槛。证据在 `qwen17-tail-ort-prepacking-20261201-183607/summary.json`。
+
+在独立图中只改变最后的下投影。方案一用输入重排和转置权重的 Gemm，方案二沿 6144 维归约轴拆成两段 MatMul 再相加。冻结 18 窗口下，两方案在 ORT 的四个优化和预打包设置中均保留超差，最好配置各有一个有效元素超差。随后按原字节读取位置 35 的 12 个归档输入与九个参考输出。相同设置下原图与 Gemm 都得到 −0.30987549，拆分为 −0.30993652，参考为 −0.30944824。三图各有一个超差元素。这两种等价改写未通过 CPU 原门槛，保留原图。复现入口为 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-tail-projection-{variants-debian,raw-replay}.sh`，结果在 Debian 的 `qwen17-tail-projection-variants-20261201-184113/`。
+
+在 Debian 复用同一批 18 个窗口（含 2 个留出），仅将最后下投影的输入和权重转成 FP64，点积后转回 FP32，再用原 FP32 残差相加。ORT 的四个优化及预打包设置分别剩余 4、4、3、1 个有效位置超差。原反例的最小绝对差为 3.66e−4，高于该坐标 3.31e−4 的原容差。保留原图和严格校验门槛。复现入口为 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-tail-fp64-down-debian.sh`，Debian 回执为 `qwen17-tail-fp64-down-20261201-192621/summary.json`。
+
+在位置 35 的同一归档窗口，先确认探针完整复现原图的九个端口，再以 FP64 重算最后一层的整个 MLP。关闭优化及预打包时，保持 ORT 的归一化输入与残差，连同最后相加改为 FP64 仍剩一个有效元素超差（4.09e−4）。用 PyTorch 捕获的残差替换后，该窗口四行通过（目标坐标误差 2.87e−4）。默认优化下，单独替换残差仍有超差，两路输入都用 PyTorch 捕获值时通过。此单窗对照说明上游残差也影响门槛，保留原始转换设置。复现脚本为 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-tail-fp64-mlp-debian.sh`，回执在 `$EVIDENCE/pocketvoice-qwen17-tail-fp64-mlp-20261201-193726/summary.json`。
+
+将末层残差拆为进入第 27 层的 hidden 与该层 attention 输出投影。两者在两引擎各自逐位重组原残差，探针的九个输出保持不变。反例坐标的 ORT 层入口偏差在两档均为 −1.831e−4，末层 attention 投影偏差为 +6.866e−5（默认）或 +5.341e−5（关闭优化和预打包）。仅换 PyTorch 捕获的末层 attention 投影仍超差。替换末层入口并重新计算 RMSNorm、FP64 MLP 和残差相加时，两档的四个有效行均通过。这把该窗口的必要对照推进到第 27 层以前。替换张量来自参考路径，尚未形成独立的转换修复。复现入口 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-tail-residual-debian.sh`，回执在 `$EVIDENCE/pocketvoice-qwen17-tail-residual-20261201-194904/summary.json`。
+
+从同一 ONNX 抽出始于第 25、26、27 层的原始后段。六次用 ORT 捕获的层入口执行，各后段的 hidden 和新 KV 端口全部逐位复现原图。关闭优化和预打包时，改用 PyTorch 层入口后，焦点误差分别为 9.16e−4、4.88e−4、3.66e−4，三次仍超出 3.31e−4 的容差。第 27 层的真实 ORT 后段因此仍有独立贡献，上一对照里同时换用 FP64 MLP 的结论仍适用。复现入口 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-tail-layer-handoff-debian.sh`，回执在 `$EVIDENCE/pocketvoice-qwen17-tail-layer-handoff-20261201-195230/summary.json`。
+
+AR8 / 128 槽初轮使用每条最多 7 个真实位置的浮点 trace，覆盖填充后的宽度 8 接口。已从冻结 AR1 tape 选择两条额外样本，各覆盖 8 个真实满批位置和 4 个尾批位置，已用原生 AR1 采全两条录音的七块输入，两条均匹配冻结 token 与 EOS。为核对浮点导出，位置 0 使用已确认相同的归档 BF16 参考行，后续行来自真机图输入。该混合 trace 不包含原生 KV；原生 KV 仍需同状态器件对拍。两条轨迹在七块均通过浮点检查并生成 v73 Context，其中尾块只在关闭 ORT 图优化后通过。宽样本矩阵的尾块结论仍适用。独立宽度 8 Head 的 FP32 对照通过 72 行，最大 tile 分数差为 4.20e−5，批量与单行最终 token 均一致，已生成 313,823,232 B v73 Context。Debian 转换回执位于 `$DEBIAN_BUILDS/htp-20261201/qwen17-matrix/`。CPU、图包 ABI 与 onyx token/EOS 逐项验收。
+
+关闭 ORT 图优化，用上述两条 128 槽轨迹将尾块续做 AR2 和 AR4。原浮点门槛下分别通过 6+6、3+3 个校准和留出窗口，均生成 v73 Context 并核验图名、槽数、端口类型和形状。起始层 0–20 仍取原矩阵通过的图。复现入口 `$EXPERIMENT_SCRIPTS/pocketvoice-debian-qwen17-short-native-traces.sh <2|4> 128 24`，需设 `PV_ORT_OPTIMIZATION=none`。这里补齐的是尾块的小样本转换，原宽样本反例仍然保留。
+
+另固定一条 138 槽校准和一条 151 槽留出轨迹，每条 15 个真实验证行。256 槽 AR8 尾块在关闭 ORT 优化时通过 2+2 个窗口，生成 v73 Context。相同设置下 AR2 尾块仍在留出位置 161 有一个有效 hidden 元素超差，绝对差 7.32e−4，未进入 QAIRT 转换。脚本 `$EXPERIMENT_SCRIPTS/pocketvoice-debian-qwen17-long-tail.sh <2|8> 256 24`。带日志的转换目录位于 Debian 的 `$DEBIAN_BUILDS/htp-20261201/qwen17-256-tail-shorttrack-20261201/`。
+
+用同一份 AR2/256 ONNX 再跑默认 ORT 优化，校准样本在位置 140 的同一 hidden 通道 1793 也超差 7.32e−4。此处复用原图及原有门槛，开关优化的失败分属两条录音。复现用 `pocketvoice-debian-qwen17-long-tail-ar2-default.sh`，保留两次失败日志。
+
+同一份 AR2/256 ONNX 在 Debian 对两条长音频遍历 16 组 ORT 选项，每组覆盖 8 个校准和 8 个留出窗口。仅基础优化加关闭权重预打包时，ORT 单线程和四线程均无超差。将该设置扩到 18 条轨迹（80 校准、28 留出窗口），四线程 PyTorch 有 10 处有效元素超差，切换单线程降为 4 处，其中 2 处为批量 PyTorch 与 Hugging Face 全序列参照的差，另 2 处为 ORT 与批量 PyTorch 的差。四线程关闭 MKLDNN 时仍为 10 处。所有报告沿用 `atol=3e-4`、`rtol=1e-4`。两条长音频的通过设置已生成 v73 诊断 Context，端口 ABI 校验通过；完整浮点门槛仍未通过。复现脚本 `$EXPERIMENT_SCRIPTS/pocketvoice-ar2-256-tail-{settings,settings-full,torch-control,convert-basic}.sh`，摘要 `$EVIDENCE/pocketvoice-qwen17-short-matrix-20261201/ar2-256-cpu-settings.json`。
+
+完整 AR2/128 图与对应批量 Head 在 onyx 对拍 1.71 秒混说、2.88 秒英语、6.16 秒中文三条。原生 AR1 完整参考三条均匹配；批量图在首 token 之后匹配 42/44 个位置，最长前缀合计 41，三个 EOS 候选一致。两处差异都来自混说 `00287`，从零计数的第 1、8 位分别把 72366 选成 6364、把 23336 选成 104256。oracle 总耗时 2.520 秒，交错原生步骤为 3.507 秒，包含快照、七块 Decoder、批量 Head 与重排。该计时未计真实草稿、纠正或连续提交。运行入口为 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-short-matrix-device.py 2`，逐窗回执在 `followup-20261201-123202/qwen17-ar2-slots128-native-tail-20261201-213921/`。
+
+同三条用完整 AR4/128 图和批量 Head 复跑，匹配 42/44 个位置及 3/3 EOS，最长前缀合计 39。混说样本两处差异的位置和 token 与 AR2 相同。oracle 总用时 2.757 秒，交错原生步骤 3.675 秒，其中批量 Head 后的重排累计 1.362 秒。该轮校验了冻结原生模型、QAIRT、音频帧、验证图和每窗前缀。运行入口传 `4`，原始回执在 `followup-20261201-123202/qwen17-ar4-slots128-native-tail-20261201-215540/`。
+
+完整 AR8/256 图及批量 Head 在 onyx 用 2.876、10.43、11.2 秒录音对拍。每条先独立生成当轮原生 AR1 轨迹。批量图匹配 88/89 个后续位置及 3/3 EOS，最长前缀合计 86。11.2 秒留出录音 `validation-00364.wav` 在第 6 个索引把 3093 选成 12829，导致该窗只接受五个候选。三条 oracle 累计用时 1.792 秒，同进程交错原生步骤为 8.204 秒。结果未包含真实草稿、纠正和跨窗提交的成本。运行入口传 `8`。原生轨迹、候选、逐窗计时和资产回执在 `followup-20261201-123202/qwen17-ar8-slots256-native-tail-20261201-220827/`。
+
+用两条长音频通过浮点校验的 AR2/256 尾块组成完整七块和批量 Head，在 onyx 用同三条录音复跑。匹配 88/89 个后续位置、3/3 EOS，最长前缀合计 88。唯一差异与 AR8/256 同样在 11.2 秒录音的索引 6，为 3093→12829。三条 oracle 累计 6.215 秒，同进程交错原生步骤累计 8.636 秒。量化图、Head 与其他宽度均是独立产物，现有同位差异尚未定位到共享计算环节。运行入口传 `2 --slots 256`，原始日志和版本资产回执见 `followup-20261201-123202/qwen17-ar2-slots256-native-tail-20261201-223413/`。
+
+同一录音在独立原生历史起始的 AR4/256 窗口也复现索引 6 的 3093→12829，实际 RoPE/KV 槽为 166。交叉回放时，原生与批量 Head 接收同一原生 hidden 都选 3093，接收同一批量 hidden 都选 12829。两路目标行的输入 embedding 逐位一致；经过第六个块和最后一个块时，hidden 相对 L2 差分别为 4.52% 和 14.53%。逐一只替换目标行的某个块输出，前六处均未纠正；从同一干净历史重放，将最后一个块的整个窗口改由原生 AR1 逐行计算，仍使用前六块的批量输入及原来的批量 Head，即恢复 3093。临时写入的 native KV 已恢复，并核对完整历史摘要。这组结果定位了 AR4 同位差异的可干预环节，AR2/AR8 的 Decoder/Head 归因仍需用各自的图验证。复现脚本为 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-cross-00364-{source,device}.py`，逐块 hidden 和回执在 `followup-20261201-123202/qwen17-cross-00364-20261201-225327/`。
+
+该轮最后一块的 8 个历史 K/V 端口，按记录的原生、批量编码复算全部 65,536 种 U16 输入，每个端口均为 0 个码值变化、0 个饱和。此结果覆盖历史端口外部转码，尚未比较图内部精度、算子或当前窗口 KV。回执为同目录 `final-block-kv-code-map.json`。
+
+用冻结 embedding 和 norm 重算四组 Head 交叉回放，19 个逐 tile 候选四组完全相同，FP32 重排复现四个真机赢家。冻结权重的全词表 FP64 扫描中，3093 和 12829 在两份 hidden 中都排前两名，3093 相对 12829 的分差从原生 hidden 的 +0.259388 变为批量 hidden 的 −0.073725。扩大候选或提高重排精度不能纠正这个反例。复现入口 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-head-cross-score.py <capture> --focus 3093 12829`，回执为同目录 `cpu-cross.json`。
+
+另从实机冻结最后一块的四行输入、RoPE、mask 和已解码的八个历史 K/V 端口。Debian 用官方权重 FP32 对比同一窗口的批量和逐行计算，逐行路径按原位置提交新 KV。四行 hidden 的相对 L2 差为 9.83e−7，hidden 和全部八个新 KV 端口均通过原容差。目标行的 3093−12829 分差分别是 +0.612810 和 +0.612810。再模拟实际 v73 Context 的 U16 hidden、RoPE、mask 入口和 hidden 出口转码，分差仍为 +0.612730；入口有 16 个 cos 值触及量化上界，hidden 入口和出口均未饱和。原真机批量分差为 −0.073725。脚本 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-final-block-replay.py <capture>`，实机输入、经哈希绑定的 Context 以及对照报告在 `followup-20261201-123202/qwen17-cross-00364-20261201-230349/port-control/`。
+
+同一窗口（历史前缀 165，目标行 1）的 Debian 对照读取归档 DLC 的 28 组 U8 权重及原始编码。以保留外部端口转码的 FP32 分差 +0.612730 为基准，仅替换 16 组 Attention 投影得到 +0.714335，仅替换 12 组 MLP 投影得到 +0.234182，全部替换得到 +0.330840。在 28 组投影的输入和输出加入实际 DLC 的 A16 量化与反量化，原权重得到 +0.615200，真实 W8 权重得到 +0.329556。A16 单独对照有 1 个输出值上溢裁剪，组合对照有 3 个，其中目标行占 1 个。所有对照中 3093 的分数仍高于 12829。MLP 的 W8 权重缩小了分差，投影边界 A16 对最终分差影响很小。对照内部使用 FP32 算术。复现时给上述脚本加 `--weights` 或 `--activations`，并用 `--output <新目录>` 保留原回执。原回执为同一捕获目录内的 `weight-control/fp32-block24.json` 和 `activation-control/fp32-block24.json`。
+
+再用同一 DLC 的 4 个 mask 相加输出、4 个 Softmax 概率输出及 7 个块内残差输出编码做独立和叠加对照。所有量化开关关闭时，FP32 和 W8 两个基线的 hidden 与八个新 KV 端口分别逐元素相等。W8 下单独加入 mask 相加输出、Softmax 概率输出和残差编码后，分差分别为 +0.321290、+0.330032 和 +0.328568。三者叠加为 +0.318932，再叠加投影边界 A16 为 +0.320466。15 个内部边界均无裁剪，掩码位置的概率均保留为零，概率行和最大误差为 2.90e−4。最后将 28 组投影改为对中心化 A16/W8 编码做精确整数点积，再按原输出编码舍入，分差为 +0.323507。该窗口的投影累加结果绝对值最大 24,860,721，均在有符号 32 位范围内。
+
+这些单窗对照未复现真机分差 −0.073725。精确点积使用可精确容纳整数和的 FP64，未模拟 HTP 的分段累加、乘法器、重定标和舍入实现。DLC 的边界编码也不能证明 HTP 融合算子在同一位置实际物化该张量。真机中间采样应先验证原样回注保持原端点输出，再用同输入替换单个算子。复现入口为 `pocketvoice-qwen17-final-block-replay.py <capture> --internal --output <新目录>`，完整回执为 `internal-exact-projection-control/fp32-block24.json`。两个隔离对照及其证据边界经 AgentIO 请求 `d2f8ab41-f6d9-4143-a2bf-b6d4de6cbb47` 交叉审阅。
+
+Debian 直接用归档量化 DLC 编译单张量 v73 Context，仅增加该目标行出现裁剪的第 26 层 MLP down projection 输出。探针的 12 个入口和 9 个原出口的名称、形状、类型及量化编码与原 Context 一致，新增 U16 输出为 `_mlp_down_proj_2_MatMul_output_0`，形状 `[1,4,2048]`、步长 0.005640416871756315、偏移 −14537。构建入口 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-tail-single-dlc-tap.sh`，Debian 产物目录 `$DEBIAN_BUILDS/htp-20261201/qwen17-tail-single-dlc-tap-YjYjo6QW/`。已按实机捕获的输入顺序生成 12 份具名输入和 `tap-inputs/inputs.txt`，端口回执为 `tap-inputs/tap-abi.json`，复现入口 `pocketvoice-qwen17-tail-tap-inputs.py <capture> <新目录>`。探针编译可能改变 HTP 融合或执行顺序，真机需先用相同输入核对原 Context 是否复现归档目标行，再核对加探针后九个原输出是否逐元素相同。
+
+随后在 EasyTier onyx 对同一份冻结输入执行原图两次、探针两次。原图复现了归档目标行的 hidden，四次的全部四行 hidden 和八个新 KV 输出逐位匹配。两次新增投影张量也逐位匹配，目标行与第四行各有一个 U16 最大码 65535。结果覆盖这一个反例窗口。温度从 32.3 °C 到 32.6 °C，系统热状态始终正常，独立目录已清理。复现入口 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-tail-tap-device.py <capture> <tap-context> <run-all-outputs> <新目录>`，回执为捕获目录内的 `tap-phone-aa-bb/report.json`。
+
+Debian 用相同边界编码导出对应 U16 投影码。W8 精确点积对照在目标行有 2,022/2,048 个码与 HTP 不同，相对 L2 为 1.41%，最大差 174 个码。两者达到最大码的位置完全相同，均为零基行 1 和 3 的通道 1793。把四行 HTP 投影输出按原编码回注 CPU 对照，只替换这一个节点，分差由 +0.323507 变为 +0.358299，仍未复现 HTP 的 −0.073725。该节点的差异可能继承自上游；同坐标最大码也不能单独确定 HTP 内部是否发生裁剪。后续可在同一 DLC 上用端点等价的探针对照该层残差和下投影输入。复现给上述 Debian 回放入口加 `--device-down26 <tap-1/0-_mlp_down_proj_2_MatMul_output_0.f32>`，回执为 `device-down26-control/fp32-block24.json`。
+
+用同一 DLC 再编制四张量探针。除了下投影输出，另采集下投影输入、MLP 前残差和 MLP 后残差。EasyTier onyx 上原图和探针各运行两次，四次的九个原输出逐位一致，新增的四个张量在两次探针间也逐位一致。用真机 U16 输入与归档 W8 权重做精确点积，按真机输出编码舍入。目标行仍有 1,705/2,048 个输出码不同，其中 1,050 个差值超过一码，最大差 71 码。全四行有 5,461 处未饱和的差值远离半步边界。用真实的两支路输入重算残差相加，四行仅 85/8,192 个码不同，最大差一码。该对照表明上游输入差不足以单独解释下投影路径的数值差异，无法据此确定融合、累加或重定标各自的贡献。
+
+分别向同一 CPU 对照回注真实下投影输入、MLP 前残差或完整 MLP 后残差，分差依次为 +0.360375、+0.246632 和 +0.268876。真实第 26 层输出作为下一层入口仍未复现真机错词，后续排查优先对拍最后一层。以构建脚本的 `--layer26` 选项生成四张量 Context，产物与精确点积输入在 Debian 的 `qwen17-tail-single-dlc-tap-nYjsz7Kt/`。复现精确点积使用 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-layer26-integer-control.py <DLC> <probe-dir>`，真机与点积回执在 `layer26-phone/{report,integer-control}.json`。复现 CPU 回注给原回放入口加 `--internal --device-layer26 <layer26-phone>`，回执为 `layer26-device-boundary-control/fp32-block24.json`。AgentIO 请求 `47267d78-d157-4d2c-b4cc-ffedc27f7e95` 独立复核了同输入比较和回注的证据边界。
+
+最后一层的五张量探针在 EasyTier onyx 重复通过九个原输出逐位对拍，层入口与上一个探针逐位相同。同真机 A16 输入和归档 W8 权重精确点积后的下投影，在目标行有 1,502/2,048 个码不同，524 个超过一码，最大差 215 码。两处残差以真实支路输入重算，最后一层注意力相加在目标行差 22 个码、最大一码，最终相加差 39 个码、最大两码。
+
+固定同一真实层入口、输出编码和 Head，CPU 末层两条支路重算得到分差 +0.268876。只换真机残差支路得到 +0.288276，只换真机下投影得到 −0.094434，两支路同换得到 −0.073540，接近原真机的 −0.073725。把真机下投影输入代入精确点积，再与真机残差相加，分差是 −0.075413。对这个窗口，真实下投影输入已经足以复现错词方向。精确点积虽然与真机输出有大量码差，仍复现目标分差的符号和大小。
+
+将真实 MLP 前残差作为 CPU MLP 入口，分差仍为 +0.272951，下投影输入有 2,950/6,144 个码与真机不一致。按本反例对 Head 两候选分差的绝对贡献排序，换入真机首个激活通道后分差降至 +0.070705，换入前 16 个后为 −0.037078。排序用到了该反例的实测结果，只用于选择下一处探针。现阶段把充分产生错词的差异缩到最后一层 MLP 前残差之后、下投影之前。仍需在原真机路径细分 RMSNorm、gate/up 投影、SiLU 和乘法，当前 CPU 混合对照没有证明具体内核或跨样本的因果。
+
+生成取样 Context 使用构建脚本的 `--layer27`，Debian 目录为 `qwen17-tail-single-dlc-tap-gVS5PAjp/`。真机、整数点积、支路重组和激活通道实验回执分别为 `layer27-phone/{report,integer-control,final-merge-control,activation-channel-control}.json`。回注使用原回放入口的 `--internal --device-layer26 <layer26-phone> --device-layer27 <layer27-phone>`，最终支路重组入口为 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-final-merge-control.py`。AgentIO 请求 `89c28277-05af-4b53-be5e-9ecff9dc2407` 复核了探针准入和两支路对照。
+
+同一窗口进一步采集末层 MLP 的七个边界。EasyTier 原图和探针各执行两次，九个原输出及两次探针新增张量分别逐位一致。与前一个末层探针重叠的残差和下投影输入也逐位一致。以相同真机残差为输入，末层 RMSNorm 使用官方 checkpoint 权重时，归一化输出相对真机在目标行最大差 316 个码，后缀分差为 +0.272760。只将该 RMSNorm 权重换为归档 DLC 的 U8 原码和原编码（步长 0.6000137925，偏移 0，偏置为零），归一化输出最大差降至一码，后缀分差变为 −0.074295。直接使用真机归一化输出时为 −0.075141，使用归档真机下投影输入时为 −0.075413，原真机为 −0.073725。由此可在同一真机残差下复现批量错词方向，归档静态归一化权重是此前 CPU 对照仍为正分差的主要解释。
+
+固定真机 RMSNorm 输出做精确 W8 投影，gate 和 up 在目标行的最大码差为 134 和 113。使用真实输入重算 sigmoid、SiLU 和最终乘积，最大码差分别为 4、1、1。替换真实 gate、up 或激活所得分差均保持为负，所测窗口的翻转无需假设具体融合内核故障。该对照针对 AR4 与 CPU 在同输入下的差异，AR1 与 AR4 的量化权重和运行状态仍需逐项对照。构建选项 `--layer27-mlp`，Debian 产物目录 `qwen17-tail-single-dlc-tap-SbcNcWmF/`，重放入口 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-final-mlp-control.py <DLC> <probe-dir> <checkpoint-dir>`。真机和重放结果保存在 `layer27-mlp-phone/{report,mlp-control}.json`。AgentIO 请求 `c8fb806e-e0bb-4ea1-84f8-f01fe5519601` 交叉复核了边界和独立样本的验证设计。
+
+继续对照已冻结的 256 槽 AR1 尾块 DLC。两图最后四层的八份输入及注意力后 RMSNorm 静态权重，U8 原码、步长和偏移全部相同。最后一层 MLP RMSNorm 的入口和出口 A16 编码仍不同，出口步长分别为 AR1 0.0028672733 和 AR4 0.0062099108。固定真机 AR4 残差和真实静态权重，仅换 AR1 的 RMSNorm 入口或出口编码，CPU 后缀分差分别为 −0.075223 和 −0.072658，两者同换为 −0.071992，归一化输出没有裁剪。静态权重解释 CPU 对照与真机 AR4 的差异；两图使用相同静态权重，且单独改变归一化端口未在该窗口恢复 AR1 结果。后续应采集同窗原生 AR1 的实际残差或更早状态做对拍。冻结权重与端口清单为 `layer27-mlp-phone/ar1-ar4-norm-weights.json`，端口干预回执为同目录 `ar1-norm-port-control.json`。复现给末层 MLP 重放入口加 `--ar1-norm-report <ar1-ar4-norm-weights.json>`。
+
+在 EasyTier onyx 重新执行冻结的 `validation-00364.wav`，复现 48 个 token 与 EOS，AR1/AR4 八组 Decoder 行和四组 Head 候选与归档逐位相同。新增同槽 166 的原生 AR1 尾块快照，在执行前保存已编码并解码读取的四个当前输入、八份历史 KV，在提交 KV 之前保存九个原输出。用原始共享 Context 中的 `layer0_ar1` 独立回放，12 份输入复现全部九个端点输出。五张量单图探针重复一致，但与原图相比，hidden 有 800/2,048 值变化，最后一个 K/V 各有 211/1,024 和 705/1,024 值变化。因此保留回执，未把该图的内部取样当作原生 AR1 状态。快照与探针回执位于同级 `qwen17-cross-00364-20261201-235504/` 的 `summary.json` 和 `native-tail-phone-retry/report.json`。
+
+在同一个原生 AR1 尾块上交叉回放当前 hidden 与可见 KV，保持原生 RoPE、mask、位置和后续评分。AR4 历史臂复制冻结的 AR4 历史，再把前一个有效行的新 KV 放入槽 165，目标槽或后续槽保持零。原生输入和历史复现全部九个端点。按 hidden/KV 来源，原生/原生、原生/批量、批量/原生、批量/批量的分差依次为 +0.259388、+0.252483、+0.370952、+0.365818，原 AR4 为 −0.073725。该窗口中的 AR4 hidden 和可见 KV 经转码送入原生尾块后，单换或同换均未带来负分差。这个对照固定的是原生执行图与原生 RoPE，不能据此将自然路径的全部误差归到某一内核。复现脚本为 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-native-tail-input-kv.py`，回执为新捕获目录内的 `native-input-kv-cross/report.json`。AgentIO 请求 `bfa28e7b-7bdf-490c-950c-ddce2f8db5db` 独立复核了当前输入、前缀和 KV 有效位的控制方法。
+
+同一快照复测只暴露 MLP 前残差的单张量探针。它与五张量探针的重叠内部残差和九个原输出逐位相同，均与原始共享 Context 存在同三处端点差异。两份独立编译探针都未通过原生残差采样准入。Debian 已用同一 DLC、同配置构建无探针单图对照，待用同快照验证，以区分单图重编译与新增输出的影响。构建入口 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-native-tail-tap.sh`，单张量与无探针产物分别在 Debian 的 `native-tail-tap-V2TEgGtY/` 和 `native-tail-tap-FedgsMg4/`，单张量回执为新捕获目录的 `native-residual-phone/report.json`。
+
+无探针 O=2 单图在冻结快照上与先前两份 O=2 探针的九个原输出逐位相同，仍与原始共享图在同三个端点有差异。新增取样输出并非此次差异的必要条件。原始 `capacity256/bundle/block-6/htp.json` 和编译日志记录 QAIRT `2.52.1.261105124957`、v73、SoC 85、O=3 和 AR1/AR64 双图权重共享。使用同版本 Linux 生成器、归档的两份量化 DLC 及相同配置重建双图，把无探针与仅 AR1 残差探针作为两臂。两图原有输入与输出 ABI 均与原包一致；探针臂只增加一个 AR1 输出。O=2 无探针回执为新捕获目录的 `native-no-output-phone/report.json`。AgentIO 请求 `1a068568-1c60-42e9-a0a1-3368ad43afd8` 复核了编译来源和逐端点对照。
+
+在 EasyTier onyx 上，按原配置重建的 O=3 共享图及单残差探针各重复执行两次，均逐位复现槽 166 的全部九个原生 AR1 输出。新增 MLP 前残差在两次探针执行之间也逐位相同。两份重建二进制与原包的摘要不同，运行保真证据以冻结输入上的 AR1 端点为范围。此次对照同时恢复了原生 O=3 与共享打包，尚未拆开两者的影响。使用构建入口的 `--shared-rebuild` 与 `--shared-residual` 重建，回执分别在 `shared-rebuild-phone/report.json`、`shared-residual-phone/report.json`，编译摘要为新捕获目录的同名 `*-compile.json`。
+
+真实 AR1 和 AR4 的末层 MLP 前残差相对 L2 差 4.04%。用同一残差分别重放两图的 DLC 后缀，AR1 权重和编码在 AR1 残差上为 +0.256791，与真机 +0.259388 接近；换 AR4 残差仍为 +0.401124。AR4 权重和编码在 AR1 残差上仍为 −0.191022。归档 AR1 的 gate、up、down 是有符号 W8、按输出通道量化；归档 AR4 三者为 U8、逐张量量化。固定已采集的 AR4 归一化输出、剩余算术、端口和 Head 分别替换三份 W8 权重，gate、up、down 单换为 −0.013374、−0.169056、+0.446924，三者同换为 +0.400231。该对照表明仅替换下投影权重足以翻转本窗口评分，待真机验证可用候选。复现给末层 MLP 脚本加 `--ar1-probe`、`--ar1-dlc` 与 `--ar1-norm-report`；回执保存在新捕获目录的 `shared-residual-phone/ar1-ar4-residual-cross.json`。
+
+冻结 DLC 下只把 AR4 尾块 O=2 改为 O=3，四行 hidden 和六个新 KV 端点发生变化，目标分差仍为 −0.055037，原 O=2 为 −0.073725。优化档位单独改变没有恢复此窗。构建选项 `--o3-control`，回执为原捕获目录的 `ar4-o3-phone/{report,focus-scores}.json`。另用原始 ONNX 与相同校准样本生成 W8A16 逐输出通道版本，检查了四层 28 个全连接权重的有符号码、量化轴、零偏移和正步长。该版本将多个权重一起改变，区别于 CPU 单换末层 down 的对照。构建脚本为 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-ar4-per-row.sh`，Debian 目录为 `ar4-tail-per-row-UkMb8Nev/`。
+
+逐输出通道尾块的 28 个矩阵共 201,326,592 个 W8 原码，及轴 0 的全部步长与偏移，均与冻结 AR1 DLC 一致。此次重新量化改变了九个外部端口的编码，端口名称、维度和 U16 类型保持一致。在 EasyTier onyx 上把同一份冻结的实际 AR4 尾块输入分别送入原图与候选图，各自重复两次。每份图自己的九个输出逐位可重复，两图之间输出不同。随后用原始 AR4 Head 处理两份 hidden，目标行的 19 个候选逐项一致。按照原 CPU 重排，原图选择 12829，分差 −0.073723；逐输出通道候选选择原生 AR1 的 3093，分差 +0.439049。该证据覆盖 `validation-00364.wav` 槽 166 的冻结窗口，尚未验证候选进入连续验证后的 KV 提交、其他分歧位置与独立录音。Debian 权重对照为 `native-weights-comparison.json`，原捕获目录的真机回执为 `ar4-per-row-phone/report.json` 和 `ar4-per-row-head/report.json`，Head 对拍入口为 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-ar4-tail-head-device.py`。
+
+随后把逐通道尾块接入完整 AR4 连续验证。采用同一 Native runner、Nominal、Head、冻结音频与 oracle tape，原图和候选交替先后执行。六个用例最终都匹配 137/137 token 与全部终止理由，包括强制 lane 2 拒绝后的 CAPACITY 和强制 lane 1 拒绝后的 LIMIT。候选实际通过批量提交 126 个 token，原图 123 个；AR4 目标预测偏差由 6 个降至 3 个。候选修复 `00364` 的索引 6，也消除了 `00645` 的两处目标偏差及容量用例的一处目标偏差。`00364` 仍在索引 10 预测错误，并在索引 47 将 EOS 预测为 token 13；`01021` 的索引 7 仍不同。以上三处由原生纠正维持最终输出，严格逐轮一致性仍未通过。此为带 oracle 和强制拒绝的单次正确性筛查，记录的时间不作为性能验收。复现在 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-ar4-per-row-continuous.py <tail-context> <output>`，回执和逐轮日志为 `qwen17-per-row-continuous-20261202-002231/`。AgentIO 请求 `017b8aab-9da0-44a7-88f5-a88eda5c673d` 复核了逐轮、最终输出与提交三类证据。
+
+离线使用 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-ar4-commit-audit.py <suite-directory>` 从每轮接受和原生纠正重建连续输出，核对了上述 12 个实验臂的 token 顺序、下轮逻辑位置、可写容量、实际批量提交数和原生纠正数。输出为 `commit-audit.json`。此审计覆盖日志中的提交位置和序列，未读取每轮 HTP KV 缓冲的原码。
+
+用同一量化选项构建第 20–23 层，并同时替换 AR4 最后两块。根据归档 ONNX 与原校准清单构建，28 个全连接权重均验证为有符号逐输出通道 W8。六个对照用例把 `00136` 换成独立录音 `00950`，其余保留。两臂最终都匹配 136/136 token 与六个终止理由；原图和两块替换分别有 7 和 4 个 AR4 目标偏差，批量提交分别为 121 和 124 个，12 臂均通过日志提交审计。两块替换仍在 `00364` 的 10、47 和 `01021` 的 7 分歧，也保留了两臂共同的 `00950` 索引 22 分歧。第 20–23 层替换未消除已知剩余反例。构建入口加位置参数 `20`，Debian 目录为 `ar4-tail-per-row-yzRmrkRz/`；真机回放入口加 `--earlier <block20-context>`，回执与提交审计在 `qwen17-per-row-two-tail-20261202-002624/`。
+
+在原图与单块逐通道尾块的连续拒绝点，额外记录实际 AR4 验证行、实际原生纠正行及各自 Head 的候选。从两条录音的四臂确认，新增记录复现既有最终 token 与拒绝位置。交换两份候选集合做原始 CPU 重排后，逐通道候选在 `00364` 的索引 10 与 EOS 索引 47 都仍由 hidden 决定赢家，两个 Head 均已包含正确 token。对应 hidden 相对 L2 为 14.85% 和 17.73%。`01021` 的索引 7 则相反，批量 Head 留下 1773、缺失同 tile 的 3837；用原生候选对同一批量 hidden 重排可恢复 3837，原图和逐通道尾块均如此。该结论来自实际拒绝和原生纠正状态，保留了此前提交历史。采样首轮的脚本参数名被命令列表覆盖，修复后复用经指纹校验的设备暂存目录，并完成全部四臂。复现加 `--trace-rejects`，交叉重排入口为 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-reject-head-cross.py`，原始逐轮日志、张量和 `head-cross.json` 位于 `qwen17-per-row-reject-trace-retry-20261202-003446/`。
+
+保留逐通道尾块、其余六个 AR4 块和原生 AR1 纠正链，只在冻结的每 tile 单候选与双候选 Head 间切换。EasyTier 六个用例两臂均匹配 136/136 个最终 token 与 EOS/CAPACITY/LIMIT，12 臂通过提交序列和位置审计。两候选修复了 `01021` 的索引 7，整条 16 个 token 不再需要原生纠正。批量提交从 124 增至 125，目标偏差 4→3；`00364` 的 10 与 47、`00950` 的 22 保持原有分歧，六组未见新增偏差。试验一次一臂，用于正确性筛查。复现给连续回放入口加 `--top2`，回执为 `qwen17-per-row-top2-20261202-003731/{summary,commit-audit}.json`，两臂使用同一 runner 且原生块遮罩为零。AgentIO 请求 `62581796-03ec-4cb4-8495-fd32449f8f73` 复核了漏选修复与新增偏差的判据。
+
+在原图及逐通道尾块的连续拒绝实际状态上，读取输入 embedding、七块输出和两路 Head 候选。读数重复了 `00364` 与 `00950` 的现有拒绝及最终序列，四臂通过提交审计。逐通道尾块的三个拒绝点，两路输入 embedding 都逐位一致，第一块输出相对 L2 已分别为 38.94%、35.95% 和 4.12%，最终为 14.85%、17.73% 和 5.65%。三处 Head 均已包含正确 token，交叉候选集合后仍由 hidden 决定赢家。第一块的 AR1 与 AR4 量化 DLC 实际使用相同的 28 个有符号逐输出通道 W8 矩阵，全部 201,326,592 个权重码及每通道步长、偏移逐项相同。
+
+`00364` 两个拒绝点的第一块 AR1/AR4 hidden 输出码均未到达量化端口边界；将原生值按批量输出编码重编码也未降低相对 L2。`00950` 的通道 1793 在双方都到达各自下界，AR1 为 −11.24376、AR4 为 −10.13453。把原生值按 AR4 端口重编码后，该块相对 L2 从 4.12% 降至 1.50%。重编码只衡量端口对本窗口数值差的贡献。回执为 `qwen17-per-row-block-trace-20261202-004121/` 下的 `head-cross.json`、`block0-weights.json`、`block0-ports.json`、`block0-hidden-ports.json` 和 `commit-audit.json`。采样代码由 `pocketvoice-qwen17-continuous-head-trace-source.py` 生成，使用连续入口 `--trace-rejects` 的逐块版本。
+
+在尾块逐通道与双候选 Head 的组合上，只把块 0 改用原生 AR1 逐行计算。每轮保存原生块受影响的 KV，逐行暂算后还原，再按接受行数提交。三条录音两臂最终都匹配 101/101 个 token 和三处 EOS，六臂通过提交日志审计。块 0 逐行版本消除了 `00364` 的索引 10 与 47，47 个后续 token 都经批量验证提交，无需纠正；`00645` 仍无偏差。`00950` 的索引 22 继续由原生纠正。因此同一个块 0 干预足以解决 `00364` 的两处已知剩余问题，未解决 `00950`，严格逐轮一致性仍缺证据。复现加 `--top2 --native-first`，回执为 `qwen17-per-row-native-first-20261202-004618/{summary,commit-audit}.json`。本次只比较了 0 与 1 两个原生块遮罩，未估计真实草稿下吞吐。
+
+从该轮同进程日志单列首 token 后的独立 AR1 步时之和，与 oracle 连续解码总墙钟相比，`00364`、`00950`、`00645` 的比率分别为 2.00、1.91、1.93。`00950` 仍有拒绝和原生纠正。这是同轮单次解码筛查，未运行实际 Draft，也未提供请求级 P50/P95。回执为同目录 `decode-timing-screen.json`。拒绝点固定 Head 分数还显示，`00950` 的 3837−36993 分差在原批量尾块为 −0.85857、逐通道尾块为 −0.10090，而各自原生纠正为 +0.11666、+0.09694，见逐块目录的 `00950-focus-scores.json`。
+
+对 `00950` 保持块 0 原生，并尝试逐一再换回一个块。掩码 1、65、3、5 都仍在索引 22 预测 36993，原生纠正成功，最终 31/31 token 与 EOS 一致。掩码 9 在相同索引的原生纠正也输出 36993，连续检查在 22/31 处停止。该臂完成时电池达到 42.3 °C，既有护栏阻止后续试验，系统热状态为 0。保存完整运行日志和原本未进入汇总的掩码 9 结果，并调整收集器在触发结束护栏前写入已完成臂。该臂温度超出筛查范围，未用于比较性能。回执为 `qwen17-per-row-mask-screen-20261202-005021/{summary,commit-audit,thermal-stopped-arm}.json`；AgentIO 请求 `033209c1-5c94-4971-89c9-a208375be791` 复核了单变量筛查、错误接受与提交证据的边界。
+
+降温后补跑其余两个掩码。33（块 0 和 5 原生）仍在索引 22 预测 36993，原生纠正后 31/31 token 与 EOS 一致。17（块 0 和 4 原生）修复了该位置，31/31 token 与 EOS 一致，30 个后续 token 均经批量验证提交，没有原生纠正。两臂都通过提交日志审计。17 是此单块增量筛查唯一达到该录音零目标偏差的配置，仍须将真实错词 36993 注入草稿以检查错误接受，并在其他录音和边界上回归。复现使用连续入口 `--top2 --native-masks=17,33 validation-00950.wav`，回执为 `qwen17-per-row-mask-screen-tail-20261202-005916/{summary,commit-audit}.json`。
+
+在 `00950` 的索引 22（从零计数）注入实际错词 36993，原生 AR1 的标准 token 是 3837。掩码 1 的校验日志为 `22,3837,36993,36993`，会接受错词，归档对照在提交错误行之前停止。掩码 17 的日志为 `22,3837,36993,3837`，正确拒绝，但基于已提交混合 KV 的原生纠正输出 36993。两臂都在 22/31 处终止为 `DIVERGED`，未达到严格 verifier 门槛。对照独立 AR1 两臂均为 31/31 和 EOS。
+
+同轮的 `00364`、`01021` 以及归档样本 `ascend-00031-0.wav`，两臂分别匹配 48、16、18 个 token 及 EOS，均无目标偏差或纠正。`capacity-lane2` 的掩码 1 正确拒绝并纠正注入，16/16 和 CAPACITY；这一臂结束时电池 42.1 °C，护栏在落盘后中止，掩码 17 未跑。七个完整一致的运行通过提交位置日志审计。入口使用 `--top2 --native-masks=1,17 --archived-regression --inject validation-00950.wav:21:1:36993 validation-00950.wav validation-00364.wav ascend-new-01021.wav ascend-00031-0.wav capacity-lane2`。回执为 `qwen17-per-row-mask17-injected-20261202-010626/{summary,commit-audit}.json` 与各臂日志。AgentIO 请求 `5f06aeb5-f492-4d08-b64f-1af6fc54ddc6` 独立复核了注入判据和各里程碑的证据边界。
+
+原生纠正固定在 KV 槽 181，用同一个输入 token 17340、相同 AR1 Decoder 和 Head 做分区替换。纠正前槽 181–183 的原生 KV 逐码保持与该轮暂算前一致。只把本轮刚提交的槽 180 替换为原生值，仍得 36993；仅把更早的槽 0–179 恢复为原生，保留混合的槽 180，即恢复 3837；全恢复也得 3837，还原混合状态又得 36993。块 0 与原生逐码一致，块 1–6 的较早历史各约有 16 万码不同。该点的纠正失败可用更早已提交的混合历史解释。对照版本由 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-injected-kv-source.py` 生成，经上述回放入口的 `--runner` 运行。回执见 `qwen17-injected-kv-controls-20261202-011057/`。
+
+掩码 17 的另一个隔离版本在首次拒绝后清空混合历史，从原始音频提示重新执行原生 prefill，并逐 token 确认先前提交的前缀，再由原生 AR1 完成本请求。`00950` 确认全部 22 个前缀 token，索引 22 纠正为 3837，最终 31/31 和 EOS。容量夹具确认 3 个前缀 token，最终 16/16 和 CAPACITY。两例均通过提交游标和实际纠正、后续 token 的日志审计。达到 42.0 °C 时两例已完成并落盘，护栏结束会话。`00950` 单次重建成本为 2,445.52 ms，包含重新 prefill，未做重复性能测量。此回退处理的是已观察到拒绝且前缀仍正确的情况；严格模式仍需要发布前证明接受路径与同状态的原生 AR1 一致，尤其是原始 Head 与 Decoder 的误接受反例。AgentIO 请求 `fcaf30c8-2dec-4434-b382-3de48684c6e4` 复核了位置对齐和该回退的适用范围。
+
+复现使用 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-canonical-fallback-source.py` 生成 `oracle-ar4-17-canonical-fallback.cc`。两种隔离 runner 均以 NDK Clang `--target=aarch64-linux-android28 -std=c++20 -O3 -ffp-contract=off -DPV_KV_CAPACITY=256 -static-libstdc++` 构建，引用 QAIRT 的 QNN、HTP 头文件和本目录，链接 `-ldl`。用上述回放入口传 `--runner <新 runner> --top2 --native-masks=17 --inject validation-00950.wav:21:1:36993 validation-00950.wav capacity-lane2`，再用同目录的 `pocketvoice-qwen17-ar4-commit-audit.py` 读回执。本轮记录在 `qwen17-canonical-fallback-20261202-011319/{summary,commit-audit}.json` 及各臂日志。
+
+另建提交前的原生对照，冻结 tape 只提供候选，实际生成的原生 token 决定是否接受及最终停止原因。每轮 AR4 暂算后恢复临时改动，原生 AR1 的七块 Decoder 和 Head 逐一步进，原生 KV 独占正式历史。日志同时保存草稿、从同一轮前缀出发的影子验证结果、原生判定、提交游标及纠正。影子验证可以使用批量 Head，或使用逐行原生 Head 隔离 Decoder 差异。此对照每步仍执行原生推理，并额外运行影子图，作为正确性参考；批量 KV 提交计数为 0。
+
+用冻结原图、掩码 18 与批量 Top2，在 `00589` 索引 10 复现候选 48583 被影子结果接受，原生提交前检查输出 40990，最终 13/13 与 EOS 一致。后首 token 诊断耗时 1,879.36 ms，同次独立 AR1 逐步合计 1,208.96 ms，属于单例成本对照。保留原图和掩码、改用影子逐行原生 Head，在 `00040` 索引 4 观察到影子输出 498，原生检查输出 11，最后 15/15 与 EOS 一致。两例的提交日志审计通过。原始回执分别为 `qwen17-strict-admission-head-20261202-011843/` 和 `qwen17-strict-admission-controls-20261202-012026/`。第二批在完成 `00040` 后 EasyTier 中断，已保存该例和中断日志。AgentIO 请求 `f390413d-1553-4242-98d4-47392af7eb2f` 复核了四个已知误接受点、原生位置语义以及 GLM 所复用的纯判定函数边界。
+
+重连后用同一 runner 和已核验资产补齐。四条绝对索引注入均命中，并逐一核对实际首 token、原生纠正、提交游标及 EOS。批量 Top2 的 `00589` 重现误接受；原生影子 Head 下，`00040`、`00764` 复现 Decoder 误接受，`00188` 在本轮的原生历史起点和 Nominal 档下，影子与原生检查都直接选 6638。实际原生检查四条均拒绝错词，共 66/66 token、4/4 EOS，批量提交 0 行。其后首 token 诊断耗时为同轮独立 AR1 步时和的 1.49–1.68 倍，且执行顺序固定，此结果只用来估计正确性对照的开销。末臂 42.2 °C，护栏在落盘后结束会话。补测回执为 `qwen17-strict-admission-controls-resume-20261202-012130/`。
+
+复现用 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-strict-admission-source.py` 生成 `oracle-ar4-17-strict-admission.cc`，沿用前述 NDK 编译参数。回放入口传 `stock <输出目录> --top2 --native-masks=18 --runner <新 runner> --archived-regression`，按用例指定 `--inject ascend-00040-0.wav:1:3:498 --inject ascend-00589-0.wav:9:1:48583 --inject ascend-00188-0.wav:13:2:101970 --inject ascend-00764-0.wav:13:1:57553`。对 `00040`、`00188`、`00764` 分别加 `--native-shadow-head <完整文件名>`，并在位置参数列出要运行的用例。可发布的加速路径仍需证明批量结果与原生 AR1 的一致性并通过实际草稿净收益门槛。
+
+连续提交用 Nominal 在同一 11.2 秒录音、另一条既有反例和 240 槽容量夹具对照完整 AR4 与只替换最后一块的变体。两臂最后都分别复现 48/22/16 个原生 token 及 EOS/EOS/CAPACITY。11.2 秒录音的 AR4 校验目标在索引 6、10 偏离，替换尾块后修正索引 6，保留索引 10 的偏差，并在索引 47 将 EOS 预测为 13，最终由原生纠正路径恢复 EOS。另一录音和容量夹具的目标差异分别从 2、1 减为 0，范围限这两条。因此最后一块可改变目标反例，单独替换仍不满足严格 verifier 门槛。复现入口 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-last-native-continuous.py`，双臂原始日志与结果在 `followup-20261201-123202/qwen17-last-native-continuous-20261201-225552/`。
+
+0.6B 的 256 槽独立基线导出使用 18 条真实 BF16 trace，留出含 3 条 prompt 超过 128 槽的录音。AR1 和 AR64 的起始层 0–20 默认 ORT 均通过；起始层 24 默认设置超差，关闭图优化后通过原有容差。14 张图均生成 v73 Context。隔离 CLI 将 WAV 读入上限设为 18 秒，记录真实 prompt 槽数。四条留出分别为 82、151、160、161 槽，真机均以 EOS 正常结束，四条与对应 BF16 的完整 token 都有差异。另用 17.3 秒的拼接音频实测 240 槽输入加 16 个生成 token 达到 256 槽。0.6B 的 256 槽原生基线与 128 槽 ASCEND 分开保存。转换证据在 `$DEBIAN_BUILDS/htp-20261201/qwen06-capacity256/`，真机证据在 `followup-20261201-123202/qwen06-256-native-retry/baseline.json`。该规格的 AR2/4/8 七块都已另行生成 v73 Context，起始层 24 均使用关闭 ORT 图优化的严格通过记录。
+
+0.6B / 256 槽四条留出的原生 AR1 对照覆盖 125 个可比较位置。下表各档独立运行七块和配套 Head，并用同一位置的真机 AR1 KV 建立每个窗口。
+
+| 宽度 | 逐位置 token 匹配 | 首拒绝前累计匹配 | 真实容量夹具 | 固定 oracle 耗时占 AR1 单步总耗时 |
+| --- | ---: | ---: | ---: | ---: |
+| AR2 | 122/125 | 122/125 | 15/15 | 68.8% |
+| AR4 | 121/125 | 120/125 | 15/15 | 36.9% |
+| AR8 | 121/125 | 108/125 | 15/15 | 20.6% |
+
+所有 AR1 控制请求匹配冻结的 256 槽 token 和终止原因。固定 oracle 耗时包含 KV 快照、Decoder、Head 和重排。真实 Draft、纠正执行及事务提交需要另计。逐层图和计时结果保存在 `followup-20261201-123202/qwen06-256-oracle-matrix-summary.json`。
+
+在发生差异的两条录音上，交换 AR1 和 AR4 Head 的输入 hidden。对同一份 native AR1 hidden，两个 Head 最终选择 61/61 一致；对同一份 AR4 hidden，两者也 61/61 一致。四处候选差异都随着 AR4 Decoder/KV 路径输出复现，hidden 相对 L2 为 5.16–7.74%。记录在同级 `qwen06-256-head-cross/summary.json`。
+
+### 0.6B / 256 槽混合 Decoder 对照
+
+逐块对照从同一窗口开始，用独立 AR1 每块的真实 hidden 输入跑 AR4，后者读取窗口起始的冻结 KV。两条出现错字的音频共有 427 组逐块记录，四处错字的首块相对 L2 为 21.03–26.32%。只替换首块的输出仍剩三处错字。将首块 AR4 输出按 AR1 网格重新量化，四处均仍存在。将七块输出都按 AR1 网格量化后仍剩三处。
+
+Debian 将 AR4 首块校准集从 92 个窗口扩到 200 个，加入 AR1 校准策略中的 prompt 采样点。留出集仍为 33 个窗口。首块 `hidden_out` 的量化步长从 0.0002072 变为 0.0907375，接近原 AR1 的 0.0907373。替换这一张图后，冻结 AR1 对照仍全通过，AR4 在普通集的 125 个位置出现 5 处差异，原图为 4 处。两图在同一真实容量夹具上都是 15/15。回执见 `followup-20261201-123202/qwen06-256-prefill-calibration/`。
+
+三个首块 DLC 的同名记录中，44 个 W8 编码均相同。252 个可比 A16 编码中，原 AR4 有 17 个步长与 AR1 相差至少 2 倍，增加 prompt 校准后为 0；两种 AR4 都只有 24 个编码完全相同。该对照说明范围接近仍不足以保证验证一致。记录在同级 `dlc-activation-comparison.json`。
+
+固定原始 AR4 首块 W8A16 DLC，只将 HTP Context 编译级别从 O=2 改为 O=1。21 个端口的维度和量化编码完全一致，真机普通集却有 110/125 个 token 不同，容量夹具有 12/15 个不同。其余六块及 Head 沿用旧图。结果确认编译级别本身可改变输出；O=1 在本规格直接排除。记录在 `followup-20261201-123202/qwen06-256-o1/`。
+
+在同一批 200 个校准窗口和同一份 ONNX 上关闭两组的转换器化简，仅实验组覆盖 16 个 RMSNorm 激活的 AR1 编码。DLC 显示 16 个覆盖均生效，两组可见算子的名字、类型和顺序相同。普通窗由 120/125 改善到 122/125，容量由 15/15 退化为 14/15，仍无法作为严格 verifier。实验组同时有五个新 KV 输出端口的量化步长微调，其中一个端口的 offset 变动 1。回执见 `qwen06-256-norm-control/`、`qwen06-256-norm-pinned/` 与 `qwen06-256-prefill-calibration/normalization-pin-audit.json`。
+
+混合试验使用前五块 AR1、后两块 AR4 和批量 Head。同一请求从独立 prefill 起步，轮间保留提交的 KV。四条录音和一条 240+16 容量夹具共 145/145 token、4/4 EOS、1/1 capacity limit 与独立 AR1 一致。预先知道正确候选时，解码用时为同轮 AR1 对照的 73.9–79.3%。改为前六块 AR1 的结果同样一致，用时为 85.8–87.2%。该时间包含候选图、重排和 KV 提交，排除真实 Draft 与 prefill。
+
+分别在第 0、1、3 行注入一次错误候选，以 AR1 纠正后续跑。三条检测均保持全 token 和停机结果相同，解码用时为 AR1 的 85.5–92.1%。另在一条录音的每轮首位注错，30 次拒绝全部纠正，用时为 AR1 的 3.98 倍。这些用例以已知正确 tape 提供其余候选，统计仅适用于该测试负载，未验证真实草稿净收益。脚本位于 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen06-hybrid-{chain,reject}-{source,run}.py`；逐 token 记录和汇总在 `followup-20261201-123202/qwen06-256-hybrid-{chain,reject}/`。
+
+扩展到 ASCEND 的 18 条分层样本（中文、英文、混说各 6 条）后，前五块 AR1 的连续对照只有 16/18 条完全匹配。英文 `ascend-00514-0.wav` 的位置 7 将标点 token 13 改为 11。中文 `ascend-00656-0.wav` 的位置 8 将 EOS 151645 改为 151643。把尾块重新锚定在真实 AR1 窗口起始 KV，仍可复现这两处，说明它们无需跨轮累计才会出现。前六块 AR1 保留了中文样本的 EOS，英文仍有同一偏差。记录在 `qwen06-256-hybrid-ascend/` 与 `qwen06-256-hybrid-divergence/`。
+
+尾部 KV 对照保留目标 token 的真实 AR1 hidden、位置和可见范围。先用原 AR4 同批新 KV 重现错误，再把前置行移到历史槽，在同一布局下分别喂 AR4 和 AR1 的真实前置 KV。英文 13→11 和中文 EOS 151645→151643 都保持。英文样本把目标移到 AR4 的第 0 行，只执行一个有效行并读取真实 AR1 历史，仍输出 11。这个结果把问题进一步缩小到目标行自身的跨图算子或量化路径。回执见 `qwen06-256-tail-kv-lane/`。
+
+另保留原生 AR1 尾块，仅在输入、输出或两侧模拟 AR4 的 hidden 网格。两条样本的输入网格替换后与原生 hidden 逐元素相同，输出网格替换的相对 L2 为 0.0114% 和 0.0166%。英文样本各组仍选 13，原 AR4 尾块选 11。这个实验只覆盖 hidden 端口；结合前置 KV 对照，当前差异优先定位到跨宽图的内部实现。记录见 `qwen06-256-tail-port-grid/`。
+
+为尾块定位归档了两处失败窗口的 AR1 与 AR4 原始 U16 输入和输出，并附张量维度、步长与偏移。每组在原 Context 中独立执行两次，合计 184,320 个标准输出码全部一致。对照可直接重放，无需重新识别音频。夹具在 `followup-20261201-123202/qwen06-256-tail-tensors/`。
+
+继续在尾块第一层的注意力输出投影 `o_proj` 单独添加探针。CPU 同宽对照未改变标准输出，AR1/AR4 分别覆盖 166/33 个留出窗口。真机在各自原始输入上复跑两轮，带探针和原图的全部标准输出码分别 18,432/18,432 与 73,728/73,728 一致。在 `ascend-00514-0.wav` 的位置 7，AR1 与 AR4 的该投影输出相对 L2 已达 3.32%。两路没有饱和码，单纯由探针输出网格舍入所能解释的上界约 0.052%。此处已出现内部偏差。记录见 `qwen06-256-tail-oprobe/position-7-comparison.json`。
+
+对同一位置分别验证 Q 投影、Softmax 概率和 `o_proj` 输入的三个单输出探针。每一对探针在真机都保持原图 21 个标准张量端口编码，以及 AR1 的 18,432 个、AR4 的 73,728 个标准输出码。Q 投影跨宽相对 L2 为 0.060%，Softmax 概率为 1.89%，注意力聚合输出已达 3.35%。用捕获的 Q/K/V 在 CPU 重算，跨宽概率和聚合的相对 L2 分别只有 0.075% 和 0.147%。改用各自捕获的真机概率与 V 计算时，两路复现真机聚合的相对误差都小于 0.08%，被遮挡槽的真机概率均为零。这个窗口的主要偏差在进入 V 聚合前已形成。记录见 `qwen06-256-tail-qprobe/fp64-attention-from-ported-tensors.json` 及同级 `qwen06-256-tail-{qprobe,pprobe,vprobe}/`。
+
+对齐 67 个可见键后，真机掩码前的 QK 分数跨宽相对 L2 为 0.0331%，而真机 Softmax 概率为 1.887%。直接对各自捕获的分数做 FP64 Softmax，仍与对应真机概率相差 1.722%（AR1）和 1.553%（AR4）。分数探针也通过了各自同宽逐码对照。该窗口将主要差异定位到掩码前分数与 Softmax 输出之间，仍需区分掩码相加后的内部量化与 Softmax 实现。
+
+同宽透明的掩码后分数探针发现，16 个头的 1,072 个可见码中有 30 个跨宽相差一级。解码后的分数相对 L2 为 0.475%，最大差 0.157。用这些真机分数在 CPU 重算 Softmax，两档的真机概率与重算结果只差 0.072% 和 0.070%。这条录音中，主要差异可定位到掩码相加后的实际量化分数。分数和概率探针均保持原图标准输出逐码一致。回执见 `qwen06-256-tail-mprobe/` 及 `qwen06-256-tail-qprobe/fp64-attention-from-ported-tensors.json`。
+
+在同一 FP32 图、原校准清单和关闭转换器化简的条件下，只把尾块第一层掩码相加输出的 U16 编码覆盖为 AR1 的步长 0.152985334396、偏移 −65,366，匹配 DLC 已核实。控制与覆盖两图均通过 v73 端口校验，英文反例在原 AR4 批内、换前置 KV 和单有效行对照中仍是 13→11。将捕获的 AR1 概率与 AR4 的 V 在 CPU 上相乘，可把聚合相对 AR1 的偏差从 3.35% 降至 0.090%。这条录音中概率路径有足够解释力，单独合并编码仍未恢复 token。真机对照见 `qwen06-256-tail-scoregrid-{control,pinned}/`。
+
+另在隔离图中把第一层 Softmax 的输入换为外部输入。CPU 的 33 个窗口能逐值复现标准输出。首次转换中，量化器剔除了死分支的 `past_key_0`，显式删掉该端口后才完成转换。未固定输出编码时，七个标准输出端口的编码改变。固定全部标准输出编码后，真机原样送回 AR4 分数仍改变 50,450/73,728 个输出码，赢家仍是 11，因此未执行 AR1 单行替换。另在原图结构下同时对齐掩码相加前后的两组编码，DLC 均已验证生效，英文反例仍是 13→11。记录见 `qwen06-256-tail-score-input{,-pinned}/` 与 `qwen06-256-tail-scoregrid-paired/`。
+
+局部对照仅把尾块第一层在 `Add` 前使用的遮挡值下限从 −10,000 改为 −80。CPU 的 33 个留出窗口标准输出逐值相同，v73 图通过端口检查。真机英文反例仍由 13 变成 11，整条验证链上的中文 EOS 反例也保留。此结果关闭当前单层掩码范围修正。证据见 `qwen06-256-tail-maskrange/summary.json`。
+
+固定原 Context，再只把被遮挡位的输入 U16 从 0 改为 65,011（约 −79.96），保留有效位，在 AR1/AR4 分别按原始、替代、恢复各跑两次。两档全部标准输出与概率码维持一致。另查 DLC，原图第一层 Softmax 的输入步长约 0.153，掩码范围缩小后的图约 0.00165。用原图 DLC 网格在 CPU 上模拟舍入仍未复现真机概率，不能把差异单独归因给该编码。固定图回执见 `qwen06-256-tail-mask-fixed-context/summary.json`。
+
+固定 AR4 Context，在英文反例第 2 行仅把可见键 0 的掩码输入由 65,535 改为 65,534。16 个头都只有该键的掩码后分数下降一级，其他行不变。真机概率变动 678 个码，使用捕获分数计算的 FP64 Softmax 预测 686 个码变动，概率变化的码值差最大 6、RMS 0.37。两张探针在基线、干预及恢复状态的标准输出均逐字节互相一致，两次运行也一致。干预后相对原始图有 23,394/73,728 个标准输出码变化，恢复原掩码后全部复原。这个实验用同一图验证了分数量化的微小变化会沿 Softmax 向下传播。掩码在各头和层共用，单键改动未模拟 AR1 各头的具体差值。复现脚本 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen06-visible-mask-device.py`，原始分数、概率和回执在 `qwen06-256-tail-visible-mask-code/`。
+
+在这 18 条音频上回放已生成的真实 SenseVoice 候选。仅在首个文本标记后、具备四个候选时验证一次。17 条触发，累计接受 20 个候选，两条接受全四个。18/18 完整 token 和终止结果与独立 AR1 一致。即使省去草稿识别和分词开销，解码总时间仍为 AR1 的 1.122 倍。已验证的混合图继续仅用于实验，当前 S1 候选按该策略停止推进。记录在 `qwen06-256-hybrid-draft/`。
+
+固定三 token 的 S0 使用 0.6B / 128 槽和原始 AR64 前缀路径，另做 14 条录音的交叉配对，两组各按相反顺序执行。原 AR1 两轮 28/28 与冻结基准一致。S0 两轮各 12/14 一致，两个差异均出现在三 token 前缀已接受之后。中文 `ascend-00809-0.wav` 改变 EOS ID，混说 `ascend-00228-0.wav` 改变后续文本 token。含差异请求的热整句 P50 从 860.05 ms 降到 745.76 ms，P95 从 1,414.63 ms 降到 1,307.05 ms。这一结果保留为数值变化实验。配对日志见 `followup-20261201-123202/qwen06-s0-warm-paired/`。
+
+0.6B AR4 的逐行展开图在 CPU 上复现了四个 AR1 单元，24 行逐位相同。onyx 上的新图在 6 个窗口、21 个有效行的首块对照中显著偏离原生 AR1。单看首行，hidden 相对 L2 为 215–248%，中位数 223%；后续新旧 KV 编码差无法解释第一行偏差。这个量化图保留为失败实验。结果位于基线档案下的 `followup-20261201-123202/row-outer/device-comparison.json`。
+
+使用两条混合 trace 所转换的 1.7B AR8/128 七块与批量 Head 在 onyx 实测两条冻结请求。补录轨迹的留出样本匹配 11/12 个可比较位置，首个满批窗口第一个候选不一致；独立额外样本匹配 21/21。按每窗口首拒绝截断，累计接受前缀 25/33 个位置。独立 AR1 两条均匹配冻结 token 和 EOS。窄样本转换通过后仍有真机偏差，严格 verifier 门槛尚未通过。证据在 `followup-20261201-123202/qwen17-ar8-oracle/summary.json`。
+
+独立 1.7B AR8 Head 在相同的 8 行真机输入上匹配 AR1 最终重排 token 8/8，152 个 tile 候选匹配 149 个。结果位于同一目录的 `qwen17-ar8-head/comparison.json`。
+
+### M2 / M3 推进条件
+
+E01 先核对同一 KV 状态下的 AR1/AR2/AR4/AR8 输出和 EOS，再用总耗时除以实际提交 token 数，计入候选、复核、纠错和回退。只有实测净收益为正才扩展规格或推进训练。AR16 取决于前几档的收益。
+
+可配置 S0 固定前缀在 0.6B 和 1.7B 上各验证命中、最后一个候选错误、EOS 输入拒绝及生成额度不足。八个场景的最终 token 和终止原因均与各自的禁用对照一致。两模型各测一条录音，向上游保留原默认行为。回执在 `build/pocketvoice-m2/s0-prefix/device-20261201-123454/evidence.json`。
+
+S1 单轮的乐观预算在同一 1,410 段上累加可由成功前缀替代的 AR1 token 时间，再扣除实测 PC SenseVoice 和重分词耗时。假设串行 Draft、忽略 verifier 与回退成本，0.6B 的 AR2/4/8 平均每段剩余预算为 −7.3/11.4/20.6 ms，1.7B 为 22.8/54.7/71.9 ms。预算只用于筛查，不能作为端到端提速结果。证据为 `ctc-draft-full/optimistic-ar1-budget.json`，复现入口为 `$EXPERIMENT_SCRIPTS/pocketvoice-ctc-oracle-budget.py`。
+
+Android CPU 上用 SenseVoice INT8 和原生 Qwen tokenizer 跑 20 条按语种和时长分层的 ASCEND 分段。草稿端到端 P50/P95 为 112.35/207.30 ms，重分词 P50 为 0.11 ms。原生 tokenizer 对这 20 条草稿与 Hugging Face 输出一致，六个额外探针中内嵌多空格和 Unicode 组合用例不同。Android 与归档 PC 的 CTC 文本 13/20 相同。在两模型真实 AR1 前缀上分别接受 28/167 和 19/167 个候选 token。用相同样本的原始 AR1 单步耗时计算零 verifier 成本的串行预算，0.6B 的 AR2/4/8 每段均值为 −86.3/−68.2/−51.1 ms，1.7B 为 −83.1/−63.2/−47.7 ms。结果保存在上述基线目录的 `followup-20261201-123202/s1/{analysis,native-optimistic-budget}.json`。该轮测的是独立 CPU 草稿，未测与 HTP 音频编码重叠的成本。
+
+并行诊断在 1.7B HTP 音频前处理开始前启动同一 SenseVoice CPU 草稿，按先后与反序各做一轮 20 条配对。80 次控制与并行请求全部匹配冻结 token、EOS 和实际 PCM。40 次并行请求中有 38 次在首个 ASR 文本标记前备好草稿；最长实际匹配前缀中位数为 0。控制和并行组的 AR1 完成 P95 为 1,967/1,867 ms，两组始终走 AR1 发布路径。该差值包含前处理并行及设备运行状态，推测加速仍须另测。在 `followup-20261201-123202/s1-overlap/paired-analysis.json` 保留逐项时间和候选对照。
+
+用上述 40 次实际 Android CTC 候选，离线固定只在首个文本标记到达且候选足够时发起一次验证。AR2/4/8 各触发 35/27/21 次，其中 23/15/11 次没有一个正确前缀 token。用独立 AR1 的原始时间戳计算，三档每次验证可容纳的平均总开销上限分别为 39.1/78.9/101.4 ms。即便验证、回退和提交都免费，三档热整句 P50 的乐观估计也只从 1,233.3 ms 降至 1,197.1 ms（2.94%）。此结果属于 1.7B / 128 槽的一次验证策略和这批样本，保留真实批量验证成本缺项。逐条数据见 `s1-overlap/single-round-ready-budget.json`。
+
+0.6B / 256 槽另做了 18 条真实 CTC 候选回放，候选来自 Android 6 条、PC 12 条。17 条触发批量验证，共接受 20 个 token，18/18 最终 token 和终止原因与 AR1 一致。汇总解码时间由 20.21 秒增至 22.67 秒，增加 12.2%，另有候选生成成本。原始回执见 `qwen06-256-hybrid-draft/summary.json`。
+
+DFlash 的 1.7B 公开权重依赖 Decoder 第 2、8、14、20、26 层的中间状态。移植前需要验证这些输出的带宽与 RPC 成本，以及目标 embedding、Head、mask token、RoPE 和提示模板。CTC 路径先采用严格 greedy 校验。若另做允许改写输出的模式，单独记录准确率。
+
+在 onyx 上用 1.7B / 256 槽另测四条冻结录音。A 为原生 AR1，B 并行运行 SenseVoice INT8 CPU、重分词，在首个文本标记就绪时最多用一次混合 AR4。混合配置采用掩码 94 和逐行原生 Head。每条先运行两次预热，再做 AB/BA 配对。独立原生 AR1 轨迹仅用于发现不一致后中止和核对最终结果。24/24 次（含预热）逐 token 与 EOS 一致。8 次正式 B 中有 4 次及时就绪并实际验证，共提交 11/16 个候选、纠正 2 次。验证中位用时 263.81 ms，CTC 与重分词完成时间中位数为 331.15 ms。端到端 P50/P95 从 1,135.90/2,219.15 ms 变为 1,237.81/2,159.78 ms，首 token P50 从 175.06 升至 212.45 ms。四条诊断录音的 P50 慢 9.0%。本轮结束此配置的 S1 筛选，保留原生 AR1，DFlash、DSpark 训练及 MTP/EAGLE-3 仍无推进依据。可用 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-live-ctc94-device.py` 复跑。逐臂数据与版本记录见 `followup-20261201-123202/qwen17-live-ctc94-20261201-210251/summary.json`。
+
+### GLM 与 APK 验收证据
+
+- GLM-ASR-Nano-2512 的本地 Transformers 实现可导入 `GlmAsrForConditionalGeneration` 和 `GlmAsrProcessor`。输入为 16 kHz 音频。实现分开暴露 `audio_tower`、`multi_modal_projector` 和 `language_model`，便于逐段参考对拍。BF16 使用官方 ModelScope revision `d17ac1a44329454bbb989fe0c1a4ef88eb028689` 的实际权重，三条分别生成 23、9、8 个 token，均以 EOS 结束。音频卷积与 projector 的留出张量相对 L2 中位数分别为 13.44% 和 0.57%（各 3 条）。Decoder 第 0 层的 128 槽浮点导出与 Transformers DynamicCache 对齐，5 条音频的 hidden 最大绝对差 0.000046。真机 W8A16 在留出集的 18 个位置中，hidden/new K/new V 的相对 L2 中位数分别为 2.69% / 1.24% / 9.21%。模型资料见 [官方模型卡](https://huggingface.co/zai-org/GLM-ASR-Nano-2512)。
+- Android 集成已有隔离 Debug 和 unsigned Release 构建记录。四组真机回执覆盖 0.6B 128 槽、1.7B 128/256 槽及模型自动发现，共 12 次文本匹配研究 runner，12 次均有 RPC 轮询归零回执。下一轮 APK 验收需覆盖热状态触发 Nominal、失败回退、取消和长时服务释放。
+
+- 30/60 分钟验收已准备独立脚本 `pocketvoice-apk-ar1-lifecycle.py`。它只面向 `com.stt.mobile.ar1validation`，逐请求采集系统热状态、功耗投票和轮询释放回执，并记录 STOP 前后 `dumpsys meminfo`、监听端口和原生线程退出。预检已验证隔离 APK 的包名及 EasyTier 设备身份，设备当前尚未安装该隔离包。长时资源释放和自然中度热状态下的 Nominal 回退仍待实测。
+
+- 异网 ADB 版长测连续完成 17 次识别，最后一条在第 1,021 秒落盘，17 次均确认 RPC 轮询归零。EasyTier 随后掉线，未达到连续 30 分钟与正常 STOP 的验收条件。
+- 为隔离传输因素，改用手机本地 loopback 探针。原包的两次重启均未进入就绪状态。重装隔离包后恢复冷启动，第一条返回文本并完成轮询归零。第二条在收到音频并发出 Turbo 投票后，30 秒内未返回结果，日志也缺少该请求的轮询归零。APK 的启动与推理停顿仍需分别定位。同机独立 AR1 runner 能正常识别并以 EOS 结束。本轮已移除临时隔离包。
+
+- 隔离 APK 使用同一模型做三档短对照。Turbo 时钟且关闭轮询完成 138 秒内 3 次请求和正常 STOP。Nominal 和 Turbo 长轮询各有一次未就绪且均早于首条请求投票。关闭轮询的长测完成 11 次请求，最近一次成功在第 625 秒。第 12 次以 loopback 客户端状态 5 终止，表示连接或发送失败。末尾的首个 Head 回执属于已成功返回的第 11 次请求。所有已采样热状态为 0，热降档与 30 分钟验收仍未完成。 后续在两个隔离冷启动上获取 native 栈。首个栈中引擎线程位于 Qwen tokenizer merge 解析；换掉该解析后仍未就绪，并实测该应用 cgroup 的 freeze=1 且线程等待点为 do_freezer_trap。调试附加后该次日志推进到 QNN deviceCreate。已撤回 tokenizer 对照改动，继续核对启动与冻结策略。
+
+- 解锁后，在可见 Activity 下从私有 bundle 启动隔离服务。EasyTier ADB 转发成功返回 8 次相同文本，最后一条在第 224 秒，热状态为 0。Windows 转发随后消失，重连确认同一 APK PID 仍监听。后续手机本地探针连接超时。Android 事件记录随后显示原 PID 被 `UserDefined:MiResMonitor:wakelock` 终止，进程被 Activity 重新拉起。已移除当轮隔离包并确认转发清空。证据在 `$EVIDENCE/pocketvoice-apk-policy/forward-20261201-092910/`。隔离分支把 wakelock 限制在启动的 15 秒内，隔离 Debug 已构建成功。
+
+- 改为 15 秒唤醒锁后，系统电源日志显示超时自动释放。下一轮返回 20 次一致文本。手机自动锁屏后，同一 PID 的 cgroup 进入冻结，转发出现多次超时并最终返回空响应。原始请求、进程资源、转发异常和冻结采样位于 `$EVIDENCE/pocketvoice-apk-policy/forward-20261201-094441/`。继续测试正常可见 Activity，并保留锁屏条件下的失败记录。
+
+- 隔离 Activity 可见且保持亮屏时，EasyTier 端到端长测持续 1,802.7 秒，68 次返回相同文本，0 次转发恢复，最终正常 STOP 并释放监听端口。请求 P50/P95 为 1,031/1,635 ms；单进程 358 次采样，峰值 PSS/RSS 为 178,679/300,428 KiB，系统热状态最高 0，电池 92%→88%。整机能耗单轮估算包含亮屏、应用界面和请求间空闲，不能用于比较推理功耗档。证据在 `$EVIDENCE/pocketvoice-apk-policy/forward-20261201-100026/measurements.json`。锁屏下连续服务仍未通过。
+
+- 最终边界短测通过 0.6B 正常识别、空音频和 25 秒超长帧拒绝及同连接恢复。隔离构建在申请真实 HTP 投票后注入一次图错误，日志确认轮询归零、请求失败和下一条恢复。另一次请求进入推理后 41 ms 内由手机端触发 STOP，记录轮询归零和取消，连接未返回该请求文本。随后在同一 APK 进程切到 1.7B，两次 STOP 均确认原生线程退出、服务停止和监听关闭。回执在 `$EVIDENCE/pocketvoice-apk-policy/boundary-20261201-110641/receipts.json`。此轮结束后移除隔离包和转发。 带安装文件摘要的边界复跑已安装并验证同一个隔离 Debug APK。启动 Activity 时锁屏覆盖了验证界面，未获得保持亮屏的窗口，脚本在任何边界请求前停止并卸载。原来通过的短测仍以 `boundary-20261201-110641` 的历史回执为准。复跑证据见 `$EVIDENCE/pocketvoice-apk-policy/boundary-20261201-174702/`。 第二次复跑确认 Activity 起初保持亮屏，两个模型包都已复制，随后 Activity 失去可见状态，进入边界脚本后在首条请求前退出。测试包已卸载。见 `$EVIDENCE/pocketvoice-apk-policy/boundary-20261201-180152/receipts.json`。
+
+- 带 APK 指纹的边界验收随后通过。脚本在启动验证界面前暂存 0.6B 和 1.7B，用同一已安装的隔离 Debug APK 完成正常识别、空音频、25 秒超长、RPC 错误复位和恢复、在途取消、同 PID 模型切换，以及两次 STOP 释放。手机安装文件和本地产物的 SHA-256 相同。完整回执和产物绑定在 `$EVIDENCE/pocketvoice-apk-policy/boundary-20261201-180557/{receipts,artifact}.json`。此前 30 分钟运行的产物指纹仍缺失。
+
+- 在隔离 APK 接入已有 TCP CANCEL 帧。取消按连接和协议段号匹配未认领的请求，解码退出后回收队列；结果发布绑定原连接。Debian 本地连接回归连续通过五轮，覆盖同段号重用、旧连接替换、半关闭期间等待多条 FINAL、显式 ID 0 与无 ID 的兼容性，以及 STOP 唤醒等候的读线程。复现命令为 `bash scripts/test_mobile_network_server.sh`，Windows 的原队列与 codec 测试也通过。新版 APK 使用单 worker、768 MiB Gradle JVM 构建，从段 341 的音频回调到 AR1 取消日志相隔 133 ms。测试在看到该请求进入推理后发出 wire CANCEL，该段未返回文本。同一连接的段 342 正常返回 67 字节。旧版边界用例在新版同轮通过，STOP 后卸载隔离包并关闭监听。通过的 APK 归档于 `$EVIDENCE/pocketvoice-apk-policy/wire-cancel-build/final-debug/`，真机回执与版本指纹见 `boundary-20261201-192538/`。
+
+- 追加核对 Debug 与 unsigned Release 中五个 QAIRT 运行时文件。HTP、System、Prepare、v73 Stub 和 Skel 在两包内字节一致，也都匹配冻结 CLI 与本机 QAIRT 2.52.1。绑定指纹的 Debug 边界日志两次确认从 APK 的 native 目录加载包内 Skel。onyx 原厂 Skel 的入口为 `qnn_skel_handle_invoke`，包内为 `qnn_2_52_1_skel_handle_invoke`。异网真机单样本控制使用 SDK 配套组合，得到冻结的 7 个 token 和 EOS。只改为原厂 Skel 路径时，FastRPC 确认打开原厂文件，但初始化失败 `QNN device create: 14001`，DSP 日志记录 ELF 段加载错误。改用原厂 ARM 库，检测到 core 2.22 / system 1.2，低于当前 runner 要求的 2.41 / 1.16，启动即拒绝。仓库对 sherpa-onnx SenseVoice/Paraformer 的原厂 Skel 约定按原流程核验。当前隔离 AR1 的验收只覆盖包内 SDK 组合。两个原厂尝试都未进入 Context 加载，原厂组合的图包兼容性仍缺证据。归档在 `$EVIDENCE/pocketvoice-apk-policy/artifact-inventory/vendor-abi-20261201-185242/qualification.json`。
+
+- 配对试验使用同一新版隔离 APK、0.6B AR1/128 图包与 5.1 秒固定音频，以 Turbo 下启用或关闭 RPC 延迟与轮询组合做 AB/BA。每臂 66 秒、12 次手机本地协议回环请求；48/48 逐字节文本一致，四臂均正常 STOP 并释放监听。全程放电，亮度 1,541、系统热档 0，电池温度 41.1–41.7 °C，电量 55%→54%。启用轮询时热整句 P50/P95 由 970/1,000 ms 降至 800/810 ms，首 token P50/P95 由 194.5/205 ms 降至 158.5/162 ms，RTF 中位数约由 0.190 降至 0.157。四次服务就绪为 4.54–4.59 秒，采样最高 PSS/RSS 为 187,898/324,400 KiB。关闭和开启轮询的整机能耗均值为 3.432、3.651 J/音频秒，两组分别增加 0.400、0.037 J/音频秒。能耗包含亮屏和请求间隙，结果覆盖这一段音频和所测放电窗口。脚本校验每条文本、实际投票、轮询复位和 STOP。数据与版本指纹见 `$EVIDENCE/pocketvoice-apk-policy/paired-20261201-193401/summary.json`，复现入口为 `$EXPERIMENT_SCRIPTS/pocketvoice-run-apk-paired.py --run`。
+
+- 宿主机用当前隔离分支的原始投票代码和 QAIRT 头文件检查 10 种热档与错误路径。模拟正常、轻度、中度、读取错误、温度恢复与热服务不可用，以及强制 Nominal、Turbo/RPC 配置失败和轮询复位重试。调用顺序、投票 ID 和析构清理全部符合预期。此处模拟的是 Android 热档返回值与 QNN 回执，自然升温降档仍须实机观测。生成入口为 `$EXPERIMENT_SCRIPTS/pocketvoice-apk-thermal-policy-test.py`，构建命令与结果见 `$EVIDENCE/pocketvoice-apk-policy/thermal-host-20261201/`。
+
+- 给隔离包补做锁屏恢复探针时，手机安装文件与本地 Debug APK 的 SHA-256 一致，锁屏前本机回环逐字节匹配固定文本。90 秒内未同时捕获锁屏和熄屏状态，因而没有执行锁屏期间及解锁首条识别。隔离包已卸载，监听已关闭。证据见 `$EVIDENCE/pocketvoice-apk-policy/lock-20261201-174145/`。
+
+- 新锁屏入口将 APK、fixture、预期原始响应和设备模型包绑定到已通过的放电配对。锁定请求前后均检查熄屏及锁屏状态，单独保留锁屏请求结果。恢复通过需要同 PID、解锁后首条完整文本、STOP 及监听释放，脚本在收集失败时仍清理隔离包。已通过 `pocketvoice-run-apk-lock-recovery.py --check-assets` 和手机端脚本的 shell 语法检查，实机需配合手动锁屏及解锁。
+
+- 用户配合的同版锁屏复测完成。基线与解锁后首条在同一 PID 20299 均匹配预期的 67 字节文本。锁定样本在 DOZE/熄屏间进入 cgroup 冻结，12 秒回环请求超时；解锁时同 PID 恢复运行，首个请求在约 2 秒内返回。STOP 后释放监听并卸载隔离包。结论覆盖解锁恢复，锁屏持续识别仍失败。设备状态、请求、原始响应和版本指纹在 `$EVIDENCE/pocketvoice-apk-policy/lock-20261201-210955/`。
+
+- 同版 Debug 的 30 分钟复测绑定了安装 APK、原始音频帧和 0.6B/128 图包。第 1,298.484 秒收到第 49 条精确匹配响应，49/49 相同，P50/P95 为 1,125/1,346.6 ms。测试 Activity 约第 12 分钟离开前台，系统之后以 `MiResMonitor:wakelock` 终止 PID 13804，同轮没有产生正常 STOP。MiResMonitor 消息中的隔离包 UID 10499 与实际被终止进程 UID 10524 不同，因此不能据此认定本版本持有了 600 秒唤醒锁。采样峰值 PSS/RSS 为 184,525/316,888 KiB，热档始终 0，电池最高 42.2 °C，采样窗口电量 34%→29%。测试包和转发已清理。原始数据见 `$EVIDENCE/pocketvoice-apk-policy/forward-20261201-211354/`。复测入口 `pocketvoice-run-apk-forward-probe.py --bound --visible-service --keep-screen --seconds 1800 --interval 25` 已增加同 PID 启动时刻、Activity 前台、屏幕状态及当轮 STOP 回执检查，新检查未再次实机长跑。
+
+- 复测入口继续收紧证据。1800 秒后发送最后一条请求，并要求响应的协议段 ID、文本和元数据布局正确。正常 STOP 同时要求当轮原生日志、端口关闭以及隔离前台服务从系统服务记录中消失。单独记录 STOP 请求与确认的时间，并检查设备 boot ID。宿主内存流已验证正确段、错误段、无段 ID、缺元数据和 Error 帧五种场景。改进后的脚本尚待下一次用户允许的实机长测。
+
+- 隔离 APK 分支修正了发布脚本中已过时的 PC 段 ID、VAD 配置和 Android 连接关闭断言，分别检查现有 wire codec 调用、配置字段读取和持锁关闭顺序。隔离分支 `verify_release.bat --static-only` 及 wire codec 专项通过。该次发布检查只覆盖静态项和原生单测。
+
+- 记录了当前 `app-debug.apk` 和 `app-release-unsigned.apk` 的摘要、包名、版本和签名检查。隔离 Debug 包 `com.stt.mobile.ar1validation` 签名有效。Release 包 `com.stt.mobile` 尚无签名。本轮产物记录与早先设备长测独立，历史回执中缺少当时 APK 的摘要。清单见 `$EVIDENCE/pocketvoice-apk-policy/artifact-inventory/inventory.json`。
+- 用户决定本晚暂缓同版 30 分钟前台复测。保留上次中断回执，30 分钟和正常 STOP 尚待在同一轮验收。
+
+
+- APK 诊断分支的 Android Release 构建通过，关闭诊断探针生成的 unsigned 包包含 arm64 `libstt_native.so`、QNN HTP 和 v73 stub/skel。单独运行的音频队列、共享 wire codec、QNN C API、Android 压力脚本和发布脚本单测均通过。现有全量静态入口在 `pc_wav_suite.test.js:93` 的 PC segment ID 字符串断言失败，主工作树同样失败。另跑的移动端集成静态脚本对 `NetworkServer::stop` 的旧源码形式断言失败，其断言与 `network.cpp` 均未被本轮改动。实际手机报告仍以 Debug 隔离包为范围，未签名发布包未安装到手机。
+
+- 加入 TCP CANCEL 的隔离工作树已重建 Release，Ninja 单 worker、Gradle JVM 768 MiB、QNN 开启、图故障探针关闭。ARM64 Release 中的 HTP、System、Prepare、v73 Stub 和 Skel 与真机通过的新版 Debug 逐字节一致，Release 的原生库不含故障注入文件标记。包名为 `com.stt.mobile`，签名检查确认尚未签名。产物与核对结果在 `$EVIDENCE/pocketvoice-apk-policy/wire-cancel-release-20261201-194834/`。
+- 12 月 2 日用 APK 诊断工作树当前版本重跑 `scripts\verify_release.bat --static-only`。全部静态检查和音频缓冲原生测试通过，包括此前失败的 PC segment ID 与 Android STOP 检查。音频任务队列及共享 wire codec 的宿主测试也通过。另在 Debian 复制当前网络测试及其依赖后运行 `scripts/test_mobile_network_server.sh`，覆盖同段取消后重用、半关闭后多条响应、换连接隔离、旧段 ID 与显式零 ID、STOP 收尾，结果通过。参数与源文件指纹在 `$EVIDENCE/pocketvoice-apk-policy/offline-network-20261202-005706/`。本次为当前源树的离线验证，未验证签名 Release 和同版长测。
+
+### 验收、分工与发布
+
+- 精度按 ASCEND 覆盖率、全量和语言分层 CER/WER/MER 核查。0.6B 已实测高于 MER 增量 0.5 个百分点目标。无损路径仍以固定 HTP AR1 的逐条 token 与 EOS 为准。
+- 性能按同设备、同图包和同功耗档配对，初筛目标为热整句 P50 下降至少 10%、P95 持平或改善。分别记录冷启动、首 token 和 RTF。M2 的 oracle 耗时只覆盖已知正确候选的实验条件。
+- 资源验收记录峰值 PSS/RSS、可取得的 DSP 分配、CPU 时间、温度、电量和每秒音频整机能耗。健壮性覆盖空音频、超长、EOS、容量耗尽、服务启停、切换、取消与 RPC 错误。
+- 原路线将基准、Host/KV、验证图、Draft、GLM 和 APK 分为六路。并行工作使用独立分支，交付时附提交、复现命令、数据和失败项。
+- 发布次序仍按原路线推进。应用侧验收 QAIRT 打包和稳定性，研究侧先交付可复现的 Qwen3 runner，再验证推测解码。第二个模型和通用 verifier 跑通后再决定是否拆出独立仓库。
 
 ## 构建与运行
 
@@ -43,3 +599,11 @@ runner 接受以下参数：
     ./qwen3-ar1-06 "$RUNTIME_DIR" "$BUNDLE_DIR" 64 1 prefill "$WAV"
 
 用 qwen3-ar1-17 或 qwen3-ar1-17-256 运行匹配的 1.7B 模型包。runner 输出每个 token、EOS、各阶段耗时及 RPC 设置回执。自动热回退和 APK 生命周期内的轮询释放仍需集成和真机验证。
+
+设置 `PV_AR1_PROFILE_BLOCKS=1` 可额外输出每条音频的逐图执行时间。格式为 `block_profile,阶段,图序号,累计毫秒`，其中 `prefill` 和 `decode` 分别按各自的图执行顺序编号。合并图占用一个序号。
+
+### 基线复跑
+
+`baseline-manifest.json` 按 runtime、runner、模型输入和 Context 记录冻结资产，文件名相对调用方传入的目录。128/256 槽单独保存。先按照本节的图包布局在目标设备私有测试目录准备资产和语音，再运行 `replay_frozen.py`，传入 `--serial`、`--model`、`--runtime`、`--runner-dir`、`--bundle`、`--contexts`、`--wavs`、`--tape` 和 `--output`。用 `--mode turbo` 复跑快档。
+
+tape 为 JSONL，单条至少包含 `wav`、`tokens`、`stop`，也接受 ASCEND 逐条带 `segments` 的记录。复跑检查设备版本和资产指纹，逐条输出实际 token、终止原因、阶段耗时、命令与一致性。用 `evaluate_draft.py <ASCEND-AR1-JSONL> <summary.json>` 可在 PC 复跑固定前缀和 N-gram 离线重叠统计。 用 `score_ascend.py <manifest.json> <HTP.jsonl> <BF16.jsonl> <summary.json>` 重算分层精度、总体 MER、EOS 和覆盖率。已用两档各 1,315 条记录验证重算。
