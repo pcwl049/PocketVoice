@@ -9,7 +9,40 @@ def replace_once(text, old, new):
     return text.replace(old, new, 1)
 
 
-def generate(code, fixed_mask=None):
+def use_row_rollback(code):
+    start = code.index("    std::pair<double,size_t> replayNativeWindow")
+    end = code.index("    uint64_t prefixHash", start)
+    method = code[start:end]
+    method = replace_once(method, "        const auto before=historyCodes();", r'''        if (!valid || position>capacity || valid>capacity-position)
+            throw std::runtime_error("Invalid native KV write window");
+        const auto rowCodes=valid*headWidth;
+        std::vector<uint16_t> snapshot(cache_.size()*heads*rowCodes);
+        const auto visit=[&](auto transfer) {
+            auto* saved=snapshot.data();
+            for (const auto& entry : cache_) {
+                auto* data=static_cast<uint16_t*>(entry.first->pointer());
+                for (size_t head=0; head<heads; ++head) {
+                    transfer(data+(head*capacity+position)*headWidth,saved);
+                    saved+=rowCodes;
+                }
+            }
+        };
+        visit([&](const auto* source,auto* saved) { std::copy_n(source,rowCodes,saved); });
+        const auto restore=[&] {
+            visit([&](auto* destination,const auto* saved) { std::copy_n(saved,rowCodes,destination); });
+        };
+        const bool audit=std::getenv("PV_QWEN06_FULL_KV_AUDIT")!=nullptr;
+        const auto before=audit ? historyCodes() : std::vector<uint16_t>{};''')
+    if method.count("restoreHistory(before);") != 2:
+        raise ValueError("Unexpected native replay restore sites")
+    method = method.replace("restoreHistory(before);", "restore();")
+    method = replace_once(method, "if (historyCodes()!=before)", "if (audit && historyCodes()!=before)")
+    method = replace_once(method, "return {graphMs,before.size()};",
+                          "return {graphMs,audit ? before.size() : snapshot.size()};")
+    return code[:start] + method + code[end:]
+
+
+def generate(code, fixed_mask=None, row_rollback=False):
     marker = "    uint64_t prefixHash(size_t position) const {"
     code = replace_once(code, marker, r'''    std::vector<uint16_t> historyCodes() const {
         std::vector<uint16_t> codes;
@@ -54,6 +87,8 @@ def generate(code, fixed_mask=None):
     }
 
 ''' + marker)
+    if row_rollback:
+        code = use_row_rollback(code)
     if fixed_mask is not None:
         entry = """        for (auto& block : oracle)
             decoderMs += block.run(hidden,cos,sin,mask,position,valid,nullptr,0,false,nullptr,false);
@@ -137,11 +172,14 @@ def main():
     parser.add_argument("source", type=Path, help="generated same-hidden Head crossover source")
     parser.add_argument("output", type=Path)
     parser.add_argument("--fixed-mask", type=int, help="apply one subset to every candidate window")
+    parser.add_argument("--row-rollback", action="store_true", help="save only this window's writable KV slots")
     args = parser.parse_args()
     if args.fixed_mask is not None and not 0 <= args.fixed_mask < 128:
         parser.error("fixed mask must select only the seven Decoder blocks")
+    if args.row_rollback and args.fixed_mask is None:
+        parser.error("--row-rollback requires --fixed-mask")
     source = args.source.read_text(encoding="utf-8")
-    args.output.write_text(generate(source, args.fixed_mask), encoding="utf-8")
+    args.output.write_text(generate(source, args.fixed_mask, args.row_rollback), encoding="utf-8")
 
 
 if __name__ == "__main__":
