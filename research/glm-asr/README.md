@@ -83,3 +83,11 @@ AR4 连续写入另用六条留出录音逐条对照原生 HTP AR1，真实耳�
 使用整套共享包完成七条现场配对。AR1 和 1-gram 各 14 臂、230 个输出 token，合计 **460/460 token 与 28/28 停止原因**匹配冻结原生输出，其中 24 次 EOS、4 次容量停止。1-gram 在 10 个臂中触发 16 窗，提交 8/60 个候选，原生纠正 16 次。解码 P50/P95 从 1,874.78/3,648.91 ms 变为 1,836.66/4,153.77 ms。将各条共同的音频图与前缀处理计时计入，热处理路径 P50/P95 从 17,034.64/23,196.95 ms 变为 16,996.52/23,701.81 ms。现场 1-gram 配置低于 10% 的 P50 改善目标，且 P95 退化，保留原生 AR1 默认。
 
 共享整套运行的进程峰值 RSS 为 212,548 KiB，运行期间系统可用内存最低为 2,856,980 KiB。这两个值分别描述进程 RSS 与整机可用内存，独立双图未取得相同配对的资源对照。批前和批后 Android 热状态均为 0，电池最高 36.4 °C。用 `pocketvoice-glm-live-ngram-device.py <输出目录> --shared-matrix <共享图目录>` 重放，回执见 `build/glm-live-ngram-shared-20261202-034120/{summary,performance-audit}.json`。
+
+用 QAIRT Genie 的 standalone tokenizer 直接加载 GLM 官方 `tokenizer.json`。宿主对照覆盖 19 条归档 SenseVoice 文本和 12 条空白、数字、Unicode 等边界，31/31 token 序列与 Hugging Face 一致。空输入直接返回空序列。另从三条试验 WAV 重新生成官方音频特征和 prompt，与部署中的三个冻结夹具逐字节一致。记录在 `build/glm-standalone-tokenizer-parity-20261202.json` 与 `build/glm-live-ctc/pcm-feature-binding/parity.json`。
+
+在共享 GLM 图包上跑 Android SenseVoice INT8 CPU 现场草稿。每个 B 臂在 GLM 音频图之前发起识别与分词，用 prefill 结束时已就绪的草稿尝试一次 AR4，候选为前四个有效 token。A/B 每臂重新执行音频图、prefill 与解码，按 ABBA 或 BAAB 排序。三条录音各来自普通语音、真实耳语和粤语容量停止，合计 **232/232 token 与 12/12 停因**匹配冻结 AR1。六次草稿均及时就绪，设备端分词 6/6 与 Hugging Face 一致。实际提交 12/24 个候选，AR1 纠正四次。三条各自的提交数为 8/8、0/8、4/8。
+
+含音频图、prefill、并行草稿、验证和纠正的热处理路径 P50/P95 为 18,720.60/20,509.65 → 17,388.20/20,314.08 ms，P50 改善 7.12%，低于 10% 初筛目标。仅解码的 P50/P95 为 2,573.61/2,915.12 → 2,481.51/3,112.97 ms。SenseVoice P50 为 303.97 ms，分词 P50 为 1.19 ms。计时从预先计算的 GLM Mel 输入开始，模型冷加载、原始音频到 Mel 和请求 I/O 另测。样本量足以保留这版一次验证的筛选结论，原生 AR1 继续作为默认。设备样本峰值进程 RSS 472,560 KiB，最低可用内存 2,625,412 KiB，电池最高 39.3 °C。
+
+复现先生成并构建 `$EXPERIMENT_SCRIPTS/pocketvoice-glm-live-ctc-source.py` 对应的 Android runner，再用 `pocketvoice-glm-live-ngram-device.py <输出目录> --ctc --shared-matrix <共享图目录>`。回执见 `build/glm-live-ctc-shared-20261202-035213/{summary,performance-audit}.json`。
