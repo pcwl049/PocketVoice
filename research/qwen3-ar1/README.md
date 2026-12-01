@@ -450,6 +450,16 @@ Debian 用相同边界编码导出对应 U16 投影码。W8 精确点积对照�
 
 复现用 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-strict-admission-source.py` 生成 `oracle-ar4-17-strict-admission.cc`，沿用前述 NDK 编译参数。回放入口传 `stock <输出目录> --top2 --native-masks=18 --runner <新 runner> --archived-regression`，按用例指定 `--inject ascend-00040-0.wav:1:3:498 --inject ascend-00589-0.wav:9:1:48583 --inject ascend-00188-0.wav:13:2:101970 --inject ascend-00764-0.wav:13:1:57553`。对 `00040`、`00188`、`00764` 分别加 `--native-shadow-head <完整文件名>`，并在位置参数列出要运行的用例。可发布的加速路径仍需证明批量结果与原生 AR1 的一致性并通过实际草稿净收益门槛。
 
+#### 两个原生 Head 误接受点的首层对照
+
+固定掩码 18、原生 Head、原始图包和 Nominal 档，在 onyx 复现 `00040@4`（窗口起槽 50，lane 3）与 `00764@14`（起槽 100，lane 1）。批量影子分别选中注入的 498 和 57553，正式原生判定分别选 11 和 3837。两条最终逐 token 匹配 15/15、20/20，均为 EOS，批量提交 0 行。块 0 的原始 U16 输入在绑定完成后保存，九份输出在 KV 写回前保存，同时记录量化参数、原生逐行历史及两路 Head 的候选与重排分数。
+
+在同一设备直接加载原 Context、回放这些原码。AR1 六行与 AR4 两窗各自的九个官方端点都逐码复现。用冻结 DLC 在 Debian 构建首层 `/input_layernorm/Mul_1_output_0` 单输出探针（AR1 O=3、AR4 O=2），再分别重放同宽输入。八次探针执行的 **72/72 个原端点**也逐码一致。按实际槽位对齐后，两个目标行的 embedding 相对 L2 分别为 0.0055% 和 0.0064%，首层 RMSNorm 为 0.0538% 和 0.0492%。这是误差出现的位置，尚无证据表明这处差异足以翻转 token。
+
+离线用冻结的 FP16 权重和原重排次序交叉两份候选。第一个反例中，影子 Head 的原集合没有 11；补入两路候选合并集合后，498 仍以 1.02555 的分差领先 11，原生 hidden 上 11 则领先 0.07529。第二个反例两路 Head 都保留 3837 和 57553，保持候选集合相同后仍随 hidden 翻转，原生与影子的 3837−57553 分差为 +0.30659 和 −0.81726。两例仍需追踪 Decoder 差异，补候选不足以修复这两个回放。
+
+复现材料在 `build/m2-strict-window-capture/`。依次使用 `pocketvoice-qwen17-strict-window-source.py`、`pocketvoice-qwen17-strict-window-device.py`、`pocketvoice-qwen17-block0-rmsnorm-probe.sh`、`pocketvoice-qwen17-block0-u16-device.py` 和 `pocketvoice-qwen17-first-rmsnorm-compare.py`。保留两份 `phone/*.window.json` 及原码、`replay/report.json` 和 `replay/comparison.json`。AgentIO 请求 `b5b0736a-2377-4494-9d0d-fc65d28c7638` 复核了同窗槽位与 KV 保存顺序。
+
 在 1.7B AR4/256 严格原生判定中，将后续窗口的 token 暂存到发布前，先验证影子执行已恢复原生历史，再在原生验证阶段施加中断。容量夹具先提交 13 个 token，定向线程信号在下一条暂算后中断该窗，检测到 57,307 个历史码改动；恢复后从原游标发起独立回放，16/16 token 和容量停因一致。`00950` 先提交 5 个 token，第二条暂算前设置 1 ms 的时钟预算，在 86.69 ms 的同步原生行返回后回滚，检测到 114,601 个码改动。从该游标用原生 AR1 续跑得到 31/31 token 和 EOS。两臂均逐码核对 14,680,064 个历史值，发布游标在中断时保持原值。取消臂的后缀记录属于测试恢复回放。复现先运行 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-strict-interrupt-source.py` 再运行 `pocketvoice-qwen17-strict-publish-source.py`，回放用 `--strict-interruption cancel` 或 `--strict-interruption deadline`。回执在 `build/qwen17-strict-interrupt/publish-{cancel,deadline}-20261202-040951/`。
 
 另用与冻结资产摘要一致的 QAIRT 2.52.1 HTP provider 查出同步 `graphExecute` 支持 signal，异步版本未提供相同能力。在一份冻结 GLM AR4 首块输入上，1,000 µs 的 SDK 超时返回 `QNN_GRAPH_ERROR_TIMED_OUT`，用时 5.72 ms。由辅助线程约 1 ms 后触发 SDK abort，返回 `QNN_GRAPH_ERROR_ABORTED`，用时 4.69 ms。两次 signal 均成功释放，随后对同一个图无 signal 重跑，24,576 个 U16 输出码逐项恢复，解码输出也与归档一致。回执为 `build/qwen17-strict-interrupt/htp-signal-capabilities.log` 和 `htp-signal-graph-20261202-041455/raw.log`。
