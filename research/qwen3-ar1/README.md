@@ -478,6 +478,10 @@ Debian 用相同边界编码导出对应 U16 投影码。W8 精确点积对照�
 
 真机与离线回执在 `build/m2-strict-window-capture/attn/{slot-remap,slot-remap-mask,mask-probe/replay}/`，同级保留两个 replay 入口、列对齐审计及 CPU 边界检查。AgentIO 请求 `f6e1f676-2313-45fd-aae3-3daab997d3da` 复核了槽位干预、输出探针和 QAIRT 输入绑定的范围。
 
+在槽位对照中进一步从冻结 DLC 读取四层八路 K/V 的合流和对称 MatMul 编码。对每个历史端口枚举 U16 原码并反求目标码，分别按完整转换链与直接按 MatMul 格点匹配。两种模型下八路共 8,192 个目标码均可表示，但真机目标 hidden 仍有 1,998 和 1,990 个码不同（相对 L2 为 1.1292% 和 1.0589%）。对齐物理列后，两臂的有效 post-mask logits 仍分别差 2 和 3 个码，Softmax 各差 149 个码。关闭槽位搬移作为原位置的严等价对照。回执为 `attn/slot-remap-lattice/{summary,column-aligned}.json`。AgentIO 请求 `ac5a9f85-a220-46dd-9443-5adda12c0f27` 复核了合流编码和准入条件。
+
+同一冻结 DLC 的 AR1 O=3 也可暴露 post-mask 与 Softmax，独立重放六行时全部 54 个原端点逐码相同。按可见逻辑槽对齐原生 AR1 和批量 AR4 的真机结果。两处反例的 post-mask 相对 L2 为 0.8846% 和 0.9609%，Softmax 为 1.9372% 和 2.8171%。将原生 logits 重编码到 AR4 网格后差异几乎不变。用采集的概率和 V 重算加权输出，各档相对真机残差约 0.05%。仅交换 Softmax 概率，加权输出相对 L2 改变 1.5686% 和 1.4036%；仅交换 V 则为 0.0561% 和 0.0508%。这解释了两个冻结窗的首层加权注意力差异主要由概率传入，并未证明是哪一个 QK 算子先产生该差异，也未验证 token 修复。复现和端点回执见 `attn/mask-probe-ar1/`，交叉对照见 `attn/cross-width-mask.json`。
+
 在 1.7B AR4/256 严格原生判定中，将后续窗口的 token 暂存到发布前，先验证影子执行已恢复原生历史，再在原生验证阶段施加中断。容量夹具先提交 13 个 token，定向线程信号在下一条暂算后中断该窗，检测到 57,307 个历史码改动；恢复后从原游标发起独立回放，16/16 token 和容量停因一致。`00950` 先提交 5 个 token，第二条暂算前设置 1 ms 的时钟预算，在 86.69 ms 的同步原生行返回后回滚，检测到 114,601 个码改动。从该游标用原生 AR1 续跑得到 31/31 token 和 EOS。两臂均逐码核对 14,680,064 个历史值，发布游标在中断时保持原值。取消臂的后缀记录属于测试恢复回放。复现先运行 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-strict-interrupt-source.py` 再运行 `pocketvoice-qwen17-strict-publish-source.py`，回放用 `--strict-interruption cancel` 或 `--strict-interruption deadline`。回执在 `build/qwen17-strict-interrupt/publish-{cancel,deadline}-20261202-040951/`。
 
 另用与冻结资产摘要一致的 QAIRT 2.52.1 HTP provider 查出同步 `graphExecute` 支持 signal，异步版本未提供相同能力。在一份冻结 GLM AR4 首块输入上，1,000 µs 的 SDK 超时返回 `QNN_GRAPH_ERROR_TIMED_OUT`，用时 5.72 ms。由辅助线程约 1 ms 后触发 SDK abort，返回 `QNN_GRAPH_ERROR_ABORTED`，用时 4.69 ms。两次 signal 均成功释放，随后对同一个图无 signal 重跑，24,576 个 U16 输出码逐项恢复，解码输出也与归档一致。回执为 `build/qwen17-strict-interrupt/htp-signal-capabilities.log` 和 `htp-signal-graph-20261202-041455/raw.log`。
