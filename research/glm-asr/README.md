@@ -4,6 +4,8 @@
 
 `glm_ar1.cc` 复用 Qwen3 AR1 研究 runner 的 QAIRT Context、共享 I/O 和 U16 重编码。GLM 的音频输入、Llama KV、词表和 EOS 独立处理。当前版本是 128 槽的 AR1 真机验证入口。
 
+GLM AR1 与 Qwen 128/256 槽 runner 共用 `kv_writeback.hpp` 的按 head KV 前缀写回。调用方继续按各模型验证张量形状和容量，并选择原有标量或 NEON 重编码。Debian 可运行 `g++ -std=c++20 -Wall -Wextra -Werror -O2 tests/mobile/kv_writeback_test.cpp -o <测试程序>` 后执行该程序，核对 GLM 最后一槽、Qwen AR64 有效前缀、近容量部分提交和整窗拒绝。Android NDK 构建 GLM、Qwen 0.6B/128、1.7B/128 和 1.7B/256 均通过。onyx 顺序对照冻结夹具，GLM `00092` 为 8/8、Qwen 1.7B/256 `00002` 为 12/12，两个 EOS 一致。原始日志在 `build/kv-writeback-check/`。本轮由原生 AR1 runner 读写，不涵盖 GLM 批量提交的同进程重置。
+
 参考权重来自官方 ModelScope 镜像 revision `d17ac1a44329454bbb989fe0c1a4ef88eb028689`。CPU BF16 中文、英文和混合语音各一条，分别生成 23、9、8 个 token，均以 EOS 结束。
 
 使用 Android NDK 29.0.14206865 和 QAIRT 2.52.1.261105 在 Windows 构建。

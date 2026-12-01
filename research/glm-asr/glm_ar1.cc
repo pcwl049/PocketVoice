@@ -115,10 +115,10 @@ struct DecoderBlock {
             auto* to = static_cast<uint16_t*>(past->pointer());
             const auto fromEncoding = encoding(*delta);
             const auto toEncoding = encoding(*past);
-            for (size_t h = 0; h < numHeads; ++h) {
-                requantizeFast(from + h*headDimension,to + (h*contextSlots + pos)*headDimension,
-                               headDimension,fromEncoding,toEncoding);
-            }
+            qwen::writeKvPrefix(from, to, numHeads, headDimension, 1, contextSlots, pos, 1,
+                [&](const uint16_t* input, uint16_t* output, size_t count) {
+                    requantizeFast(input, output, count, fromEncoding, toEncoding);
+                });
         }
         if (output.elements() != state.size()) throw std::runtime_error("GLM decoder width mismatch");
         decodeFast(static_cast<const uint16_t*>(output.pointer()),state,encoding(output));

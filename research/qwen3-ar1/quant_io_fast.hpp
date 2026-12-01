@@ -1,5 +1,6 @@
 #pragma once
 #include "quant_runtime_power.hpp"
+#include "kv_writeback.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -81,23 +82,20 @@ void updateCache(TensorBuffer& history, const TensorBuffer& delta, size_t pos, s
     const auto* source = static_cast<const uint16_t*>(delta.pointer());
     if (history.dims != std::vector<uint32_t>{1, heads, capacity, headWidth} ||
         delta.dims.size() != 4 || delta.dims[0] != 1 || delta.dims[1] != heads ||
-        delta.dims[3] != headWidth || valid > delta.dims[2] || pos + valid > capacity) {
+        delta.dims[3] != headWidth || valid > delta.dims[2] || pos > capacity || valid > capacity - pos) {
         throw std::runtime_error("Unexpected KV layout for " + history.name);
     }
     if (fastIo) {
-        for (size_t head = 0; head < heads; ++head) {
-            const auto* input = source + head * delta.dims[2] * headWidth;
-            auto* output = destination + (head * capacity + pos) * headWidth;
-            requantizeFast(input, output, valid * headWidth, from, to);
-        }
+        qwen::writeKvPrefix(source, destination, heads, headWidth, delta.dims[2], capacity, pos, valid,
+            [&](const uint16_t* input, uint16_t* output, size_t count) {
+                requantizeFast(input, output, count, from, to);
+            });
         return;
     }
-    for (size_t head = 0; head < heads; ++head) {
-        for (size_t row = 0; row < valid; ++row) {
-            for (size_t lane = 0; lane < headWidth; ++lane) {
-                destination[((head * capacity + pos + row) * headWidth) + lane] =
-                    quantize(dequantize(source[(head * delta.dims[2] + row) * headWidth + lane], from), to);
-            }
+    const auto scalarCopy = [&](const uint16_t* input, uint16_t* output, size_t count) {
+        for (size_t i = 0; i < count; ++i) {
+            output[i] = quantize(dequantize(input[i], from), to);
         }
-    }
+    };
+    qwen::writeKvPrefix(source, destination, heads, headWidth, delta.dims[2], capacity, pos, valid, scalarCopy);
 }
