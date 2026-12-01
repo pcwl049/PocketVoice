@@ -9,7 +9,7 @@ def replace_once(text, old, new):
     return text.replace(old, new, 1)
 
 
-def generate(code):
+def generate(code, fixed_mask=None):
     marker = "    uint64_t prefixHash(size_t position) const {"
     code = replace_once(code, marker, r'''    std::vector<uint16_t> historyCodes() const {
         std::vector<uint16_t> codes;
@@ -32,7 +32,45 @@ def generate(code):
         if (!snapshot.empty()) throw std::runtime_error("Oversize native KV snapshot");
     }
 
+    std::pair<double,size_t> replayNativeWindow(std::span<float> hidden, std::span<const float> cos,
+                                                   std::span<const float> sin, size_t position, size_t valid) {
+        const auto before=historyCodes();
+        double graphMs=0;
+        try {
+            for (size_t row=0; row<valid; ++row) {
+                const auto slot=position+row;
+                std::array<float,capacity+1> nativeMask{};
+                std::fill(nativeMask.begin()+slot,nativeMask.begin()+capacity,-10000.f);
+                graphMs+=run(hidden.subspan(row*modelWidth,modelWidth),cos.subspan(row*headWidth,headWidth),
+                             sin.subspan(row*headWidth,headWidth),nativeMask,slot);
+            }
+        } catch (...) {
+            restoreHistory(before);
+            throw;
+        }
+        restoreHistory(before);
+        if (historyCodes()!=before) throw std::runtime_error("Native KV restoration changed codes");
+        return {graphMs,before.size()};
+    }
+
 ''' + marker)
+    if fixed_mask is not None:
+        entry = """        for (auto& block : oracle)
+            decoderMs += block.run(hidden,cos,sin,mask,position,valid,nullptr,0,false,nullptr,false);
+"""
+        return replace_once(code, entry, r'''        constexpr unsigned fixedMask=MASK_TO_REPLAY;
+        size_t checkedCodes=0;
+        for (size_t b=0; b<oracle.size(); ++b) {
+            if (fixedMask & (1u<<b)) {
+                const auto [nativeMs,checked]=blocks[b].replayNativeWindow(hidden,cos,sin,position,valid);
+                checkedCodes+=checked;
+                decoderMs+=nativeMs;
+            } else {
+                decoderMs+=oracle[b].run(hidden,cos,sin,mask,position,valid,nullptr,0,false,nullptr,false);
+            }
+        }
+        std::cout<<"fixed_swap,"<<first<<','<<fixedMask<<','<<checkedCodes<<'\n';
+'''.replace("MASK_TO_REPLAY", str(fixed_mask)))
     marker = "        const auto saved = phase;\n        double decoderMs = 0;"
     code = replace_once(code, marker, "        const auto windowInput=hidden;\n" + marker)
     marker = "        crossFirst=first;"
@@ -52,24 +90,7 @@ def generate(code):
                         oracle[b].run(inputRows,cos,sin,mask,position,valid,nullptr,0,false,nullptr,false);
                         continue;
                     }
-                    auto& native=blocks[b];
-                    const auto before=native.historyCodes();
-                    try {
-                        for (size_t row=0; row<valid; ++row) {
-                            const auto slot=position+row;
-                            std::array<float,capacity+1> nativeMask{};
-                            std::fill(nativeMask.begin()+slot,nativeMask.begin()+capacity,-10000.f);
-                            native.run(std::span<float>(inputRows).subspan(row*modelWidth,modelWidth),
-                                std::span<const float>(cos).subspan(row*headWidth,headWidth),
-                                std::span<const float>(sin).subspan(row*headWidth,headWidth),nativeMask,slot);
-                        }
-                    } catch (...) {
-                        native.restoreHistory(before);
-                        throw;
-                    }
-                    native.restoreHistory(before);
-                    if (native.historyCodes()!=before) throw std::runtime_error("Native KV restoration changed codes");
-                    restored+=before.size();
+                    restored+=blocks[b].replayNativeWindow(inputRows,cos,sin,position,valid).second;
                 }
                 encode(inputRows,named(oracleHead.inputs,"hidden"));
                 oracleHead.execute();
@@ -115,8 +136,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="generated same-hidden Head crossover source")
     parser.add_argument("output", type=Path)
+    parser.add_argument("--fixed-mask", type=int, help="apply one subset to every candidate window")
     args = parser.parse_args()
-    args.output.write_text(generate(args.source.read_text(encoding="utf-8")), encoding="utf-8")
+    if args.fixed_mask is not None and not 0 <= args.fixed_mask < 128:
+        parser.error("fixed mask must select only the seven Decoder blocks")
+    source = args.source.read_text(encoding="utf-8")
+    args.output.write_text(generate(source, args.fixed_mask), encoding="utf-8")
 
 
 if __name__ == "__main__":
