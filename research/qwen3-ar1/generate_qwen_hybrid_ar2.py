@@ -66,8 +66,16 @@ def generate(source):
                            wrong==static_cast<size_t>(gold[rejectIndex])))
             throw std::runtime_error("Invalid wrong-candidate injection");
         bool injected=false;
-        const bool canonicalTail=std::getenv("PV_QWEN06_CANONICAL_TAIL")!=nullptr;
-        std::cout<<"hybrid_kv_policy,"<<(canonicalTail ? "native-tail" : "batch-tail")<<'\n';
+        size_t nativeTailCount=std::getenv("PV_QWEN06_CANONICAL_TAIL") ? 3 : 0;
+        if (const char* text=std::getenv("PV_QWEN06_CANONICAL_TAIL_COUNT")) {
+            if (text[0]<'0' || text[0]>'3' || text[1]!='\0')
+                throw std::runtime_error("Expected zero to three native tail blocks");
+            nativeTailCount=static_cast<size_t>(text[0]-'0');
+        }
+        const auto nativeTailEnd=nativePrefix+nativeTailCount;
+        std::cout<<"hybrid_kv_policy,"<<(nativeTailCount==0 ? "batch-tail" :
+                                        nativeTailCount==3 ? "native-tail" : "partial-tail")<<'\n';
+        std::cout<<"hybrid_tail_native_blocks,"<<nativeTailCount<<'\n';
         std::cout<<"hybrid_first,"<<token<<'\n';
 ''' + source[end:]
     source = replace_once(source, '''            if(rejectLane<rows && (!rejected || everyRound)) {
@@ -85,7 +93,7 @@ def generate(source):
             for (size_t b=0;b<nativePrefix;++b) backup[b]=blocks[b].saveRows(pos,rows);''')
     source = replace_once(source, "            const double nativeMs=ms(roundStart);", r'''            const double nativeMs=ms(roundStart);
             std::array<float,oracleWidth*modelWidth> nativeTailInput;
-            if (canonicalTail) nativeTailInput=packed;''')
+            if (nativeTailCount) nativeTailInput=packed;''')
     start = source.index("            size_t accepted=0, corrected=0;")
     end = source.index("            if (mismatches) break;", start)
     source = source[:start] + r'''            size_t accepted=0, corrected=0;
@@ -110,20 +118,21 @@ def generate(source):
             if (accepted<rows) for (size_t b=0;b<nativePrefix;++b) {
                 blocks[b].restoreSuffix(pos,rows,accepted,backup[b]);
             }
-            if (canonicalTail) {
+            if (nativeTailCount) {
                 for (size_t lane=0;lane<accepted;++lane) {
                     const auto slot=pos+lane;
                     std::array<float,capacity+1> singleMask{};
                     std::fill(singleMask.begin()+slot,singleMask.begin()+capacity,-10000.f);
                     auto row=std::span<float>(nativeTailInput).subspan(lane*modelWidth,modelWidth);
-                    for (size_t b=nativePrefix;b<blocks.size();++b) {
+                    for (size_t b=nativePrefix;b<nativeTailEnd;++b) {
                         blocks[b].run(row,std::span<const float>(cos).subspan(lane*headWidth,headWidth),
                                       std::span<const float>(sin).subspan(lane*headWidth,headWidth),
                                       singleMask,slot);
                     }
                 }
-            } else if (accepted) {
-                for (size_t b=nativePrefix;b<blocks.size();++b) oracle[b].commitTo(blocks[b],pos,accepted);
+            }
+            if (accepted) {
+                for (size_t b=nativeTailEnd;b<blocks.size();++b) oracle[b].commitTo(blocks[b],pos,accepted);
             }
             size_t preCheck=0, postCheck=0;
             if (audit) for (size_t b=0;b<blocks.size();++b) preCheck+=blocks[b].checkOutside(full[b],pos,accepted);

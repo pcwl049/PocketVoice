@@ -163,6 +163,10 @@ AR4 原始图中有 32/56 个历史 KV 输入编码与 AR1 不同。编码覆盖
 
 生成入口为 `generate_qwen_hybrid_ar2.py <归档 oracle-ar4-hybrid-reject.cc> <probe.cc>`，沿用 18 秒 WAV 的 0.6B/256 NDK 参数。用 `PV_QWEN06_CANONICAL_TAIL=1` 启用后三块原生提交，`PV_QWEN06_REJECT_INDEX` 与 `PV_QWEN06_REJECT_TOKEN` 指定注入，`PV_QWEN06_FULL_KV_AUDIT=1` 核对注入窗口的保护区。调用参数及四类回执位于 `build/m2-oracle-matrix/short-06-256/hybrid-ar2/`。当前组合的普通连续提交仍有误接受，严格发布门槛未通过。
 
+最小重算筛查用 `PV_QWEN06_CANONICAL_TAIL_COUNT=0..3`。其值指定后三块从前向后需要原生重算的块数，其余仍提交批量产生的 KV。重算一块（第 4 块，零基）已经恢复 `00364@4`，也成功拒绝并纠正注入的 3837。但 `validation-zh-short-alt@10` 的 AR2 目标改为 57218（原生 3837），把 57218 注入后确实误接受。重算两块或三块均拒绝该错词，恢复整句 19/19 和 EOS。两块是本次所测连续前缀中第一个消除两处误接受的选择。
+
+无注入的 `00364`、`validation-zh-short-alt` 和满槽三条录音中，两块与三块重算均保持 79/79 token 和停因。按三条合计，重算一块约比同轮原生步骤快 1.91%，但仍有误接受。重算两块约慢 10.10%，重算三块约慢 22.88%。这组回放省去了真实 Draft 开销，当前两块及三块重算均无净收益。原始回执见 `build/m2-oracle-matrix/short-06-256/hybrid-ar2/tail-prefix/`。
+
 ### AR4 Decoder 与 Head 交叉对拍
 
 沿用 0.6B / 128 槽的 90 条归档音频，按相同 token 位置比较 1,168 行隐藏状态。AR1 Decoder 的输出交给四行 Head 后全部匹配。AR4 Decoder 的输出分别交给原 AR1 Head 与四行 Head，两种 Head 得到的 token 逐项相同，并复现了原始 AR4 的全部 25 个差异。整套编码覆盖版同样复现 69 个差异。这两组对照将本批样本的差异定位到 Decoder / KV 路径。
