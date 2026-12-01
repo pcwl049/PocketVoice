@@ -94,3 +94,14 @@ ID 为 151704。所有 shared 图直接放在对应模型包目录内。
 `pocketvoice-run-apk-signed-release.ps1 -WireCancel`。原始证据见本地
 `build/graph-cancel-validation` 下的构建日志、APK、探针与录制目录。
 本次覆盖签名测试包的短测；生产签名、自然升温降档与同版前台长测仍待验收。
+
+
+### HTP 投票与轮询的离线回归
+
+在 Debian 使用 QAIRT 2.52.1 头文件和模拟的 QNN 接口执行
+`QNN_HEADERS=/path/to/QAIRT/include/QNN bash scripts/test_mobile_ar1_utterance_vote.sh`。
+测试直接运行 APK 使用的投票类，覆盖低热状态下的 Turbo 与 9999 µs 轮询、
+中度及更高热状态和读数错误时的 Nominal、禁用轮询、配置失败与异常退出。
+模拟的轮询设置部分失败时，先请求清零，再降到 Nominal；如果清零失败，
+析构时会在销毁投票 ID 前重试。已单线程编译并链接 Android arm64 原生库。
+此处验证配置调用及顺序。自然升温时的设备状态与新版签名包仍待真机核验。

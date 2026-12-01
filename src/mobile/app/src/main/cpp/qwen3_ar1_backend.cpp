@@ -1,5 +1,6 @@
 
 #include "qwen3_ar1_backend.h"
+#include "qwen3_ar1_utterance_vote.h"
 
 #include "quant_io_power.hpp"
 #include "qwen_mel.hpp"
@@ -122,113 +123,23 @@ void decode(const TensorBuffer& tensor, std::span<float> values) {
     for (size_t i = 0; i < values.size(); ++i) values[i] = dequantize(data[i], enc);
 }
 
-bool useTurbo() {
+AThermalStatus sampleThermalStatus() {
     // Use the system thermal status without requiring API 30 at app startup.
     static void* const thermalLibrary = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
-    if (!thermalLibrary) return false;
+    if (!thermalLibrary) return ATHERMAL_STATUS_ERROR;
     static const auto acquire = reinterpret_cast<AThermalManager* (*)()>(
         dlsym(thermalLibrary, "AThermal_acquireManager"));
     static const auto getStatus = reinterpret_cast<AThermalStatus (*)(AThermalManager*)>(
         dlsym(thermalLibrary, "AThermal_getCurrentThermalStatus"));
     static const auto release = reinterpret_cast<void (*)(AThermalManager*)>(
         dlsym(thermalLibrary, "AThermal_releaseManager"));
-    if (!acquire || !release || !getStatus) return false;
+    if (!acquire || !release || !getStatus) return ATHERMAL_STATUS_ERROR;
     auto* manager = acquire();
-    if (!manager) return false;
+    if (!manager) return ATHERMAL_STATUS_ERROR;
     const auto status = getStatus(manager);
     release(manager);
-    return status == ATHERMAL_STATUS_NONE || status == ATHERMAL_STATUS_LIGHT;
+    return status;
 }
-
-class UtteranceVote {
-public:
-    UtteranceVote(qwen::QnnRuntime& runtime, bool nominalOnly, bool disablePolling) {
-        QnnDevice_Infrastructure_t infra = nullptr;
-        if (!runtime.api.deviceGetInfrastructure ||
-            runtime.api.deviceGetInfrastructure(&infra) != QNN_SUCCESS ||
-            !infra || infra->infraType != QNN_HTP_DEVICE_INFRASTRUCTURE_TYPE_PERF) return;
-        perf_ = &infra->perfInfra;
-        if (!perf_->createPowerConfigId || !perf_->setPowerConfig || !perf_->destroyPowerConfigId ||
-            perf_->createPowerConfigId(0, 0, &id_) != QNN_SUCCESS) {
-            perf_ = nullptr;
-            return;
-        }
-        const bool turbo = !nominalOnly && useTurbo();
-        if (turbo && clockVote(DCVS_VOLTAGE_VCORNER_TURBO)) {
-            if (disablePolling) {
-                __android_log_print(ANDROID_LOG_INFO, tag, "HTP vote turbo, RPC polling disabled for validation");
-                return;
-            }
-            QnnHtpPerfInfrastructure_PowerConfig_t control{};
-            control.option = QNN_HTP_PERF_INFRASTRUCTURE_POWER_CONFIGOPTION_RPC_CONTROL_LATENCY;
-            control.rpcControlLatencyConfig = 100;
-            if (apply(control)) {
-                pollingRequested_ = true;
-                if (poll(9999)) {
-                    __android_log_print(ANDROID_LOG_INFO, tag, "HTP vote turbo, RPC polling 9999 us");
-                    return;
-                }
-                clearPolling();
-            }
-        }
-        const bool accepted = clockVote(DCVS_VOLTAGE_VCORNER_NOM);
-        __android_log_print(accepted ? ANDROID_LOG_INFO : ANDROID_LOG_WARN, tag,
-                            "HTP nominal vote %s", accepted ? "accepted" : "rejected");
-    }
-
-    ~UtteranceVote() {
-        if (!perf_) return;
-        clearPolling();
-        if (perf_->destroyPowerConfigId(id_) != QNN_SUCCESS) {
-            __android_log_print(ANDROID_LOG_WARN, tag, "Failed to release HTP vote");
-        }
-    }
-
-    UtteranceVote(const UtteranceVote&) = delete;
-    UtteranceVote& operator=(const UtteranceVote&) = delete;
-
-private:
-    QnnHtpDevice_PerfInfrastructure_t* perf_ = nullptr;
-    uint32_t id_ = 0;
-    bool pollingRequested_ = false;
-
-    bool apply(const QnnHtpPerfInfrastructure_PowerConfig_t& option) const {
-        const QnnHtpPerfInfrastructure_PowerConfig_t* configs[] = {&option, nullptr};
-        return perf_->setPowerConfig(id_, configs) == QNN_SUCCESS;
-    }
-
-    bool poll(uint32_t us) const {
-        QnnHtpPerfInfrastructure_PowerConfig_t config{};
-        config.option = QNN_HTP_PERF_INFRASTRUCTURE_POWER_CONFIGOPTION_RPC_POLLING_TIME;
-        config.rpcPollingTimeConfig = us;
-        return apply(config);
-    }
-
-    void clearPolling() {
-        if (pollingRequested_) {
-            pollingRequested_ = !poll(0);
-            __android_log_print(pollingRequested_ ? ANDROID_LOG_WARN : ANDROID_LOG_INFO,
-                                tag, "HTP RPC polling reset %s", pollingRequested_ ? "failed" : "to 0");
-        }
-    }
-
-    bool clockVote(QnnHtpPerfInfrastructure_VoltageCorner_t corner) const {
-        QnnHtpPerfInfrastructure_PowerConfig_t config{};
-        config.option = QNN_HTP_PERF_INFRASTRUCTURE_POWER_CONFIGOPTION_DCVS_V3;
-        auto& vote = config.dcvsV3Config;
-        vote.contextId = id_;
-        vote.setDcvsEnable = 1;
-        vote.dcvsEnable = 0;
-        vote.powerMode = QNN_HTP_PERF_INFRASTRUCTURE_POWERMODE_PERFORMANCE_MODE;
-        vote.setSleepLatency = 1;
-        vote.sleepLatency = 40;
-        vote.setBusParams = 1;
-        vote.busVoltageCornerMin = vote.busVoltageCornerTarget = vote.busVoltageCornerMax = corner;
-        vote.setCoreParams = 1;
-        vote.coreVoltageCornerMin = vote.coreVoltageCornerTarget = vote.coreVoltageCornerMax = corner;
-        return apply(config);
-    }
-};
 
 class DecoderBlock {
 public:
@@ -363,7 +274,8 @@ struct Qwen3Ar1Backend::Impl {
         const auto maxSamples = static_cast<size_t>(sampleRate * (width == 1024 ? 8 : 24));
         if (pcm.empty() || pcm.size() > maxSamples) throw std::runtime_error("Audio outside validated AR1 range");
         trace("request start");
-        UtteranceVote vote(runtime, nominalOnly, disablePolling);
+        UtteranceVote vote(runtime.api.deviceGetInfrastructure, sampleThermalStatus,
+                           nominalOnly, disablePolling);
         trace("vote returned");
 #if STT_QWEN_STARTUP_PROBES
         if (std::filesystem::remove(graphFailureMarker)) {
