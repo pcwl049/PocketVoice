@@ -472,6 +472,12 @@ Debian 用相同边界编码导出对应 U16 投影码。W8 精确点积对照�
 
 复现及回执见 `build/m2-strict-window-capture/attn/` 下的构建脚本、`replay/report.json`、`replay/preceding-key-effect.json` 和 `replay/preceding-key-effect-quantized.json`。AgentIO 请求 `ce924293-d348-41bf-b928-165b186dcd6c` 复核了 GQA 映射、RoPE 配对与窗口列位。
 
+在原 AR4 Context 上做了槽位干预。只把四层的 lane0 K/V 重编码到空历史槽 100，仅在目标 lane1 的 mask 交换列 100 和 256。原图对照复现冻结输出，但移位本身使目标 hidden 的 2,002/2,048 个码改变（相对 L2 1.1498%），第一层加权注意力也改变 0.5851%。因此移位没有通过原位置的等价性检查。在移位后的配置内，恢复裁剪值改变了 KV 头 7 的 90 个历史码，原九个输出、post-mask logits、Softmax 和加权输出都逐码不变。将实测列映射回同一位置后，原图与移位臂的有效 logits 只有两码不同，位于头 0 和 4、每处一码。Softmax 有 149 个有效码不同。该对照不能排除裁剪在原位置的影响。
+
+另用同一冻结 AR4 DLC 暴露 `/Add_2_output_0` 与 `/Softmax_output_0`。两个窗的 18 个原端点都逐码匹配，新增端口使用原 DLC 编码，所有被屏蔽列的 Softmax 输出均为零。从冻结 Q/K 到 post-mask 的 CPU 参考分别有 173/864 与 326/1,632 个可见码不同，每处最多一码。直接从真机 post-mask logits 重算 Softmax，相对 L2 残差分别为 0.0453% 与 0.0661%。用真机 Softmax 重算加权输出，两窗残差约 0.0501%。此前 CPU 参考的主要偏差已在加 mask 的边界出现。原生位置上的精确单坐标干预和严格 verifier 仍未验证。
+
+真机与离线回执在 `build/m2-strict-window-capture/attn/{slot-remap,slot-remap-mask,mask-probe/replay}/`，同级保留两个 replay 入口、列对齐审计及 CPU 边界检查。AgentIO 请求 `f6e1f676-2313-45fd-aae3-3daab997d3da` 复核了槽位干预、输出探针和 QAIRT 输入绑定的范围。
+
 在 1.7B AR4/256 严格原生判定中，将后续窗口的 token 暂存到发布前，先验证影子执行已恢复原生历史，再在原生验证阶段施加中断。容量夹具先提交 13 个 token，定向线程信号在下一条暂算后中断该窗，检测到 57,307 个历史码改动；恢复后从原游标发起独立回放，16/16 token 和容量停因一致。`00950` 先提交 5 个 token，第二条暂算前设置 1 ms 的时钟预算，在 86.69 ms 的同步原生行返回后回滚，检测到 114,601 个码改动。从该游标用原生 AR1 续跑得到 31/31 token 和 EOS。两臂均逐码核对 14,680,064 个历史值，发布游标在中断时保持原值。取消臂的后缀记录属于测试恢复回放。复现先运行 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-strict-interrupt-source.py` 再运行 `pocketvoice-qwen17-strict-publish-source.py`，回放用 `--strict-interruption cancel` 或 `--strict-interruption deadline`。回执在 `build/qwen17-strict-interrupt/publish-{cancel,deadline}-20261202-040951/`。
 
 另用与冻结资产摘要一致的 QAIRT 2.52.1 HTP provider 查出同步 `graphExecute` 支持 signal，异步版本未提供相同能力。在一份冻结 GLM AR4 首块输入上，1,000 µs 的 SDK 超时返回 `QNN_GRAPH_ERROR_TIMED_OUT`，用时 5.72 ms。由辅助线程约 1 ms 后触发 SDK abort，返回 `QNN_GRAPH_ERROR_ABORTED`，用时 4.69 ms。两次 signal 均成功释放，随后对同一个图无 signal 重跑，24,576 个 U16 输出码逐项恢复，解码输出也与归档一致。回执为 `build/qwen17-strict-interrupt/htp-signal-capabilities.log` 和 `htp-signal-graph-20261202-041455/raw.log`。
