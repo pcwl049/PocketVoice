@@ -11,7 +11,10 @@
 
 using qwen::TensorBuffer;
 constexpr size_t heads = 8;
-constexpr size_t capacity = 128;
+#ifndef PV_AR1_CONTEXT_SLOTS
+#define PV_AR1_CONTEXT_SLOTS 128
+#endif
+constexpr size_t capacity = PV_AR1_CONTEXT_SLOTS;
 constexpr size_t headWidth = 128;
 
 struct Encoding { float scale; int32_t offset; };

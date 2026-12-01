@@ -42,7 +42,7 @@ std::vector<float> readPcm16(const std::filesystem::path& path) {
 }
 
 std::vector<Row> wavePrompt(qwen::QnnGraph& cnn, qwen::QnnGraph& window, const std::filesystem::path& bundle,
-                            const std::filesystem::path& path, std::ifstream& embeddings) {
+                            const std::filesystem::path& path, EmbeddingTable& embeddings) {
     const auto startMel=Clock::now();
     const auto samples=readPcm16(path);
     qwen::MelFeatures melMaker((bundle/"mel_filters.f32").c_str());
@@ -61,6 +61,7 @@ std::vector<Row> wavePrompt(qwen::QnnGraph& cnn, qwen::QnnGraph& window, const s
         }
         encode(features,named(cnn.inputs,"mel"));
         cnn.execute();
+        if (profileRequests) ++phase.cnnCalls;
         std::array<float,13*896> output{};
         decode(named(cnn.outputs,"audio_hidden"),output);
         const size_t tokens=(std::min<size_t>(100,frames-start)+7)/8;
@@ -85,6 +86,7 @@ std::vector<Row> wavePrompt(qwen::QnnGraph& cnn, qwen::QnnGraph& window, const s
         encode(audio,named(window.inputs,"hidden"));
         encode(mask,named(window.inputs,"key_mask"));
         window.execute();
+        if (profileRequests) ++phase.encoderCalls;
         std::vector<float> vectors(104*1024);
         decode(named(window.outputs,"audio_hidden"),vectors);
         for (size_t i=0;i<count;++i) {

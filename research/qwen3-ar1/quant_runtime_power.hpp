@@ -4,6 +4,7 @@
 #include <QnnInterface.h>
 #include <System/QnnSystemInterface.h>
 #include <HTP/QnnHtpDevice.h>
+#include <HTP/QnnHtpProfile.h>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -41,6 +42,7 @@ struct SharedBuffer {
     QnnMem_DeRegisterFn_t deregister = nullptr;
     std::vector<uint32_t> dims;
     Qnn_DataType_t type = QNN_DATATYPE_UNDEFINED;
+    Qnn_ScaleOffset_t kvEncoding{};
     ~SharedBuffer() {
         if (handle) deregister(&handle, 1);
         if (pointer) release(pointer);
@@ -77,6 +79,12 @@ struct TensorBuffer {
     }
     size_t elements() const { size_t n=1; for(auto d:dims)n*=d; return n; }
     Qnn_DataType_t data_type()const{return tensor.version==QNN_TENSOR_VERSION_1?tensor.v1.dataType:tensor.v2.dataType;}
+    const Qnn_QuantizeParams_t& quantize_params() const {
+        return tensor.version == QNN_TENSOR_VERSION_1 ? tensor.v1.quantizeParams : tensor.v2.quantizeParams;
+    }
+    Qnn_TensorDataFormat_t data_format() const {
+        return tensor.version == QNN_TENSOR_VERSION_1 ? tensor.v1.dataFormat : tensor.v2.dataFormat;
+    }
     bool half() const {return data_type()==QNN_DATATYPE_FLOAT_16;}
     int32_t token_id() const {
         if(elements()!=1 || (data_type()!=QNN_DATATYPE_INT_32 && data_type()!=QNN_DATATYPE_UINT_32))
@@ -286,10 +294,16 @@ class QnnGraph {
     Qnn_GraphHandle_t graph_=nullptr;
     std::vector<Qnn_Tensor_t> input_tensors_,output_tensors_;
     void register_buffer(TensorBuffer& buffer, bool share_kv = false) {
-        auto existing = share_kv ? context_->historical_kv[buffer.name].lock() : nullptr;
-        if (existing) {
-            if (buffer.dims != existing->dims || buffer.data_type() != existing->type)
-                throw std::runtime_error("Shared KV layout mismatch: " + buffer.name);
+        const auto& quant = buffer.quantize_params();
+        const bool shareable = share_kv && buffer.data_type() == QNN_DATATYPE_UFIXED_POINT_16 &&
+            buffer.data_format() == QNN_TENSOR_DATA_FORMAT_FLAT_BUFFER &&
+            quant.encodingDefinition == QNN_DEFINITION_DEFINED &&
+            quant.quantizationEncoding == QNN_QUANTIZATION_ENCODING_SCALE_OFFSET &&
+            quant.scaleOffsetEncoding.scale > 0;
+        auto existing = shareable ? context_->historical_kv[buffer.name].lock() : nullptr;
+        if (existing && buffer.dims == existing->dims &&
+            quant.scaleOffsetEncoding.scale == existing->kvEncoding.scale &&
+            quant.scaleOffsetEncoding.offset == existing->kvEncoding.offset) {
             buffer.shared = std::move(existing);
         } else {
             const size_t bytes = buffer.data.size();
@@ -310,7 +324,10 @@ class QnnGraph {
             descriptor.ionInfo.fd = fd;
             checked(runtime_.api.memRegister(context_->handle, &descriptor, 1, &memory->handle), "QNN shared IO register");
             buffer.shared = std::move(memory);
-            if (share_kv) context_->historical_kv[buffer.name] = buffer.shared;
+            if (shareable && !existing) {
+                buffer.shared->kvEncoding = quant.scaleOffsetEncoding;
+                context_->historical_kv[buffer.name] = buffer.shared;
+            }
         }
         if (buffer.tensor.version == QNN_TENSOR_VERSION_1) {
             buffer.tensor.v1.memType = QNN_TENSORMEMTYPE_MEMHANDLE;
@@ -432,6 +449,52 @@ private:
         }
     }
 public:
-    void execute(){checked(runtime_.api.graphExecute(graph_,input_tensors_.data(),input_tensors_.size(),output_tensors_.data(),output_tensors_.size(),nullptr,nullptr),"QNN graph execute");}
+    void execute() {
+        const auto run = [&](Qnn_ProfileHandle_t profile) {
+            checked(runtime_.api.graphExecute(graph_,input_tensors_.data(),input_tensors_.size(),
+                    output_tensors_.data(),output_tensors_.size(),profile,nullptr),"QNN graph execute");
+        };
+        static const bool includeTiming = [] {
+            const char* value = std::getenv("PV_AR1_QNN_TIMING");
+            return value && std::string_view(value) == "1";
+        }();
+        if (!includeTiming) {
+            run(nullptr);
+            return;
+        }
+
+        auto& api = runtime_.api;
+        if (!api.profileCreate || !api.profileFree || !api.profileGetEvents ||
+            !api.profileGetEventData || !api.profileGetSubEvents) {
+            throw std::runtime_error("QNN profiling API is unavailable");
+        }
+        struct Profile {
+            QnnProfile_FreeFn_t free;
+            Qnn_ProfileHandle_t handle = nullptr;
+            ~Profile() { if (handle) free(handle); }
+        } profile{api.profileFree};
+        checked(api.profileCreate(runtime_.backend,QNN_PROFILE_LEVEL_BASIC,&profile.handle),"QNN profile create");
+        run(profile.handle);
+
+        const auto report = [&](auto&& self, QnnProfile_EventId_t event) -> void {
+            QnnProfile_EventData_t data = QNN_PROFILE_EVENT_DATA_INIT;
+            checked(api.profileGetEventData(event,&data),"QNN profile event data");
+            switch (data.type) {
+                case QNN_HTP_PROFILE_EVENTTYPE_GRAPH_EXECUTE_HOST_RPC_TIME_MICROSEC:
+                case QNN_HTP_PROFILE_EVENTTYPE_GRAPH_EXECUTE_HTP_RPC_TIME_MICROSEC:
+                case QNN_HTP_PROFILE_EVENTTYPE_GRAPH_EXECUTE_ACCEL_TIME_MICROSEC:
+                    std::cout << "qnn_timing," << name << ',' << data.type << ',' << data.value << '\n';
+                    break;
+            }
+            const QnnProfile_EventId_t* children = nullptr;
+            uint32_t count = 0;
+            checked(api.profileGetSubEvents(event,&children,&count),"QNN profile subevents");
+            for (uint32_t i=0;i<count;++i) self(self,children[i]);
+        };
+        const QnnProfile_EventId_t* events = nullptr;
+        uint32_t count = 0;
+        checked(api.profileGetEvents(profile.handle,&events,&count),"QNN profile events");
+        for (uint32_t i=0;i<count;++i) report(report,events[i]);
+    }
 };
 }

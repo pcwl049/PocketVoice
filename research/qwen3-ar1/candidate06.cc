@@ -1,9 +1,16 @@
+#include "embedding_table.hpp"
 #include <arm_neon.h>
 #include "quant_io_power.hpp"
 #include <limits>
 #include <thread>
+#include <sys/resource.h>
 
 const bool seedMode = std::getenv("PV_QWEN_SEED_MODE") && std::string_view(std::getenv("PV_QWEN_SEED_MODE")) == "1";
+
+const bool profileRequests = [] {
+    const char* enabled = std::getenv("PV_AR1_PROFILE_REQUESTS");
+    return enabled && std::string_view(enabled) == "1";
+}();
 
 const bool headNeon = std::getenv("PV_AR1_HEAD_NEON") != nullptr;
 
@@ -23,6 +30,12 @@ struct PhaseMs {
     double blockHost = 0;
     double headGraph = 0;
     double headHost = 0;
+    double kvUpdate = 0;
+    size_t prefillCalls = 0;
+    size_t decodeCalls = 0;
+    size_t headCalls = 0;
+    size_t cnnCalls = 0;
+    size_t encoderCalls = 0;
 };
 PhaseMs phase;
 
@@ -93,7 +106,11 @@ public:
         reset();
     }
 
-    void reset(bool first = false) {
+    void reset(bool first = false, const Block* resetBy = nullptr) {
+        const auto alreadyReset = [&](size_t index) {
+            return resetBy && index < resetBy->cache_.size() &&
+                cache_[index].first->pointer() == resetBy->cache_[index].first->pointer();
+        };
         if (seedMode) {
             if (seeds_.empty()) {
                 for (const auto& historyPair : cache_) {
@@ -112,6 +129,7 @@ public:
                 }
             }
             for (size_t index = 0; index < cache_.size(); ++index) {
+                if (alreadyReset(index)) continue;
                 auto& history = *cache_[index].first;
                 auto* cache = static_cast<uint16_t*>(history.pointer());
                 {
@@ -124,7 +142,8 @@ public:
             return;
         }
         for (const auto& historyPair : cache_) {
-                auto* history = historyPair.first;
+            if (alreadyReset(&historyPair - cache_.data())) continue;
+            auto* history = historyPair.first;
             auto values = readBinary<float>(seedPaths_[&historyPair - cache_.data()]);
             if (values.size() != heads * headWidth ||
                 history->dims != std::vector<uint32_t>{1, heads, capacity, headWidth}) {
@@ -141,6 +160,26 @@ public:
         }
     }
 
+    void prepareDecodePositions(std::span<const float> rope) {
+        if (rope.size() != capacity*2*headWidth || cos_->elements() != headWidth ||
+            sin_->elements() != headWidth || mask_->elements() != capacity+1) {
+            throw std::runtime_error("Unexpected AR1 position encoding layout");
+        }
+        const auto cosEncoding = encoding(*cos_);
+        const auto sinEncoding = encoding(*sin_);
+        const auto maskEncoding = encoding(*mask_);
+        positionCodes_.resize(rope.size());
+        for (size_t pos=0; pos<capacity; ++pos) {
+            const size_t offset = pos*2*headWidth;
+            for (size_t lane=0; lane<headWidth; ++lane) {
+                positionCodes_[offset+lane] = quantize(rope[offset+lane],cosEncoding);
+                positionCodes_[offset+headWidth+lane] = quantize(rope[offset+headWidth+lane],sinEncoding);
+            }
+        }
+        visibleMask_ = quantize(0.f,maskEncoding);
+        hiddenMask_ = quantize(-10000.f,maskEncoding);
+    }
+
     void prepareHandoff(const Block& next) {
         if (output_->dims != next.hidden_->dims) {
             throw std::runtime_error("AR1 hidden handoff layout mismatch");
@@ -153,19 +192,35 @@ public:
              bool inputReady=false, Block* next=nullptr) {
         const auto start = Clock::now();
         if (!inputReady) encode(hidden,*hidden_);
-        encode(cos,*cos_);
-        encode(sin,*sin_);
-        encode(mask,*mask_);
+        if (positionCodes_.empty()) {
+            encode(cos,*cos_);
+            encode(sin,*sin_);
+            encode(mask,*mask_);
+        } else {
+            const auto* codes = positionCodes_.data()+position*2*headWidth;
+            std::copy_n(codes,headWidth,static_cast<uint16_t*>(cos_->pointer()));
+            std::copy_n(codes+headWidth,headWidth,static_cast<uint16_t*>(sin_->pointer()));
+            auto* maskCodes = static_cast<uint16_t*>(mask_->pointer());
+            std::fill_n(maskCodes,position,visibleMask_);
+            std::fill_n(maskCodes+position,capacity-position,hiddenMask_);
+            maskCodes[capacity] = visibleMask_;
+        }
         const auto graphStart = Clock::now();
         graph_->execute();
         const auto graphMs = ms(graphStart);
         (continuation ? phase.prefillGraph : phase.decodeGraph) += graphMs;
+        const auto kvStart = profileRequests ? Clock::now() : Clock::time_point{};
         for (size_t index = 0; index < cache_.size(); ++index) {
             const auto& [history,delta] = cache_[index];
             updateCache(*history,*delta,position,valid);
             if (continuation) {
-                updateCache(*continuation->cache_[continuationOffset+index].first,*delta,position,valid);
+                auto& target = *continuation->cache_[continuationOffset+index].first;
+                if (target.pointer() != history->pointer()) updateCache(target,*delta,position,valid);
             }
+        }
+        if (profileRequests) {
+            phase.kvUpdate += ms(kvStart);
+            ++(continuation ? phase.prefillCalls : phase.decodeCalls);
         }
         if (next) {
             transferHidden(static_cast<const uint16_t*>(output_->pointer()),
@@ -182,19 +237,18 @@ private:
     std::vector<std::filesystem::path> seedPaths_;
     std::vector<std::array<uint16_t, heads * headWidth>> seeds_;
     std::vector<uint16_t> handoff_;
+    std::vector<uint16_t> positionCodes_;
+    uint16_t visibleMask_{}, hiddenMask_{};
     TensorBuffer *hidden_, *cos_, *sin_, *mask_, *output_;
     std::vector<std::pair<TensorBuffer*, TensorBuffer*>> cache_;
 };
 
-Row embedding(std::ifstream& table, int32_t token) {
+Row embedding(EmbeddingTable& table, int32_t token) {
     if (token < 0 || token >= static_cast<int32_t>(vocabularySize)) {
         throw std::runtime_error("Token outside embedding table");
     }
     std::array<_Float16,modelWidth> half{};
-    table.seekg(static_cast<std::streamoff>(token) * sizeof(half));
-    if (!table.read(reinterpret_cast<char*>(half.data()),sizeof(half))) {
-        throw std::runtime_error("Cannot read embedding row");
-    }
+    table.read(static_cast<size_t>(token) * sizeof(half),std::as_writable_bytes(std::span(half)));
     Row row{};
     for (size_t i=0;i<row.size();++i) {
         row[i]=static_cast<float>(half[i]);
@@ -202,12 +256,13 @@ Row embedding(std::ifstream& table, int32_t token) {
     return row;
 }
 
-int32_t selectToken(qwen::QnnGraph& head, const Row& hidden, std::ifstream& table,
+int32_t selectToken(qwen::QnnGraph& head, const Row& hidden, EmbeddingTable& table,
                     std::span<const float> norm, bool rerank) {
     const auto start = Clock::now();
     encode(hidden,named(head.inputs,"hidden"));
     const auto graphStart = Clock::now();
     head.execute();
+    if (profileRequests) ++phase.headCalls;
     const auto graphMs = ms(graphStart);
     phase.headGraph += graphMs;
     auto& values=named(head.outputs,"tile_scores");
@@ -225,11 +280,46 @@ int32_t selectToken(qwen::QnnGraph& head, const Row& hidden, std::ifstream& tabl
     const float inverse=1.0f/std::sqrt(meanSq+0.000001f);
     int32_t bestId=-1;
     float best=-std::numeric_limits<float>::infinity();
-    for (size_t tile=0;tile<scores.size();++tile) {
+    const auto tileToken = [&](size_t tile) {
         if (local[tile]<0 || local[tile]>=static_cast<int32_t>(tileSize)) {
             throw std::runtime_error("Invalid winner within tile");
         }
-        const int32_t token=static_cast<int32_t>(tile*tileSize)+local[tile];
+        return static_cast<int32_t>(tile*tileSize)+local[tile];
+    };
+    const auto accept = [&](int32_t token, float score) {
+        if (score>best) {
+            best=score;
+            bestId=token;
+        }
+    };
+    static const bool batchHead = std::getenv("PV_AR1_HEAD_BATCH") != nullptr;
+    if (rerank && batchHead) {
+        for (size_t tile=0;tile<scores.size();tile+=4) {
+            const size_t count = std::min<size_t>(4,scores.size()-tile);
+            std::array<int32_t,4> tokens{};
+            std::array<Row,4> candidates{};
+            for (size_t i=0;i<count;++i) {
+                tokens[i] = tileToken(tile+i);
+                candidates[i] = embedding(table,tokens[i]);
+            }
+            auto sums = vdupq_n_f32(0.f);
+            for (size_t d=0;d<hidden.size();++d) {
+                const std::array<float,4> lanes{
+                    candidates[0][d], candidates[1][d], candidates[2][d], candidates[3][d]
+                };
+                const auto product = vmulq_n_f32(vld1q_f32(lanes.data()),hidden[d]);
+                const auto scaled = vmulq_n_f32(vmulq_n_f32(product,inverse),norm[d]);
+                sums = vaddq_f32(sums,scaled);
+            }
+            std::array<float,4> totals{};
+            vst1q_f32(totals.data(),sums);
+            for (size_t i=0;i<count;++i) accept(tokens[i],totals[i]);
+        }
+        phase.headHost += ms(start) - graphMs;
+        return bestId;
+    }
+    for (size_t tile=0;tile<scores.size();++tile) {
+        const int32_t token=tileToken(tile);
         float score=scores[tile];
         if (rerank) {
             auto row=embedding(table,token);
@@ -249,10 +339,7 @@ int32_t selectToken(qwen::QnnGraph& head, const Row& hidden, std::ifstream& tabl
             }
             }
         }
-        if (score>best) {
-            best=score;
-            bestId=token;
-        }
+        accept(token,score);
     }
     phase.headHost += ms(start) - graphMs;
     return bestId;
@@ -270,12 +357,18 @@ int main(int argc,char** argv) try {
     const size_t requested = std::stoul(argv[3]);
     const bool rerank = std::stoi(argv[4]) == 1;
     const bool batchPrefill = argc >= 6;
-    const auto rope = readBinary<float>(bundle/"rope.raw");
-    const auto norm = readBinary<float>(bundle/"norm.raw");
-    std::ifstream embeddings(bundle/"embedding.fp16",std::ios::binary);
-    if (!embeddings) {
-        throw std::runtime_error("Cannot read embedding table");
+    auto rope = readBinary<float>(bundle/"rope.raw");
+    constexpr size_t ropeValues = capacity*2*headWidth;
+    if (rope.size() != ropeValues) {
+        if constexpr (capacity < 128) {
+            if (rope.size() == 128*2*headWidth) rope.resize(ropeValues);
+        }
+        if (rope.size() != ropeValues) throw std::runtime_error("Invalid RoPE table size");
     }
+    const auto norm = readBinary<float>(bundle/"norm.raw");
+    EmbeddingTable embeddings(bundle/"embedding.fp16",vocabularySize * modelWidth * sizeof(_Float16),
+                              std::getenv("PV_AR1_MMAP_EMBEDDING") != nullptr,
+                              std::getenv("PV_AR1_EMBEDDING_CACHE") ? 64 : 0);
     qwen::QnnRuntime runtime(argv[1]);
     qwen::QnnRuntime::PerformanceVote vote(runtime,false);
     const auto audioInit=Clock::now();
@@ -291,6 +384,8 @@ int main(int argc,char** argv) try {
     }
     const char* alternate = std::getenv("PV_AR1_ALTERNATE");
     const bool merged = alternate && std::getenv("PV_AR1_MERGED");
+    const char* shareSetting = std::getenv("PV_AR1_SHARE_KV");
+    const bool shareKv = shareSetting && std::string_view(shareSetting) == "1" && !merged;
     for (size_t i=0;i<blockCount;++i) {
         const auto part="block-"+std::to_string(i);
         const auto shared=contexts/("shared-"+std::to_string(i)+".bin");
@@ -308,7 +403,7 @@ int main(int argc,char** argv) try {
                                         merged ? bundle/"block-1" : std::filesystem::path{});
                 }
             } else {
-                auto graphs=qwen::QnnGraph::load(runtime,shared.string(),{"layer0_ar1","decoder_ar64"});
+                auto graphs=qwen::QnnGraph::load(runtime,shared.string(),{"layer0_ar1","decoder_ar64"},shareKv);
                 blocks.emplace_back(std::move(graphs[0]),bundle/part);
                 prefill.emplace_back(std::move(graphs[1]),bundle/part);
             }
@@ -331,6 +426,9 @@ int main(int argc,char** argv) try {
     if (directHandoff) {
         for (size_t i=1; i<blocks.size(); ++i) blocks[i-1].prepareHandoff(blocks[i]);
         std::cout << "ar1_handoff,lookup" << std::endl;
+    }
+    if (std::getenv("PV_AR1_PREQUANT_POSITIONS")) {
+        for (auto& block : blocks) block.prepareDecodePositions(rope);
     }
     std::cout << "decode_graphs," << blocks.size() << std::endl;
     if (alternate) std::cout << "alternate_context," << alternate << std::endl;
@@ -397,9 +495,17 @@ int main(int argc,char** argv) try {
     for (int clip=6;clip<argc;++clip) {
         const auto wall=Clock::now();
         phase = {};
+        const auto embeddingHits = embeddings.cacheHits();
+        const auto embeddingMisses = embeddings.cacheMisses();
+        rusage before{};
+        if (profileRequests && getrusage(RUSAGE_SELF,&before) != 0) {
+            throw std::runtime_error("Cannot record initial process usage");
+        }
         std::cout << "wav," << std::filesystem::path(argv[clip]).filename().string() << std::endl;
         for (auto& block:blocks) block.reset();
-        for (auto& block:prefill) block.reset();
+        for (size_t i=0;i<prefill.size();++i) {
+            prefill[i].reset(false,shareKv ? &blocks[i] : nullptr);
+        }
         const auto prompt = wavePrompt(*cnns.front(),*windows.front(),bundle,argv[clip],embeddings);
         if (prompt.size()<2 || prompt.size()>=capacity || !requested ||
             rope.size()!=capacity*2*headWidth || norm.size()!=modelWidth) {
@@ -435,8 +541,8 @@ int main(int argc,char** argv) try {
                 for (auto& block:blocks) {
                     block.reset();
                 }
-                for (auto& block:prefill) {
-                    block.reset();
+                for (size_t i=0;i<prefill.size();++i) {
+                    prefill[i].reset(false,shareKv ? &blocks[i] : nullptr);
                 }
                 hidden=prefillBatch(prompt,0,nullptr);
             }
@@ -472,6 +578,21 @@ int main(int argc,char** argv) try {
         std::cout << "stop," << ((token==151643 || token==151645) ? "eos" : "limit") << std::endl;
         std::cout << "profile," << phase.prefillGraph << "," << phase.decodeGraph << "," << phase.blockHost << "," << phase.headGraph << "," << phase.headHost << "\n";
         std::cout << "warm_wall_ms," << ms(wall) << std::endl;
+        if (profileRequests) {
+            rusage after{};
+            if (getrusage(RUSAGE_SELF,&after) != 0) {
+                throw std::runtime_error("Cannot record final process usage");
+            }
+            const auto us = [](const timeval& time) { return time.tv_sec*1000000LL + time.tv_usec; };
+            std::cout << "graph_calls," << phase.cnnCalls << ',' << phase.encoderCalls << ','
+                      << phase.prefillCalls << ',' << phase.decodeCalls << ',' << phase.headCalls << '\n';
+            std::cout << "embedding_cache," << embeddings.cacheHits()-embeddingHits
+                      << ',' << embeddings.cacheMisses()-embeddingMisses << '\n';
+            std::cout << "kv_update_ms," << phase.kvUpdate << '\n';
+            std::cout << "request_usage," << us(after.ru_utime)-us(before.ru_utime) << ','
+                      << us(after.ru_stime)-us(before.ru_stime) << ',' << after.ru_maxrss << ','
+                      << after.ru_minflt-before.ru_minflt << ',' << after.ru_majflt-before.ru_majflt << std::endl;
+        }
         if (clip+1<argc) std::this_thread::sleep_for(pause);
     }
     std::cout << "done_epoch_ms," << epochMs() << std::endl;
