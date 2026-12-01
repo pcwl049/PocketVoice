@@ -482,6 +482,12 @@ Debian 用相同边界编码导出对应 U16 投影码。W8 精确点积对照�
 
 同一冻结 DLC 的 AR1 O=3 也可暴露 post-mask 与 Softmax，独立重放六行时全部 54 个原端点逐码相同。按可见逻辑槽对齐原生 AR1 和批量 AR4 的真机结果。两处反例的 post-mask 相对 L2 为 0.8846% 和 0.9609%，Softmax 为 1.9372% 和 2.8171%。将原生 logits 重编码到 AR4 网格后差异几乎不变。用采集的概率和 V 重算加权输出，各档相对真机残差约 0.05%。仅交换 Softmax 概率，加权输出相对 L2 改变 1.5686% 和 1.4036%；仅交换 V 则为 0.0561% 和 0.0508%。这解释了两个冻结窗的首层加权注意力差异主要由概率传入，并未证明是哪一个 QK 算子先产生该差异，也未验证 token 修复。复现和端点回执见 `attn/mask-probe-ar1/`，交叉对照见 `attn/cross-width-mask.json`。
 
+随后直接修改冻结 1.7B AR4/256 块 0 DLC 的 `/Add_2_output_0` U16 编码。步长从 0.1531101 缩到 0.00168229，仍覆盖 `/Mul_6` 的完整可见分数范围 −13.28 至 30.25，屏蔽值在输出端裁到约 −80。重读 DLC 证实只变这一处编码，图连接、张量形状、dtype 和 201,361,428 个静态元素与原件一致。只重序列化的对照保持原编码，真机两窗的 18 个原端点和两项探针也逐码复现。窄网格下两窗所有被遮挡列的概率仍为零，Softmax 对 AR1 的相对 L2 从 1.937% 降至 1.782%、从 2.817% 降至 2.098%。
+
+再编译无探针候选，核实原 12 个输入和 9 个输出的维度、dtype 及编码均未变。将其接入完整掩码 18 的真机验证链，冻结音频、注入位置、原生 Head 和正式原生 KV 均与基准一致。两处注入成功抵达，影子仍误收 498 和 57553，原生判定纠正为 11 和 3837，最终 15/15、20/20 token 均匹配且 EOS，批量提交为零。因为两个直接反例均保留，关闭这张首层窄网格图作为严格 verifier 修复，继续保留原生 AR1 默认。
+
+编译工具、编码审计、真机冻窗与完整链回执在 `build/m2-strict-window-capture/attn/postmask-encoding/`（`encoding-audit.json`、`replay/comparison.json`、`canonical/summary.json`）。AgentIO 请求 `6f432a53-2cfa-4138-9204-80f7b287abd7` 独立复核了 DLC 修改范围、掩蔽与验收边界。
+
 在 1.7B AR4/256 严格原生判定中，将后续窗口的 token 暂存到发布前，先验证影子执行已恢复原生历史，再在原生验证阶段施加中断。容量夹具先提交 13 个 token，定向线程信号在下一条暂算后中断该窗，检测到 57,307 个历史码改动；恢复后从原游标发起独立回放，16/16 token 和容量停因一致。`00950` 先提交 5 个 token，第二条暂算前设置 1 ms 的时钟预算，在 86.69 ms 的同步原生行返回后回滚，检测到 114,601 个码改动。从该游标用原生 AR1 续跑得到 31/31 token 和 EOS。两臂均逐码核对 14,680,064 个历史值，发布游标在中断时保持原值。取消臂的后缀记录属于测试恢复回放。复现先运行 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-strict-interrupt-source.py` 再运行 `pocketvoice-qwen17-strict-publish-source.py`，回放用 `--strict-interruption cancel` 或 `--strict-interruption deadline`。回执在 `build/qwen17-strict-interrupt/publish-{cancel,deadline}-20261202-040951/`。
 
 另用与冻结资产摘要一致的 QAIRT 2.52.1 HTP provider 查出同步 `graphExecute` 支持 signal，异步版本未提供相同能力。在一份冻结 GLM AR4 首块输入上，1,000 µs 的 SDK 超时返回 `QNN_GRAPH_ERROR_TIMED_OUT`，用时 5.72 ms。由辅助线程约 1 ms 后触发 SDK abort，返回 `QNN_GRAPH_ERROR_ABORTED`，用时 4.69 ms。两次 signal 均成功释放，随后对同一个图无 signal 重跑，24,576 个 U16 输出码逐项恢复，解码输出也与归档一致。回执为 `build/qwen17-strict-interrupt/htp-signal-capabilities.log` 和 `htp-signal-graph-20261202-041455/raw.log`。
