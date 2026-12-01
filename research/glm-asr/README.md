@@ -113,3 +113,9 @@ AR4 连续写入另用六条留出录音逐条对照原生 HTP AR1，真实耳�
 复现为 `pocketvoice-glm-shared-reject-source.py` 加 `pocketvoice-glm-ascend-shared-reject-device.py <实验目录> <原包清单> <共享矩阵目录>`。资产摘要、逐窗日志及 `commit-audit.json` 保存在 `build/glm-ascend-stratified/shared-chain-reject/`。同目录上层的 `decoder-calibration-audit.json` 另核对七块 AR1 Decoder 的校准/留出来源均与 18 条新选样无交集。AgentIO 请求 `1fa45aab-8237-4b5c-ba38-dbbb006e13d5` 独立复核了共享加载和拒绝的 KV 边界。
 
 可用仓库内 `python -B research/glm-asr/audit_glm_chain.py <归档目录> --layout split --expect-cases 6` 复算独立图回归。共享图改用 `--layout shared --expect-cases 4`。工具从原始日志重建发布和纠正，检查每窗的实际注入及不可写 KV 覆盖，并将 tape 和注入配置与设备回执的摘要核对。两套归档重算与原 JSON 一致。
+
+### 同进程跨请求重置
+
+在 onyx 只加载一套八份共享 Context，同进程按 `01312 → 00092 → 01312` 顺序各跑完整 AR1 对照和 AR4 错词回放。两个输入的 prompt 分别占 64 和 37 槽。13 个验证窗共提交 30 个批量 token，8 次错词注入全部抵达并由原生行纠正。完整输出 **38/38 token、3/3 EOS**，三次请求结束时均无差异。第二、第三条开始前分别发现 2,235,746 和 1,261,124 个仍非零编码的历史值，随后逐条确认 3,670,016 个原生 KV 码全部恢复其各自的量化零。该试验使用冻结候选，不计真实 Draft 收益。
+
+用 `python -B research/glm-asr/generate_glm_reset_probe.py <归档 shared-reject.cc> <probe.cc>` 生成入口。沿用本页的 NDK 参数，加 `-Iresearch/glm-asr -Iresearch/qwen3-ar1` 并编译 `probe.cc`。用 `python -B research/glm-asr/run_glm_reset_probe.py --study <分层研究目录> --matrix <共享图矩阵目录> --runner <编译后的探针> --output <新回执目录> --device <EasyTier ADB 端点> --runtime <设备 QAIRT 目录> --bundle <设备 GLM 图包目录>` 复跑。当前原始日志、冻结 tape、注入计划及审计结果见 `build/glm-ascend-stratified/request-reset/device/`。
