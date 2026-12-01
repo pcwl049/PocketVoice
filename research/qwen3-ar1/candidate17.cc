@@ -4,7 +4,9 @@
 #else
 #include "quant_io_fast.hpp"
 #endif
+#include "greedy_verification.hpp"
 #include <limits>
+#include <string_view>
 #include <thread>
 
 const int seedMode = [] {
@@ -13,6 +15,7 @@ const int seedMode = [] {
 }();
 
 const bool headNeon = std::getenv("PV_AR1_HEAD_NEON") != nullptr;
+const bool profileBlocks = std::getenv("PV_AR1_PROFILE_BLOCKS") != nullptr;
 
 constexpr size_t modelWidth = 2048;
 constexpr size_t blockCount = 7;
@@ -30,6 +33,8 @@ struct PhaseMs {
     double blockHost = 0;
     double headGraph = 0;
     double headHost = 0;
+    std::array<double, blockCount> prefillBlocks{};
+    std::array<double, blockCount> decodeBlocks{};
 };
 PhaseMs phase;
 
@@ -167,7 +172,7 @@ public:
         handoff_ = makeHandoffTable(encoding(*output_), encoding(*next.hidden_));
     }
 
-    void run(std::span<float> hidden,std::span<const float> cos,std::span<const float> sin,
+    double run(std::span<float> hidden,std::span<const float> cos,std::span<const float> sin,
              std::span<const float> mask,size_t position,size_t valid=1, Block* continuation=nullptr,size_t continuationOffset=0,
              bool inputReady=false, Block* next=nullptr) {
         const auto start = Clock::now();
@@ -194,6 +199,7 @@ public:
             decode(*output_,hidden);
         }
         phase.blockHost += ms(start) - graphMs;
+        return graphMs;
     }
 
 private:
@@ -365,8 +371,8 @@ int main(int argc,char** argv) try {
         std::span<const float> sin(rope.data()+position*2*headWidth+headWidth,headWidth);
         for (size_t i=0; i<blocks.size(); ++i) {
             Block* next = directHandoff && i+1<blocks.size() ? &blocks[i+1] : nullptr;
-            blocks[i].run(hidden,cos,sin,mask,position,1,nullptr,0,
-                          directHandoff && i>0,next);
+            phase.decodeBlocks[i] += blocks[i].run(
+                hidden,cos,sin,mask,position,1,nullptr,0,directHandoff && i>0,next);
         }
         return hidden;
     };
@@ -392,8 +398,9 @@ int main(int argc,char** argv) try {
                 std::fill_n(begin+capacity,row+1,0.0f);
             }
             for (size_t i=0;i<prefill.size();++i) {
-                prefill[i].run(hiddenBlock,cosBlock,sinBlock,maskBlock,pos,valid,
-                               &blocks[i-(merged && i>0 ? 1 : 0)],merged && i==1 ? 2*layersPerBlock : 0);
+                phase.prefillBlocks[i] += prefill[i].run(
+                    hiddenBlock,cosBlock,sinBlock,maskBlock,pos,valid,
+                    &blocks[i-(merged && i>0 ? 1 : 0)],merged && i==1 ? 2*layersPerBlock : 0);
             }
             std::copy_n(hiddenBlock.begin()+(valid-1)*modelWidth,modelWidth,output.begin());
             if (states) {
@@ -414,6 +421,11 @@ int main(int argc,char** argv) try {
     const char* pauseText=std::getenv("PV_BENCH_PAUSE_MS");
     const auto pause=std::chrono::milliseconds(pauseText ? std::clamp(std::stoi(pauseText),0,2000) : 850);
     std::cout << "ready_epoch_ms," << epochMs() << std::endl;
+    // Legacy verification wins when explicitly requested, keeping its original behavior.
+    const bool legacyVerify = std::getenv("PV_QWEN_VERIFY_ZH") != nullptr;
+    const char* s0Text = legacyVerify ? nullptr : std::getenv("PV_QWEN_S0_PREFIX");
+    constexpr std::array<int32_t,2> eosTokens{151643,151645};
+    const auto s0 = qwen::parseFixedPrefix(s0Text,vocabularySize,eosTokens);
     for (int clip=6;clip<argc;++clip) {
         const auto wall=Clock::now();
         phase = {};
@@ -429,13 +441,17 @@ int main(int argc,char** argv) try {
         }
         const size_t maxNew = std::min(requested,capacity-prompt.size());
         std::cout << "prompt_rows," << prompt.size() << std::endl;
-        constexpr std::array<int32_t,3> guess{11528,8453,151704};
-        const bool verifyPrefix = std::getenv("PV_QWEN_VERIFY_ZH") && !std::getenv("PV_QWEN_SUFFIX") &&
+        constexpr std::array<int32_t,3> legacyGuess{11528,8453,151704};
+        const std::span<const int32_t> guess = s0Text
+            ? std::span<const int32_t>(s0.tokens.data(),s0.size)
+            : std::span<const int32_t>(legacyGuess);
+        const bool verifyPrefix = (s0Text ? !guess.empty() : legacyVerify) &&
+                                  !std::getenv("PV_QWEN_SUFFIX") &&
                                   batchPrefill && maxNew > guess.size();
         const auto begin=Clock::now();
         Row hidden{};
         size_t accepted=0;
-        if (verifyPrefix) {
+        auto tryPrefix = [&] {
             std::vector<Row> expanded(prompt);
             for (const auto token:guess) {
                 expanded.push_back(embedding(embeddings,token));
@@ -445,22 +461,29 @@ int main(int argc,char** argv) try {
             if (states.size()!=guess.size()+1) {
                 throw std::runtime_error("Missing verification states");
             }
-            bool matching=true;
             for (size_t i=0;i<guess.size();++i) {
-                if (selectToken(head,states[i],embeddings,norm,rerank)!=guess[i]) {
-                    matching=false;
-                    break;
-                }
+                if (selectToken(head,states[i],embeddings,norm,rerank)!=guess[i]) return false;
             }
-            if (matching) {
-                accepted=guess.size();
+            return true;
+        };
+        const char* s0Status = !s0.size ? "invalid" : "unavailable";
+        if (verifyPrefix) {
+            if (s0Text) {
+                try {
+                    accepted = tryPrefix() ? guess.size() : 0;
+                    s0Status = accepted ? "match" : "mismatch";
+                } catch (const std::exception&) {
+                    // A failed seek/read can leave failbit set before ordinary AR1 retries.
+                    embeddings.clear();
+                    s0Status = "error";
+                }
             } else {
-                for (auto& block:blocks) {
-                    block.reset();
-                }
-                for (auto& block:prefill) {
-                    block.reset();
-                }
+                accepted = tryPrefix() ? guess.size() : 0;
+            }
+            if (!accepted) {
+                // A rejected draft can have written KV rows. Rebuild from the original prompt.
+                for (auto& block:blocks) block.reset();
+                for (auto& block:prefill) block.reset();
                 hidden=prefillBatch(prompt,0,nullptr);
             }
         } else if (batchPrefill) {
@@ -470,6 +493,7 @@ int main(int argc,char** argv) try {
                 hidden=forward(prompt[pos],pos);
             }
         }
+        if (s0Text) std::cout << "s0_prefix," << s0Status << std::endl;
         std::cout << "prefix_verified," << accepted << std::endl;
         std::cout << "prefill_ms," << ms(begin) << std::endl;
         if (accepted) std::cout << "first_token_wall_ms," << ms(wall) << std::endl;
@@ -498,6 +522,14 @@ int main(int argc,char** argv) try {
         }
         std::cout << "profile," << phase.prefillGraph << ',' << phase.decodeGraph << ','
                   << phase.blockHost << ',' << phase.headGraph << ',' << phase.headHost << '\n';
+        if (profileBlocks) {
+            for (size_t i=0; i<prefill.size(); ++i) {
+                std::cout << "block_profile,prefill," << i << ',' << phase.prefillBlocks[i] << '\n';
+            }
+            for (size_t i=0; i<blocks.size(); ++i) {
+                std::cout << "block_profile,decode," << i << ',' << phase.decodeBlocks[i] << '\n';
+            }
+        }
         std::cout << "warm_wall_ms," << ms(wall) << std::endl;
         if (clip+1<argc) std::this_thread::sleep_for(pause);
     }

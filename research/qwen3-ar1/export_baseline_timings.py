@@ -1,0 +1,81 @@
+"""Export measured baseline stage timings, linked to their raw runner logs."""
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+import statistics
+
+
+STAGES = ("mel_ms", "encoder_ms", "prefill_ms", "first_token_wall_ms", "inference_ms", "warm_wall_ms")
+PROFILE = ("prefill_graph_ms", "decode_graph_ms", "block_host_ms", "head_graph_ms", "head_host_ms")
+UNAVAILABLE = ("graph_calls", "cpu_ms", "peak_rss_kib", "peak_pss_kib", "dsp_bytes", "battery_temperature_c")
+
+
+def indexed_logs(directory):
+    by_wav = {}
+    for path in sorted(directory.glob("batch-*.log")):
+        active = None
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
+            fields = line.split(",")
+            if fields[0] == "wav":
+                active = {"log": path.name, "tokens": [], "token_ms": []}
+                by_wav.setdefault(fields[1], []).append(active)
+            elif active is not None and fields[0] == "token":
+                if int(fields[1]) != len(active["tokens"]):
+                    raise ValueError(f"Non-contiguous token tape in {path}")
+                active["tokens"].append(int(fields[2]))
+                active["token_ms"].append(float(fields[3]))
+            elif active is not None and fields[0] == "stop":
+                active["stop"] = fields[1]
+            elif active is not None and fields[0] in STAGES:
+                active[fields[0]] = float(fields[1])
+    return by_wav
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path, help="directory with results.jsonl and batch-*.log")
+    parser.add_argument("requests", type=Path, help="output JSONL")
+    parser.add_argument("summary", type=Path, help="output summary JSON")
+    args = parser.parse_args()
+
+    logs = indexed_logs(args.archive)
+    rows = []
+    seen = set()
+    for line in (args.archive / "results.jsonl").read_text(encoding="utf-8-sig").splitlines():
+        observation = json.loads(line)
+        for segment in observation["segments"]:
+            wav = segment["wav"]
+            if wav in seen:
+                raise ValueError(f"Duplicate segment {wav}")
+            seen.add(wav)
+            matches = [record for record in logs.get(wav, ())
+                       if record["tokens"] == segment["tokens"] and record.get("stop") == segment["stop"]
+                       and all(record.get(key) == segment.get(key) for key in STAGES)]
+            if not matches:
+                raise ValueError(f"No raw token and stop record for {wav}")
+            row = matches[-1].copy()
+            row.update(id=observation["id"], language=observation["language"], wav=wav,
+                       utterance_reference=observation["reference"], prediction=segment["prediction"],
+                       audio_seconds=(segment["end_frame"] - segment["start_frame"]) / 16000,
+                       matching_log_records=len(matches))
+            row.update({key: segment.get(key) for key in STAGES})
+            profile = segment.get("profile")
+            row.update(dict(zip(PROFILE, profile, strict=True)) if profile else dict.fromkeys(PROFILE))
+            row.update(dict.fromkeys(UNAVAILABLE))
+            rows.append(row)
+
+    if not rows:
+        raise ValueError("No accepted requests")
+    summary = dict(utterances=len({row["id"] for row in rows}), requests=len(rows),
+                   stop_reasons=Counter(row["stop"] for row in rows), measures={})
+    for key in (*STAGES, *PROFILE, *UNAVAILABLE):
+        values = sorted(row[key] for row in rows if row[key] is not None)
+        summary["measures"][key] = dict(coverage=len(values), p50=statistics.median(values) if values else None)
+    args.requests.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8")
+    args.summary.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    print(f"Matched {len(rows)} requests in {summary['utterances']} utterances to raw runner logs")
+
+
+if __name__ == "__main__":
+    main()

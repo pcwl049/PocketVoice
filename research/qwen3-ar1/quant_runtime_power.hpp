@@ -41,6 +41,7 @@ struct SharedBuffer {
     QnnMem_DeRegisterFn_t deregister = nullptr;
     std::vector<uint32_t> dims;
     Qnn_DataType_t type = QNN_DATATYPE_UNDEFINED;
+    Qnn_ScaleOffset_t kvEncoding{};
     ~SharedBuffer() {
         if (handle) deregister(&handle, 1);
         if (pointer) release(pointer);
@@ -63,7 +64,8 @@ struct TensorBuffer {
         dims.assign(source.dimensions,source.dimensions+source.rank);
         size_t count=1; for (auto n:dims) count*=n;
         size_t width;
-        if (source.dataType==QNN_DATATYPE_FLOAT_16 || source.dataType==QNN_DATATYPE_UFIXED_POINT_16) width=2;
+        if (source.dataType==QNN_DATATYPE_UFIXED_POINT_8) width=1;
+        else if (source.dataType==QNN_DATATYPE_FLOAT_16 || source.dataType==QNN_DATATYPE_UFIXED_POINT_16) width=2;
         else if (source.dataType==QNN_DATATYPE_FLOAT_32 || source.dataType==QNN_DATATYPE_INT_32 || source.dataType==QNN_DATATYPE_UINT_32) width=4;
         else throw std::runtime_error("Unsupported Qwen graph I/O type: "+name);
         data.resize(count*width);
@@ -77,6 +79,12 @@ struct TensorBuffer {
     }
     size_t elements() const { size_t n=1; for(auto d:dims)n*=d; return n; }
     Qnn_DataType_t data_type()const{return tensor.version==QNN_TENSOR_VERSION_1?tensor.v1.dataType:tensor.v2.dataType;}
+    const Qnn_QuantizeParams_t& quantize_params() const {
+        return tensor.version == QNN_TENSOR_VERSION_1 ? tensor.v1.quantizeParams : tensor.v2.quantizeParams;
+    }
+    Qnn_TensorDataFormat_t data_format() const {
+        return tensor.version == QNN_TENSOR_VERSION_1 ? tensor.v1.dataFormat : tensor.v2.dataFormat;
+    }
     bool half() const {return data_type()==QNN_DATATYPE_FLOAT_16;}
     int32_t token_id() const {
         if(elements()!=1 || (data_type()!=QNN_DATATYPE_INT_32 && data_type()!=QNN_DATATYPE_UINT_32))
@@ -286,10 +294,16 @@ class QnnGraph {
     Qnn_GraphHandle_t graph_=nullptr;
     std::vector<Qnn_Tensor_t> input_tensors_,output_tensors_;
     void register_buffer(TensorBuffer& buffer, bool share_kv = false) {
-        auto existing = share_kv ? context_->historical_kv[buffer.name].lock() : nullptr;
-        if (existing) {
-            if (buffer.dims != existing->dims || buffer.data_type() != existing->type)
-                throw std::runtime_error("Shared KV layout mismatch: " + buffer.name);
+        const auto& quant = buffer.quantize_params();
+        const bool shareable = share_kv && buffer.data_type() == QNN_DATATYPE_UFIXED_POINT_16 &&
+            buffer.data_format() == QNN_TENSOR_DATA_FORMAT_FLAT_BUFFER &&
+            quant.encodingDefinition == QNN_DEFINITION_DEFINED &&
+            quant.quantizationEncoding == QNN_QUANTIZATION_ENCODING_SCALE_OFFSET &&
+            quant.scaleOffsetEncoding.scale > 0;
+        auto existing = shareable ? context_->historical_kv[buffer.name].lock() : nullptr;
+        if (existing && buffer.dims == existing->dims &&
+            quant.scaleOffsetEncoding.scale == existing->kvEncoding.scale &&
+            quant.scaleOffsetEncoding.offset == existing->kvEncoding.offset) {
             buffer.shared = std::move(existing);
         } else {
             const size_t bytes = buffer.data.size();
@@ -310,7 +324,10 @@ class QnnGraph {
             descriptor.ionInfo.fd = fd;
             checked(runtime_.api.memRegister(context_->handle, &descriptor, 1, &memory->handle), "QNN shared IO register");
             buffer.shared = std::move(memory);
-            if (share_kv) context_->historical_kv[buffer.name] = buffer.shared;
+            if (shareable && !existing) {
+                buffer.shared->kvEncoding = quant.scaleOffsetEncoding;
+                context_->historical_kv[buffer.name] = buffer.shared;
+            }
         }
         if (buffer.tensor.version == QNN_TENSOR_VERSION_1) {
             buffer.tensor.v1.memType = QNN_TENSORMEMTYPE_MEMHANDLE;
