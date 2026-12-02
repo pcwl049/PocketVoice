@@ -1,0 +1,392 @@
+"""Opt-in acceptance probe for the isolated PocketVoice AR1 validation APK."""
+import argparse
+import json
+import os
+import queue
+import re
+import shlex
+import socket
+import struct
+import subprocess
+import threading
+import time
+import wave
+from pathlib import Path
+
+PACKAGE = "com.stt.mobile.ar1validation"
+COMPONENT = PACKAGE + "/com.stt.mobile.SttForegroundService"
+BASE = "/data/user/0/" + PACKAGE + "/files/"
+FIXTURE = Path(__file__).resolve().parents[1] / "test_audio" / "zh-short-alt.wav"
+ENGINE = "Engine thread stopped"
+SERVICE = "PocketVoice foreground service stopped"
+RATE = 16000
+LONG = 25 * RATE
+
+
+def graph_abort_in_request(log, segment):
+    callbacks = list(re.finditer(r"Audio cb: [^\n]*?segment=(\d+)\s*$", log, re.MULTILINE))
+    for first, following in zip(callbacks, callbacks[1:]):
+        if (int(first[1]), int(following[1])) == (segment, segment + 1):
+            request = log[first.end():following.start()]
+            if "HTP RPC polling reset to 0" not in request or "AR1 request cancelled" not in request:
+                raise RuntimeError("Wire cancellation did not close the request and clear polling")
+            return bool(re.search(r"err 6031\b.*?AR1 active QNN graph aborted", request, re.DOTALL))
+    raise RuntimeError("Missing adjacent cancellation and recovery audio callbacks")
+
+
+def adb(*args):
+    p = subprocess.run(["adb", *args], capture_output=True,
+                       encoding="utf-8", errors="replace", timeout=45)
+    if p.returncode:
+        raise RuntimeError(p.stderr.strip() or p.stdout.strip() or f"ADB exit {p.returncode}")
+    return p.stdout.strip()
+
+
+def root(s):
+    return adb("shell", "su -c " + shlex.quote(s))
+
+
+def listeners():
+    return any(re.search(r":27000(?:\s|$)", line) for line in root("ss -ltn").splitlines())
+
+
+def pid():
+    return root("pidof " + PACKAGE + " || true")
+
+
+def wait(read, predicate, error, timeout=40):
+    deadline = time.monotonic() + timeout
+    while True:
+        value = read()
+        if predicate(value):
+            return value
+        if time.monotonic() >= deadline:
+            raise RuntimeError(error)
+        time.sleep(0.25)
+
+
+def fixture(path):
+    with wave.open(str(path), "rb") as f:
+        n = f.getnframes()
+        if (f.getframerate(), f.getnchannels(), f.getsampwidth()) != (RATE, 1, 2):
+            raise ValueError("Fixture must be 16 kHz mono PCM16")
+        if not 8000 <= n <= 128000:
+            raise ValueError("Fixture must be 0.5–8 seconds")
+        raw = f.readframes(n)
+    if len(raw) != n * 2 or not any(raw):
+        raise ValueError("Fixture is truncated or silent")
+    return struct.pack(f"<{n}f", *(x / 32768 for (x,) in struct.iter_unpack("<h", raw)))
+
+
+def send(sock, pcm, segment, flags=5):
+    # common/wire_codec.h: big-endian fields and segment ID, little-endian PCM.
+    sock.settimeout(10)
+    sock.sendall(struct.pack(">HBBIIH", 0x5354, 1, flags, len(pcm) + 10, RATE, 1)
+                 + pcm + struct.pack(">I", segment))
+
+
+def read_exact(sock, n, end):
+    out = bytearray()
+    while len(out) < n:
+        remain = end - time.monotonic()
+        if remain <= 0:
+            raise TimeoutError("Response deadline elapsed")
+        sock.settimeout(remain)
+        chunk = sock.recv(n - len(out))
+        if not chunk:
+            raise EOFError("Connection closed before the response")
+        out.extend(chunk)
+    return out
+
+
+def text(sock, segment):
+    deadline = time.monotonic() + 40
+    h = read_exact(sock, 8, deadline)
+    magic, kind, flags, size = struct.unpack(">HBBI", h)
+    if (magic, kind) != (0x5354, 2) or not flags & 4 or not 10 <= size <= 1048576:
+        raise RuntimeError(f"Unexpected response frame: {tuple(h)}")
+    body = read_exact(sock, size, deadline)
+    length, = struct.unpack_from(">I", body)
+    received, = struct.unpack_from(">I", body, size - 4)
+    if length != size - 10 or received != segment or not body[4:4 + length].decode().strip():
+        raise RuntimeError(f"Expected nonempty text for segment {segment}; received {received}")
+    return {"segment": received, "text_bytes": length, "text": body[4:4 + length].decode()}
+
+
+class Probe:
+    port = None
+    process = None
+    owned = False
+
+    def __init__(self):
+        self.receipts = []
+
+    def log(self):
+        return adb("shell", f"logcat -d --pid={self.process} -T " + shlex.quote(self.anchor))
+
+    def after(self, baseline):
+        def read():
+            now = self.log()
+            if not now.startswith(baseline):
+                raise RuntimeError("PID-scoped log rotated; cannot attribute fresh receipts")
+            return now[len(baseline):]
+        return read
+
+    def start(self, path):
+        if listeners():
+            raise RuntimeError("Refusing to replace existing listener")
+        baseline = self.log() if self.process else ""
+        old_pid = self.process
+        self.owned = True
+        command = f"am start-foreground-service -n {COMPONENT} -a com.stt.mobile.START --es modelDir "
+        if "Starting service:" not in root(command + shlex.quote(path)):
+            raise RuntimeError("START dispatch not confirmed")
+        self.process = wait(pid, str.isdecimal, "No unique validation PID")
+        if old_pid != self.process:
+            baseline = ""
+        init = "nativeInit: " + path
+        backend = "Recognizer backend: qwen3_asr_ar1_qnn"
+        wait(self.after(baseline), lambda s: init in s and backend in s.split(init, 1)[1]
+             and "Server listening on port 27000" in s.split(init, 1)[1],
+             "No fresh model/backend/listening receipts")
+        wait(listeners, bool, "Port did not listen")
+        self.receipts.append({"model_path": path, "pid": self.process, "backend": backend})
+
+    def stop(self):
+        baseline = self.log()
+        self.stop_intent()
+        self.await_stopped(baseline)
+
+    def await_stopped(self, baseline):
+        wait(self.after(baseline), lambda s: ENGINE in s and SERVICE in s,
+             "No fresh engine/service shutdown receipts")
+        wait(listeners, lambda s: not s, "Port still listening after STOP")
+        self.owned = False
+        self.receipts.append({"intentional_stop": [ENGINE, SERVICE], "listener": "closed"})
+
+    @staticmethod
+    def stop_intent():
+        if "Starting service:" not in root(f"am startservice -n {COMPONENT} -a com.stt.mobile.STOP"):
+            raise RuntimeError("STOP dispatch not confirmed")
+
+    def connect(self):
+        return socket.create_connection(("127.0.0.1", self.port), timeout=5)
+
+    def good(self, pcm, segment, case):
+        with self.connect() as sock:
+            send(sock, pcm, segment)
+            self.receipts.append({"case": case, **text(sock, segment)})
+
+    def reject(self, pcm, segment, good_pcm, case, expected):
+        n = len(pcm) // 4
+        baseline = self.log()
+        callback = re.compile(rf"Audio cb: .*?, {n} samples, segment={segment}\b")
+        def accept(log):
+            match = callback.search(log)
+            return match and all(re.search(p, log[match.end():]) for p in expected)
+        with self.connect() as sock:
+            send(sock, pcm, segment)
+            wait(self.after(baseline), accept, f"{case}: no fresh correlated rejection")
+            # No error/ack packet is expected. On the same socket, any early
+            # unwanted frame will fail the next strict response/segment check.
+            send(sock, good_pcm, segment + 1)
+            result = text(sock, segment + 1)
+        self.receipts.append({"case": case, "rejected_segment": segment, "samples": n,
+                              "log_patterns": expected, "recovery": result})
+
+    def cancel_active(self, pcm):
+        samples = 7 * RATE
+        long_pcm = (pcm * ((samples * 4 + len(pcm) - 1) // len(pcm)))[:samples * 4]
+        baseline = self.log()
+        watch = (f"echo watch-ready; timeout 8 logcat -T 1 --pid={self.process} | "
+                 "while IFS= read -r line; do "
+                 'case "$line" in *"Audio cb:"*"segment=351") armed=1;; esac; '
+                 'if [ "${armed:-0}" = 1 ]; then case "$line" in *"AR1 trace: request start"*) '
+                 f"am startservice -n {COMPONENT} -a com.stt.mobile.STOP; break;; esac; fi; done")
+        argv = ["adb", "shell", "su -c " + shlex.quote(watch)]
+        with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, encoding="utf8", errors="replace") as observer:
+            try:
+                if observer.stdout.readline().strip() != "watch-ready":
+                    raise RuntimeError("Device cancellation watcher did not start")
+                with self.connect() as sock:
+                    send(sock, long_pcm, 351)
+                    output = observer.communicate(timeout=12)[0]
+                    if "Starting service:" not in output:
+                        raise RuntimeError(f"Device watcher did not dispatch STOP: {output[-400:]}")
+                    self.await_stopped(baseline)
+                    sock.settimeout(3)
+                    if sock.recv(1):
+                        raise RuntimeError("Cancelled segment already received output")
+            finally:
+                if observer.poll() is None:
+                    observer.kill()
+        end = self.after(baseline)()
+        if "AR1 request cancelled" not in end:
+            raise RuntimeError("No AR1 cancellation receipt")
+        self.receipts.append({"case": "cancel-in-flight", "segment": 351, "text_emitted": False})
+
+    def cancel_request(self, pcm, segment, stage):
+        samples = 7 * RATE
+        long_pcm = (pcm * ((samples * 4 + len(pcm) - 1) // len(pcm)))[:samples * 4]
+        baseline = self.log()
+        milestones = queue.Queue()
+        with subprocess.Popen(
+            ["adb", "shell", f"echo watch-ready; exec logcat -T 1 --pid={self.process}"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            encoding="utf8", errors="replace",
+        ) as observer:
+            def watch():
+                armed = False
+                for line in observer.stdout:
+                    if line.strip() == "watch-ready":
+                        milestones.put("ready")
+                    if "Audio cb:" in line and line.rstrip().endswith(f"segment={segment}"):
+                        armed = True
+                    if armed and stage in line:
+                        milestones.put("active")
+                        return
+
+            reader = threading.Thread(target=watch, daemon=True)
+            reader.start()
+            try:
+                if milestones.get(timeout=5) != "ready":
+                    raise RuntimeError("Wire cancellation observer was not ready")
+                with self.connect() as sock:
+                    send(sock, long_pcm, segment)
+                    if milestones.get(timeout=8) != "active":
+                        raise RuntimeError("No in-flight request observed before wire cancellation")
+                    send(sock, b"", segment, flags=6)
+                    send(sock, pcm, segment + 1)
+                    recovery = text(sock, segment + 1)
+                    baseline_text = next(r["text"] for r in self.receipts if r.get("case") == "baseline")
+                    if recovery["text"] != baseline_text:
+                        raise RuntimeError("Recovery text differs from the baseline")
+                    sock.settimeout(0.4)
+                    try:
+                        if sock.recv(1):
+                            raise RuntimeError("Unexpected output after same-connection recovery")
+                    except TimeoutError:
+                        pass
+            except queue.Empty as exc:
+                raise RuntimeError("Timed out waiting for wire cancellation observer") from exc
+            finally:
+                observer.kill()
+                reader.join(timeout=2)
+
+        in_graph = graph_abort_in_request(self.after(baseline)(), segment)
+        if not in_graph:
+            self.receipts.append({"case": "wire-cancel-at-boundary", "segment": segment,
+                                  "same_connection_recovery": recovery})
+            return False
+        self.receipts.append({"case": "wire-cancel-in-flight", "segment": segment,
+                              "text_emitted": False, "same_connection_recovery": recovery})
+        return True
+
+    def run(self, initial, second, pcm, visible, cancel, injected_rpc, wire_cancel):
+        if adb("shell", "getprop ro.product.device; getprop ro.soc.model").split() != ["onyx", "SM8735"]:
+            raise RuntimeError("Unexpected device identity")
+        if not adb("shell", "pm path " + PACKAGE).startswith("package:"):
+            raise RuntimeError("Validation APK is not installed")
+        existing_pid = pid()
+        if listeners() or (existing_pid and not visible):
+            raise RuntimeError("Validation package or port 27000 already active")
+        if existing_pid:
+            window = adb("shell", "dumpsys window | grep mHoldScreenWindow")
+            if not existing_pid.isdecimal() or PACKAGE not in window:
+                raise RuntimeError("Prelaunched validation Activity does not hold the screen")
+        for path in (initial, second):
+            if root("test -r " + shlex.quote(path + "/qwen3_ar1.txt") + " && echo ready || true") != "ready":
+                raise RuntimeError("Missing staged AR1 bundle: " + path)
+        self.anchor = adb("shell", "date '+%m-%d %H:%M:%S'") + ".000"
+        try:
+            if visible and not existing_pid:
+                adb("shell", "pm grant " + PACKAGE + " android.permission.POST_NOTIFICATIONS")
+                adb("shell", f"am start -W -n {PACKAGE}/com.stt.mobile.MainActivity "
+                    "--ez keepScreenOnForValidation true")
+            self.start(initial)
+            allocated = adb("forward", "tcp:0", "tcp:27000")
+            if not allocated.isascii() or not allocated.isdecimal() or not 0 < int(allocated) < 65536:
+                raise RuntimeError("ADB forward did not return a valid port")
+            self.port = int(allocated)
+            self.good(pcm, 101, "baseline")
+            self.reject(b"", 201, pcm, "empty-final", ["Too short, skipping"])
+            # 25 s is beyond both validated AR1 limits (8 s / 24 s), under the wire cap.
+            self.reject(b"\0" * (LONG * 4), 301, pcm, "overlong-final",
+                        ["Decode: Audio outside validated AR1 range",
+                         r"Recognize failed in \d+ ms: backend failure"])
+            if injected_rpc:
+                marker = shlex.quote(initial + "/ar1-inject-graph-failure-once.txt")
+                root(f"touch {marker} && restorecon {marker}")
+                self.reject(pcm, 331, pcm, "injected-graph-error",
+                            ["HTP RPC polling reset to 0", "Decode injected graphExecute failure",
+                             r"Recognize failed in \d+ ms: backend failure"])
+                if root(f"test -f {marker} && echo marker_exists || true"):
+                    raise RuntimeError("One-shot failure marker was not consumed")
+            if wire_cancel:
+                stages = ("AR1 trace: prefill start", "AR1 trace: first head complete",
+                          "AR1 trace: decode head start", "AR1 trace: prefill complete")
+                if not any(self.cancel_request(pcm, segment, stage)
+                           for segment, stage in zip((341, 343, 345, 347), stages)):
+                    raise RuntimeError("None of the four cancellations interrupted an active QNN graph")
+            if cancel:
+                self.cancel_active(pcm)
+            else:
+                self.stop()
+            # START while running ignores a new modelDir; STOP/START is required.
+            self.start(second)
+            self.good(pcm, 401, "after-model-switch")
+            self.stop()
+        finally:
+            try:
+                if self.owned and pid():
+                    self.stop_intent()
+                    wait(listeners, lambda s: not s, "Cleanup STOP did not close listener")
+            finally:
+                if self.port is not None:
+                    adb("forward", "--remove", f"tcp:{self.port}")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--run", action="store_true", help="Actually use the preconnected ADB device")
+    p.add_argument("--device", required=True, help="Explicit ADB device address")
+    p.add_argument("--initial", default="ar1-06")
+    p.add_argument("--switch-to", help="Distinct staged AR1 bundle basename, required with --run")
+    p.add_argument("--fixture", type=Path, default=FIXTURE)
+    p.add_argument("--visible", action="store_true", help="keep the isolated Activity visible during testing")
+    p.add_argument("--cancel", action="store_true", help="test STOP during active AR1 inference")
+    p.add_argument("--wire-cancel", action="store_true", help="test wire CANCEL during active AR1 inference")
+    p.add_argument("--injected-rpc", action="store_true", help="test the one-shot diagnostic graph failure")
+    a = p.parse_args()
+    for name in (a.initial, a.switch_to):
+        if name is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", name):
+            p.error("Bundle names must be simple basenames under the validation APK files directory")
+    if a.initial == a.switch_to or (a.run and not a.switch_to):
+        p.error("--switch-to must name a different staged bundle")
+    initial, second = BASE + a.initial, BASE + a.switch_to if a.switch_to else None
+    if not a.run:
+        cases = ["baseline", "empty + recovery", "25 s long + recovery"]
+        if a.injected_rpc:
+            cases.append("one-shot injected graph failure + recovery")
+        if a.wire_cancel:
+            cases.append("in-flight wire CANCEL + same connection recovery")
+        cases.append("in-flight cancel + STOP" if a.cancel else "STOP receipts")
+        cases.extend(("new path/backend + text", "final STOP"))
+        print(json.dumps({"dry_run": True, "device": a.device, "package": PACKAGE,
+                          "initial": initial, "switch_to": second, "fixture": str(a.fixture),
+                          "cases": cases}, indent=2))
+        return 0
+    os.environ["ANDROID_SERIAL"] = a.device
+    probe = Probe()
+    try:
+        probe.run(initial, second, fixture(a.fixture), a.visible, a.cancel, a.injected_rpc, a.wire_cancel)
+    except (RuntimeError, OSError, ValueError, EOFError, wave.Error, subprocess.SubprocessError) as exc:
+        print(json.dumps({"pass": False, "error": str(exc), "receipts": probe.receipts}, indent=2))
+        return 1
+    print(json.dumps({"pass": True, "receipts": probe.receipts}, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
