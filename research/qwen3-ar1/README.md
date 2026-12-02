@@ -218,6 +218,25 @@ FP32 实现分别在 88 和 104 个输入上不同，例如输入 15033 的原�
 <layer20/context-info.json>`。原始图元数据和对照位于
 `build/m2-oracle-matrix/short-06-256/hybrid-ar2/tail-handoff/`。
 
+#### 原生重算的逐码查表对照
+
+同一 runner 在 Turbo 加解码期轮询下，按录音交替顺序比较原生 FP32
+往返和逐码查表。查表仅跨重算块的内部边界，首块仍对本行重新编码。
+七条无注入录音的两臂均匹配 165/165 token、六条 EOS 和一条容量停止。
+三组错词注入各纠正一次，两臂均匹配 79/79 token 和停因。注入臂中，
+两种实现的 146 个逐槽、逐块原始输出记录（hidden 和 K/V 增量）的
+指纹相同，三组未提交区审计也相同。
+
+首 token 后、无审计的七条合计，原生两块重算耗时 2455.43→2450.72 ms，
+节省 4.72 ms；AR2 解码 9823.84→9788.52 ms，查表臂同运行 AR1 为
+9486.86 ms，差 3.18%。本次固定候选下仍无净收益。两臂热状态均保持 0，
+全轮电池温度 35.2→37.1 °C。继续使用原有默认路径。
+
+沿用分段计时的编译和功耗参数。查表使用
+`PV_QWEN06_REPLAY_HANDOFF=1`，注入臂加 `PV_QWEN06_AUDIT_REPLAY=1`
+输出 `hybrid_replay_output`，依次记录槽位、块号和原始输出指纹。
+回执见 `build/m2-oracle-matrix/short-06-256/hybrid-ar2/replay-handoff/`。
+
 ### AR4 Decoder 与 Head 交叉对拍
 
 沿用 0.6B / 128 槽的 90 条归档音频，按相同 token 位置比较 1,168 行隐藏状态。AR1 Decoder 的输出交给四行 Head 后全部匹配。AR4 Decoder 的输出分别交给原 AR1 Head 与四行 Head，两种 Head 得到的 token 逐项相同，并复现了原始 AR4 的全部 25 个差异。整套编码覆盖版同样复现 69 个差异。这两组对照将本批样本的差异定位到 Decoder / KV 路径。

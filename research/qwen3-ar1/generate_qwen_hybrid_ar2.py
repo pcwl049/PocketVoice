@@ -54,6 +54,20 @@ def generate(source):
         }
     }
 
+    uint64_t replayOutputFingerprint() const {
+        uint64_t digest=14695981039346656037ull;
+        const auto mix=[&](const TensorBuffer& tensor) {
+            const auto* codes=static_cast<const uint16_t*>(tensor.pointer());
+            for (size_t i=0;i<tensor.elements();++i) {
+                digest^=codes[i];
+                digest*=1099511628211ull;
+            }
+        };
+        mix(*output_);
+        for (const auto& entry : cache_) mix(*entry.second);
+        return digest;
+    }
+
     size_t checkOutside(std::span<const uint16_t> before,size_t position,size_t rows) const {
         const auto after=saveRows(0,capacity);
         size_t checked=0;
@@ -91,6 +105,12 @@ def generate(source):
             nativeTailCount=static_cast<size_t>(text[0]-'0');
         }
         const auto nativeTailEnd=nativePrefix+nativeTailCount;
+        const bool replayHandoff=nativeTailCount>1 && std::getenv("PV_QWEN06_REPLAY_HANDOFF");
+        const bool auditReplay=std::getenv("PV_QWEN06_AUDIT_REPLAY")!=nullptr;
+        if (replayHandoff) for (size_t b=nativePrefix;b+1<nativeTailEnd;++b) {
+            blocks[b].prepareHandoff(blocks[b+1]);
+        }
+        std::cout<<"hybrid_replay_handoff,"<<replayHandoff<<'\n';
         const bool incrementalKv=std::getenv("PV_QWEN06_INCREMENTAL_KV")!=nullptr;
         const bool auditMirror=incrementalKv && std::getenv("PV_QWEN06_AUDIT_MIRROR")!=nullptr;
         const bool profileStages=std::getenv("PV_QWEN06_PROFILE_STAGES")!=nullptr;
@@ -180,9 +200,14 @@ def generate(source):
                     std::fill(singleMask.begin()+slot,singleMask.begin()+capacity,-10000.f);
                     auto row=std::span<float>(nativeTailInput).subspan(lane*modelWidth,modelWidth);
                     for (size_t b=nativePrefix;b<nativeTailEnd;++b) {
+                        auto* next=replayHandoff && b+1<nativeTailEnd ? &blocks[b+1] : nullptr;
                         blocks[b].run(row,std::span<const float>(cos).subspan(lane*headWidth,headWidth),
                                       std::span<const float>(sin).subspan(lane*headWidth,headWidth),
-                                      singleMask,slot);
+                                      singleMask,slot,1,nullptr,0,replayHandoff && b>nativePrefix,next);
+                        if (auditReplay) {
+                            std::cout<<"hybrid_replay_output,"<<slot<<','<<b<<','
+                                     <<blocks[b].replayOutputFingerprint()<<'\n';
+                        }
                     }
                 }
             }
