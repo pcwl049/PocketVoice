@@ -1,8 +1,10 @@
 """Plan or run the frozen GLM 128/256-slot comparison using staged device files."""
 import argparse
+from contextlib import contextmanager, nullcontext
 import json
 import math
 from pathlib import Path, PurePosixPath
+import re
 import shlex
 import subprocess
 
@@ -80,6 +82,53 @@ def staging_inventory(build, sdk, checks):
     return dict(files=files, payload_bytes=sum(entry["bytes"] for entry in files))
 
 
+def staging_targets(root, inventory):
+    if not re.fullmatch(r"/data/local/tmp/pv-glm-pair(?:-[a-z0-9-]+)?", root):
+        raise ValueError("Use an isolated /data/local/tmp/pv-glm-pair[-suffix] staging directory")
+    for entry in inventory["files"]:
+        relative = PurePosixPath(entry["device_path"]).relative_to(root)
+        if not relative.parts or ".." in relative.parts:
+            raise ValueError("Staging targets must be inside the isolated directory")
+
+
+@contextmanager
+def staged(adb, root, inventory, status_path):
+    files = inventory["files"]
+    unique = {entry["sha256"]: entry["bytes"] for entry in files}
+    output, _ = run_shell(adb, ["df", "-k", "/data/local/tmp"])
+    available = int(output.splitlines()[-1].split()[3]) * 1024
+    required = sum(unique.values())
+    if available <= required:
+        raise ValueError(f"Device staging requires {required} payload bytes, with only {available} available")
+
+    run_shell(adb, ["mkdir", root])
+    status = dict(directory=root, available_bytes_before=available, unique_payload_bytes=required,
+                  uploaded=0, linked=0, cleaned=False)
+    try:
+        first_path = {}
+        parents = sorted({str(PurePosixPath(entry["device_path"]).parent) for entry in files})
+        run_shell(adb, ["mkdir", "-p", *parents])
+        for entry in files:
+            path = entry["device_path"]
+            digest = entry["sha256"]
+            if digest in first_path:
+                run_shell(adb, ["ln", first_path[digest], path])
+                status["linked"] += 1
+            else:
+                subprocess.run([*adb, "push", entry["source"], path], check=True, timeout=210)
+                first_path[digest] = path
+                status["uploaded"] += 1
+        run_shell(adb, ["chmod", "755", *(entry["device_path"] for entry in files if entry["executable"])])
+        yield
+    finally:
+        try:
+            run_shell(adb, ["rm", "-rf", root])
+            run_shell(adb, ["test", "!", "-e", root])
+            status["cleaned"] = True
+        finally:
+            status_path.write_text(json.dumps(status, indent=2)+"\n", encoding="utf-8")
+
+
 def audit_case(case, log):
     raw = read_log(log)
     indexed = [tuple(map(int, row)) for row in raw["token"]]
@@ -132,44 +181,16 @@ def run_case(adb, case, log):
         return dict(**outcome, error=str(error))
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    fields = ("runtime", "bundle-128", "bundle-256", "runner-128", "runner-256", "cantonese", "upper")
-    for field in fields:
-        parser.add_argument(f"--{field}", required=True, help="pre-staged absolute device path")
-    parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--host-build", type=Path, help="verify local assets in the existing research build layout")
-    parser.add_argument("--qairt-sdk", type=Path, help="QAIRT SDK root for the local asset inventory")
-    parser.add_argument("--run", action="store_true", help="verify the staged paths and run on EasyTier")
-    args = parser.parse_args()
-    if any(not PurePosixPath(getattr(args, field.replace("-", "_"))).is_absolute() for field in fields):
-        parser.error("Use absolute device paths")
-    if bool(args.host_build) != bool(args.qairt_sdk) or (args.host_build and args.run):
-        parser.error("Use --host-build and --qairt-sdk together in plan mode")
-    cases, checks = plan(args)
-    args.output.mkdir(parents=True, exist_ok=False)
-    (args.output / "plan.json").write_text(json.dumps(dict(cases=cases, asset_checks=checks), indent=2)+"\n",
-                                          encoding="utf-8")
-    if not args.run:
-        if args.host_build:
-            inventory = staging_inventory(args.host_build, args.qairt_sdk, checks)
-            (args.output / "staging.json").write_text(json.dumps(inventory, indent=2)+"\n", encoding="utf-8")
-        print("Plan saved without contacting the device")
-        return
-    adb = ["adb", "-s", "10.144.0.2:5555"]
-    if any(run_shell(adb, ["getprop", prop])[0].strip() != expected for prop, expected in (
-            ("ro.product.device", "onyx"), ("ro.soc.model", "SM8735"))):
-        raise ValueError("Expected the frozen onyx device")
-    firmware = run_shell(adb, ["getprop", "ro.build.fingerprint"])[0].strip()
+def run_trial(adb, cases, checks, output, firmware):
     for directory, expected in checks:
         verify_files(adb, directory, expected)
     thermal = "dumpsys thermalservice | grep -m1 'Thermal Status:'; cmd battery get -f temp"
     results = {}
     receipt = dict(android_build_fingerprint=firmware, cases=results)
-    receipt_path = args.output / "results.json"
+    receipt_path = output / "results.json"
     for case in cases:
         before, _ = run_shell(adb, ["sh", "-c", thermal])
-        log = args.output / (case["name"] + ".log")
+        log = output / (case["name"] + ".log")
         outcome = run_case(adb, case, log)
         results[case["name"]] = dict(**outcome, thermal_before=before.strip())
         receipt_path.write_text(json.dumps(receipt, indent=2)+"\n", encoding="utf-8")
@@ -190,6 +211,46 @@ def main():
     receipt_path.write_text(json.dumps(receipt, indent=2)+"\n", encoding="utf-8")
     print(json.dumps(comparison, indent=2))
     return 0 if comparison["all_cases_match"] else 1
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    fields = ("runtime", "bundle-128", "bundle-256", "runner-128", "runner-256", "cantonese", "upper")
+    for field in fields:
+        parser.add_argument(f"--{field}", required=True, help="absolute device path")
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--host-build", type=Path, help="verify local assets in the existing research build layout")
+    parser.add_argument("--qairt-sdk", type=Path, help="QAIRT SDK root for the local asset inventory")
+    parser.add_argument("--run", action="store_true", help="verify the staged paths and run on EasyTier")
+    parser.add_argument("--stage-root", help="create and clean an isolated device directory during --run")
+    args = parser.parse_args()
+    if any(not PurePosixPath(getattr(args, field.replace("-", "_"))).is_absolute() for field in fields):
+        parser.error("Use absolute device paths")
+    if bool(args.host_build) != bool(args.qairt_sdk) or (args.run and bool(args.host_build) != bool(args.stage_root)):
+        parser.error("Use --host-build and --qairt-sdk together. For --run, supply both with --stage-root")
+    if args.stage_root and not args.run:
+        parser.error("--stage-root requires --run")
+    cases, checks = plan(args)
+    args.output.mkdir(parents=True, exist_ok=False)
+    (args.output / "plan.json").write_text(json.dumps(dict(cases=cases, asset_checks=checks), indent=2)+"\n",
+                                          encoding="utf-8")
+    if args.host_build:
+        inventory = staging_inventory(args.host_build, args.qairt_sdk, checks)
+        if args.stage_root:
+            staging_targets(args.stage_root, inventory)
+        (args.output / "staging.json").write_text(json.dumps(inventory, indent=2)+"\n", encoding="utf-8")
+    if not args.run:
+        print("Plan saved without contacting the device")
+        return
+    adb = ["adb", "-s", "10.144.0.2:5555"]
+    if any(run_shell(adb, ["getprop", prop])[0].strip() != expected for prop, expected in (
+            ("ro.product.device", "onyx"), ("ro.soc.model", "SM8735"))):
+        raise ValueError("Expected the frozen onyx device")
+    firmware = run_shell(adb, ["getprop", "ro.build.fingerprint"])[0].strip()
+    staging = (staged(adb, args.stage_root, inventory, args.output / "staging-status.json")
+               if args.stage_root else nullcontext())
+    with staging:
+        return run_trial(adb, cases, checks, args.output, firmware)
 
 
 if __name__ == "__main__":
