@@ -152,6 +152,10 @@ ARM64 QNN 的隔离 Release 已串行构建并通过 APK v2 验签，安装包�
 
 短测的真机图中断 6031 用例属于取消路径，验收取消段无输出、轮询归零和同连接恢复。stager 只部署 AR1 图包，签名包的实际 CPU 模型回退仍缺真机验证。三条显式 CPU 路由目前由宿主后端工厂回归覆盖。
 
+**CPU 回退输入对照。** 在 Debian 用 Sherpa-ONNX 1.13.7、两线程和 APK 同配方的 0.6B CPU ONNX 模型重放 `zh-short-alt.wav` 及冻结的 `capacity-speech-8p4.wav`。两条均返回非空文本，容量夹具的 134,400 帧 SHA-256 与 1.7B 短测一致。两次解码耗时约 2.65、4.20 秒，仅代表该 Debian 运行。`python scripts/replay_ar1_cpu_fallback_reference.py <CPU模型目录> <正常WAV> <容量WAV>` 可复算，归档记录三个 ONNX、三个 tokenizer 文件、两个输入与原始文本的来源。Android 的运行时、后处理及耗时还要在签名包上验证。[CPU 宿主回执](cpu-fallback-reference.json)
+
+同包真机容量用例需要另起一轮，先在隔离应用的 1.7B AR1 图包旁暂存 `qwen3-asr-0.6b` CPU 模型，再启动 1.7B。普通输入先确认走 AR1。容量音频应完成四次 Head、触发 `AR1 token budget exhausted before EOS`，随后记录 `qwen3_asr_cpu` 初始化和 `Qwen3 AR1 utterance retried on CPU`，并在原连接收到非空响应。下一条普通输入继续与同轮 1.7B AR1 基准对齐。原短测仍单独保留无 CPU 资产时的拒绝及恢复结果。
+
 ### 0.6B 覆盖版 Head 验收候选
 
 `prepare_ar1_covered_head_fixture.py <冻结清单> <M0 ZIP> <覆盖版实验目录> <原配对回执目录> <FINAL 音频帧> <新夹具目录>` 生成独立的 `manifest.json`、暂存资产清单和预期响应。它比对覆盖版 `covered.bin` 与全量 ASCEND 回执的摘要，核对短测 WAV、真机 runner WAV 和长测协议帧的 PCM，并重读原版、覆盖版 runner 日志。实际 81,600 帧对应的 17 个 token（含 EOS）逐项相同，因此沿用原 APK 的预期文本。派生夹具仍须由同一签名 APK 的短测和长测实证。
