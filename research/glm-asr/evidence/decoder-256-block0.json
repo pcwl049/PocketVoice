@@ -1,0 +1,247 @@
+{
+  "context_slots": 256,
+  "block": 0,
+  "decoder_blocks_compiled": 1,
+  "target": "SM8735/v73",
+  "codec": "W8A16",
+  "model": {
+    "revision": "d17ac1a44329454bbb989fe0c1a4ef88eb028689",
+    "sha256": "b8af83ccf6b34dfc7921cedcc46d4a6dc6aaffa661b8f71b44e3a2ff60a90a91"
+  },
+  "frozen_validation": {
+    "wav": "10006915745726529860.wav",
+    "id": "1702",
+    "revision": "b4971260d3bde4000939827aa02801896b37d430",
+    "sha256": "9ec63b806bebced157f72556381ba293c4f8f5f717856df941d76a8bedb8d689"
+  },
+  "calibration": {
+    "sources": [
+      "zh-intro.wav",
+      "zh-finance.wav"
+    ],
+    "separation_s": 0.25,
+    "sha256": "adcde82b199194a6f96da48774ffa826890fbdb1db964d4ab3ce9a605aa9afbe",
+    "positions": [
+      0,
+      1,
+      8,
+      16,
+      32,
+      48,
+      64,
+      80,
+      96,
+      112,
+      127,
+      128,
+      135,
+      143,
+      151
+    ]
+  },
+  "torch_float_validation": [
+    {
+      "wav": "calibration-intro-finance.wav",
+      "split": "calibration",
+      "rows": 152,
+      "prompt": 152,
+      "max_abs": 2.288818359375e-05
+    },
+    {
+      "wav": "10006915745726529860.wav",
+      "split": "validation",
+      "rows": 132,
+      "prompt": 105,
+      "max_abs": 3.0517578125e-05
+    }
+  ],
+  "onnx_validation": [
+    {
+      "position": 0,
+      "max_absolute_error": {
+        "hidden_out": 7.62939453125e-06,
+        "new_key_0": 1.71661376953125e-05,
+        "new_value_0": 5.364418029785156e-07,
+        "new_key_1": 4.76837158203125e-06,
+        "new_value_1": 4.023313522338867e-07,
+        "new_key_2": 1.9073486328125e-06,
+        "new_value_2": 1.955777406692505e-07,
+        "new_key_3": 4.76837158203125e-06,
+        "new_value_3": 5.960464477539062e-07
+      }
+    },
+    {
+      "position": 104,
+      "max_absolute_error": {
+        "hidden_out": 1.9073486328125e-06,
+        "new_key_0": 1.33514404296875e-05,
+        "new_value_0": 1.2516975402832031e-06,
+        "new_key_1": 6.67572021484375e-06,
+        "new_value_1": 5.513429641723633e-07,
+        "new_key_2": 3.814697265625e-06,
+        "new_value_2": 1.475214958190918e-06,
+        "new_key_3": 7.62939453125e-06,
+        "new_value_3": 3.2186508178710938e-06
+      }
+    },
+    {
+      "position": 127,
+      "max_absolute_error": {
+        "hidden_out": 4.76837158203125e-06,
+        "new_key_0": 9.5367431640625e-06,
+        "new_value_0": 4.3213367462158203e-07,
+        "new_key_1": 6.67572021484375e-06,
+        "new_value_1": 1.5497207641601562e-06,
+        "new_key_2": 5.0067901611328125e-06,
+        "new_value_2": 1.8477439880371094e-06,
+        "new_key_3": 7.62939453125e-06,
+        "new_value_3": 1.6689300537109375e-06
+      }
+    },
+    {
+      "position": 128,
+      "max_absolute_error": {
+        "hidden_out": 1.9073486328125e-06,
+        "new_key_0": 9.5367431640625e-06,
+        "new_value_0": 3.8743019104003906e-07,
+        "new_key_1": 3.859400749206543e-06,
+        "new_value_1": 7.674098014831543e-07,
+        "new_key_2": 3.933906555175781e-06,
+        "new_value_2": 1.0915100574493408e-06,
+        "new_key_3": 5.245208740234375e-06,
+        "new_value_3": 1.9073486328125e-06
+      }
+    },
+    {
+      "position": 131,
+      "max_absolute_error": {
+        "hidden_out": 3.337860107421875e-06,
+        "new_key_0": 1.0967254638671875e-05,
+        "new_value_0": 8.642673492431641e-07,
+        "new_key_1": 5.245208740234375e-06,
+        "new_value_1": 1.1920928955078125e-06,
+        "new_key_2": 6.4373016357421875e-06,
+        "new_value_2": 2.6226043701171875e-06,
+        "new_key_3": 3.933906555175781e-06,
+        "new_value_3": 1.8477439880371094e-06
+      }
+    }
+  ],
+  "onnx_runtime": "1.23.2",
+  "context": {
+    "name": "glm_decoder_00_256",
+    "build": "v2.52.1.261105124957",
+    "bytes": 194707456,
+    "sha256": "aeebd6ad9696099d1e04ac898c1f7db73eb34225bc3e50d5ceaab8cbabe67dd2",
+    "inputs": {
+      "hidden": [
+        0.00034142061485908926,
+        -27825,
+        "QNN_TENSORMEMTYPE_RAW"
+      ],
+      "cos": [
+        3.0514442187268287e-05,
+        -32764,
+        "QNN_TENSORMEMTYPE_RAW"
+      ],
+      "sin": [
+        3.0516937840729952e-05,
+        -32769,
+        "QNN_TENSORMEMTYPE_RAW"
+      ],
+      "attention_mask": [
+        0.15259021520614624,
+        -65535,
+        "QNN_TENSORMEMTYPE_RAW"
+      ],
+      "past_key_0": [
+        0.00039050495252013206,
+        -24265,
+        "QNN_TENSORMEMTYPE_RAW"
+      ],
+      "past_value_0": [
+        1.973243706743233e-05,
+        -28347,
+        "QNN_TENSORMEMTYPE_RAW"
+      ],
+      "past_key_1": [
+        0.0005712831043638289,
+        -30658,
+        "QNN_TENSORMEMTYPE_RAW"
+      ],
+      "past_value_1": [
+        3.134602593490854e-05,
+        -35062,
+        "QNN_TENSORMEMTYPE_RAW"
+      ],
+      "past_key_2": [
+        0.0003578235919121653,
+        -34361,
+        "QNN_TENSORMEMTYPE_RAW"
+      ],
+      "past_value_2": [
+        5.748932380811311e-05,
+        -37390,
+        "QNN_TENSORMEMTYPE_RAW"
+      ],
+      "past_key_3": [
+        0.0003104688657913357,
+        -32433,
+        "QNN_TENSORMEMTYPE_RAW"
+      ],
+      "past_value_3": [
+        7.229173934319988e-05,
+        -33561,
+        "QNN_TENSORMEMTYPE_RAW"
+      ]
+    },
+    "outputs": {
+      "hidden_out": [
+        0.0012482567690312862,
+        -11826,
+        "QNN_TENSORMEMTYPE_RAW"
+      ],
+      "new_key_0": [
+        0.0002880173269659281,
+        -32851,
+        "QNN_TENSORMEMTYPE_RAW"
+      ],
+      "new_value_0": [
+        1.658720248087775e-05,
+        -21021,
+        "QNN_TENSORMEMTYPE_RAW"
+      ],
+      "new_key_1": [
+        0.0005046347505412996,
+        -29343,
+        "QNN_TENSORMEMTYPE_RAW"
+      ],
+      "new_value_1": [
+        3.1006537028588355e-05,
+        -34934,
+        "QNN_TENSORMEMTYPE_RAW"
+      ],
+      "new_key_2": [
+        0.00030020714621059597,
+        -33248,
+        "QNN_TENSORMEMTYPE_RAW"
+      ],
+      "new_value_2": [
+        4.643568172468804e-05,
+        -36986,
+        "QNN_TENSORMEMTYPE_RAW"
+      ],
+      "new_key_3": [
+        0.00027843285351991653,
+        -30922,
+        "QNN_TENSORMEMTYPE_RAW"
+      ],
+      "new_value_3": [
+        4.791145693161525e-05,
+        -32981,
+        "QNN_TENSORMEMTYPE_RAW"
+      ]
+    }
+  },
+  "runtime_tested_on_device": false
+}
