@@ -277,8 +277,14 @@ FP32 实现分别在 88 和 104 个输入上不同，例如输入 15033 的原�
 等价的融合边界。独立整数 Gather 的先前结果保持有效，仍需证实其
 与原生固定点端口可以逐码连接。
 
+另试从原生固定点端口反量化到 FP32、恢复整数索引，再接目标编码的
+U16 Gather 表。单测索引和完整接线两路都通过 Dequantize 验证，
+在 `ElementWiseMultiply` 返回 3110。provider 日志提示其所选实现
+需要该 SoC 配置不支持的 FP16。两图均未进入 finalize 或执行，
+无法据此判断索引恢复或 Gather 输出的逐码差异。
+
 用 Android NDK 编译 `probe_ar1_native_handoff.cpp`（C++20、QAIRT
-头文件、`-ldl`）。传入本机运行库目录、`identity|convert|qdq`、
+头文件、`-ldl`）。传入本机运行库目录、`identity|convert|qdq|recover|gather`、
 生产者 scale/offset、消费者 scale/offset。归档在
 `build/m2-oracle-matrix/short-06-256/hybrid-ar2/tail-handoff/native/`。
 
