@@ -125,7 +125,7 @@ def run(args, artifact, inventory, packet, expected, segment):
     artifact["boot_id"] = shell("cat /proc/sys/kernel/random/boot_id")
     pid = started = forward = None
     stop_requested = None
-    installed = stage_created = False
+    installed = stage_created = start_attempted = False
     summary = dict(requests=0, graceful_stop=False)
 
     def logs(since):
@@ -139,26 +139,40 @@ def run(args, artifact, inventory, packet, expected, segment):
                                                                encoding="utf-8")
         return pauses
 
-    def stop_service(timeout, receipt):
+    def service_running():
+        services = shell(f"dumpsys activity services {PACKAGE}")
+        return any("ServiceRecord{" in line and SERVICE in line for line in services.splitlines())
+
+    def stop_service(timeout, receipt, require_stop_logs=True):
         nonlocal stop_requested
         stop_anchor = shell("date '+%m-%d %H:%M:%S'") + ".000"
         stop_requested = time.monotonic()
         root(f"am startservice -n {SERVICE} -a com.stt.mobile.STOP")
         while time.monotonic() - stop_requested < timeout:
             stop_log = logs(stop_anchor)
-            services = shell(f"dumpsys activity services {PACKAGE}")
-            if (not listening() and "Engine thread stopped" in stop_log
-                    and "PocketVoice foreground service stopped" in stop_log
-                    and not any("ServiceRecord{" in line and SERVICE in line for line in services.splitlines())):
+            stopped = "Engine thread stopped" in stop_log and "PocketVoice foreground service stopped" in stop_log
+            if not listening() and not service_running() and (stopped or not require_stop_logs):
                 (args.output / receipt).write_text(stop_log + "\n", encoding="utf-8")
                 return (time.monotonic() - stop_requested) * 1000
             time.sleep(0.5)
         raise RuntimeError("Service STOP did not verify resource release")
 
     def stop_after_failure():
-        if (stop_requested is None and started is not None
-                and process() == pid and process_start(pid) == started and listening()):
-            summary["failure_stop_confirmation_ms"] = stop_service(10, "failure-stop.log")
+        nonlocal pid
+        if (not start_attempted or stop_requested is not None
+                or shell("cat /proc/sys/kernel/random/boot_id") != artifact["boot_id"]
+                or not service_running()):
+            return
+        current = process()
+        if not re.fullmatch(r"\d+", current) or (pid and current != pid):
+            return
+        if started is not None and process_start(current) != started:
+            return
+        pid = current
+        startup = started is None
+        summary["failure_stop_phase"] = "startup" if startup else "running"
+        summary["failure_stop_confirmation_ms"] = stop_service(
+            10, "failure-stop.log", require_stop_logs=not startup)
 
     try:
         shell(f"mkdir {stage}")
@@ -183,6 +197,7 @@ def run(args, artifact, inventory, packet, expected, segment):
         root(f"touch {trace} {no_polling} && restorecon {trace} {no_polling}")
         require_unlocked()
         shell(f"am start -W -n {ACTIVITY} --ez autoStart false --ez keepScreenOnForValidation true")
+        start_attempted = True
         root(f"am start-foreground-service -n {SERVICE} -a com.stt.mobile.START --es modelDir {BUNDLE}")
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
