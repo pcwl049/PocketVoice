@@ -1,11 +1,27 @@
 #include "qwen3_ar1_utterance_vote.h"
 
 #include <cassert>
+#include <cstdarg>
+#include <cstdio>
 #include <initializer_list>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <vector>
 
-int __android_log_print(int, const char*, const char*, ...) { return 0; }
+static std::vector<std::string> decisions;
+
+int __android_log_print(int, const char*, const char* format, ...) {
+    if (!std::string_view(format).starts_with("HTP decision: ")) return 0;
+    char message[192];
+    va_list args;
+    va_start(args, format);
+    const auto length = std::vsnprintf(message, sizeof(message), format, args);
+    va_end(args);
+    assert(length > 0 && static_cast<size_t>(length) < sizeof(message));
+    decisions.emplace_back(message);
+    return length;
+}
 
 namespace {
 
@@ -74,9 +90,15 @@ AThermalStatus sample() {
     return thermalStatus;
 }
 
-void verify(std::initializer_list<Step> expected) {
+void verify(std::initializer_list<Step> expected, std::string_view decision = {}) {
     assert(observed == std::vector<Step>(expected));
     assert(failures.empty());
+    if (decision.empty()) {
+        assert(decisions.empty());
+    } else {
+        assert(decisions.size() == 1 && decisions.front() == std::string("HTP decision: ") + std::string(decision));
+    }
+    decisions.clear();
     observed.clear();
 }
 
@@ -100,24 +122,42 @@ int main() {
     verify({Create, Nominal, Destroy});
     { stt::UtteranceVote vote(getInfrastructure, sample, false, true); }
     verify({Create, Cool, Turbo, Destroy});
-    { stt::UtteranceVote vote(nullptr, sample, false, false); }
-    verify({});
+    { stt::UtteranceVote vote(nullptr, sample, false, false, true); }
+    verify({}, "thermal=-1 reason=perf_unavailable vote=none polling_us=0");
 
     failures = {Create};
-    { stt::UtteranceVote vote(getInfrastructure, sample, false, false); }
-    verify({Create});
+    { stt::UtteranceVote vote(getInfrastructure, sample, false, false, true); }
+    verify({Create}, "thermal=-1 reason=config_unavailable vote=none polling_us=0");
     failures = {Turbo};
-    { stt::UtteranceVote vote(getInfrastructure, sample, false, false); }
-    verify({Create, Cool, Turbo, Nominal, Destroy});
+    { stt::UtteranceVote vote(getInfrastructure, sample, false, false, true); }
+    verify({Create, Cool, Turbo, Nominal, Destroy},
+           "thermal=0 reason=turbo_vote_rejected vote=nominal polling_us=0");
     failures = {Latency};
-    { stt::UtteranceVote vote(getInfrastructure, sample, false, false); }
-    verify({Create, Cool, Turbo, Latency, Nominal, Destroy});
+    { stt::UtteranceVote vote(getInfrastructure, sample, false, false, true); }
+    verify({Create, Cool, Turbo, Latency, Nominal, Destroy},
+           "thermal=0 reason=rpc_latency_rejected vote=nominal polling_us=0");
     failures = {Poll};
     { stt::UtteranceVote vote(getInfrastructure, sample, false, false); }
     verify({Create, Cool, Turbo, Latency, Poll, Reset, Nominal, Destroy});
     failures = {Poll, Reset};
     { stt::UtteranceVote vote(getInfrastructure, sample, false, false); }
     verify({Create, Cool, Turbo, Latency, Poll, Reset, Nominal, Reset, Destroy});
+
+    thermalStatus = ATHERMAL_STATUS_MODERATE;
+    { stt::UtteranceVote vote(getInfrastructure, sample, false, true, true); }
+    verify({Create, Cool, Nominal, Destroy}, "thermal=2 reason=thermal_state vote=nominal polling_us=0");
+    thermalStatus = ATHERMAL_STATUS_ERROR;
+    { stt::UtteranceVote vote(getInfrastructure, sample, false, false, true); }
+    verify({Create, Cool, Nominal, Destroy}, "thermal=-1 reason=thermal_read_failed vote=nominal polling_us=0");
+    { stt::UtteranceVote vote(getInfrastructure, sample, true, false, true); }
+    verify({Create, Nominal, Destroy}, "thermal=-1 reason=forced_nominal vote=nominal polling_us=0");
+    thermalStatus = ATHERMAL_STATUS_NONE;
+    { stt::UtteranceVote vote(getInfrastructure, sample, false, true, true); }
+    verify({Create, Cool, Turbo, Destroy}, "thermal=0 reason=polling_disabled vote=turbo polling_us=0");
+    failures = {Poll, Reset};
+    { stt::UtteranceVote vote(getInfrastructure, sample, false, false, true); }
+    verify({Create, Cool, Turbo, Latency, Poll, Reset, Nominal, Reset, Destroy},
+           "thermal=0 reason=rpc_polling_rejected vote=nominal polling_us=-1");
 
     struct DecodeFailure {};
     try {

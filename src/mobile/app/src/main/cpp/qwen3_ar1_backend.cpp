@@ -275,7 +275,7 @@ struct Qwen3Ar1Backend::Impl {
         if (pcm.empty() || pcm.size() > maxSamples) throw std::runtime_error("Audio outside validated AR1 range");
         trace("request start");
         UtteranceVote vote(runtime.api.deviceGetInfrastructure, sampleThermalStatus,
-                           nominalOnly, disablePolling);
+                           nominalOnly, disablePolling, traceEnabled);
         trace("vote returned");
 #if STT_QWEN_STARTUP_PROBES
         if (std::filesystem::remove(graphFailureMarker)) {

@@ -27,6 +27,7 @@ VOTE_MESSAGES = {
 HEAD_TRACE_MARKERS = (
     "STT_Native: Audio cb:", "STT_Native: Recognize OK ", "STT_Native: Recognize failed ",
     "Qwen3Ar1: AR1 trace: request start", "Qwen3Ar1: AR1 trace: first head complete",
+    "Qwen3Ar1: HTP decision:",
     *(f"Qwen3Ar1: {message}" for message in VOTE_MESSAGES),
 )
 
