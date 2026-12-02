@@ -1,0 +1,468 @@
+{
+  "platform": {
+    "cpu": "Intel Xeon E5-2686 v4",
+    "torch_threads": 3,
+    "torch": "2.6.0+cpu",
+    "dtype": "BF16",
+    "width": 4,
+    "start": "prepared processor request",
+    "end": "generated token ids",
+    "order": "warm up both paths, then AB/BA per recording"
+  },
+  "logical_cache_bytes_per_position": 20480,
+  "cases": [
+    {
+      "wav": "ascend-00002-0.wav",
+      "exact_rounds": 3,
+      "tokens": 12,
+      "greedy_pairs": [
+        {
+          "arm": "greedy",
+          "elapsed_ms": 12137.10597102181,
+          "exact": true
+        },
+        {
+          "arm": "dflash",
+          "elapsed_ms": 12575.308986008167,
+          "exact": true
+        },
+        {
+          "arm": "dflash",
+          "elapsed_ms": 12586.773220973555,
+          "exact": true
+        },
+        {
+          "arm": "greedy",
+          "elapsed_ms": 12345.151768997312,
+          "exact": true
+        }
+      ],
+      "uncached_pairs": [
+        {
+          "arm": "uncached",
+          "elapsed_ms": 12781.384806992719,
+          "exact": true
+        },
+        {
+          "arm": "dflash",
+          "elapsed_ms": 12499.05178201152,
+          "exact": true
+        },
+        {
+          "arm": "dflash",
+          "elapsed_ms": 12591.571110999212,
+          "exact": true
+        },
+        {
+          "arm": "uncached",
+          "elapsed_ms": 12853.118569008075,
+          "exact": true
+        }
+      ],
+      "anchors": [
+        {
+          "anchor": 0,
+          "position": 52,
+          "added_rows": 52,
+          "elements": 532480,
+          "different_kv": 0,
+          "max_abs": 0.0,
+          "cached": [
+            6364,
+            151704,
+            3838,
+            697
+          ],
+          "full": [
+            6364,
+            151704,
+            3838,
+            697
+          ]
+        },
+        {
+          "anchor": 4,
+          "position": 56,
+          "added_rows": 4,
+          "elements": 573440,
+          "different_kv": 0,
+          "max_abs": 0.0,
+          "cached": [
+            697,
+            3598,
+            323,
+            697
+          ],
+          "full": [
+            697,
+            3598,
+            323,
+            697
+          ]
+        },
+        {
+          "anchor": 8,
+          "position": 60,
+          "added_rows": 4,
+          "elements": 614400,
+          "different_kv": 0,
+          "max_abs": 0.0,
+          "cached": [
+            63305,
+            30,
+            151645,
+            151645
+          ],
+          "full": [
+            63305,
+            30,
+            151645,
+            151645
+          ]
+        }
+      ]
+    },
+    {
+      "wav": "ascend-00004-0.wav",
+      "exact_rounds": 3,
+      "tokens": 9,
+      "greedy_pairs": [
+        {
+          "arm": "greedy",
+          "elapsed_ms": 9156.632720987545,
+          "exact": true
+        },
+        {
+          "arm": "dflash",
+          "elapsed_ms": 10185.80092099728,
+          "exact": true
+        },
+        {
+          "arm": "dflash",
+          "elapsed_ms": 10159.814360988094,
+          "exact": true
+        },
+        {
+          "arm": "greedy",
+          "elapsed_ms": 9202.957750007045,
+          "exact": true
+        }
+      ],
+      "uncached_pairs": [
+        {
+          "arm": "uncached",
+          "elapsed_ms": 10432.713454007171,
+          "exact": true
+        },
+        {
+          "arm": "dflash",
+          "elapsed_ms": 10169.968648988288,
+          "exact": true
+        },
+        {
+          "arm": "dflash",
+          "elapsed_ms": 10293.370341008995,
+          "exact": true
+        },
+        {
+          "arm": "uncached",
+          "elapsed_ms": 10459.588497993536,
+          "exact": true
+        }
+      ],
+      "anchors": [
+        {
+          "anchor": 0,
+          "position": 33,
+          "added_rows": 33,
+          "elements": 337920,
+          "different_kv": 0,
+          "max_abs": 0.0,
+          "cached": [
+            6364,
+            151704,
+            4792,
+            432
+          ],
+          "full": [
+            6364,
+            151704,
+            4792,
+            432
+          ]
+        },
+        {
+          "anchor": 3,
+          "position": 36,
+          "added_rows": 3,
+          "elements": 368640,
+          "different_kv": 0,
+          "max_abs": 0.0,
+          "cached": [
+            432,
+            572,
+            279,
+            151645
+          ],
+          "full": [
+            432,
+            572,
+            279,
+            151645
+          ]
+        },
+        {
+          "anchor": 7,
+          "position": 40,
+          "added_rows": 4,
+          "elements": 409600,
+          "different_kv": 0,
+          "max_abs": 0.0,
+          "cached": [
+            151645,
+            151645,
+            151645,
+            151645
+          ],
+          "full": [
+            151645,
+            151645,
+            151645,
+            151645
+          ]
+        }
+      ]
+    },
+    {
+      "wav": "zh-short-alt.wav",
+      "exact_rounds": 9,
+      "tokens": 19,
+      "greedy_pairs": [
+        {
+          "arm": "greedy",
+          "elapsed_ms": 21517.746903991792,
+          "exact": true
+        },
+        {
+          "arm": "dflash",
+          "elapsed_ms": 25515.391350985738,
+          "exact": true
+        },
+        {
+          "arm": "dflash",
+          "elapsed_ms": 25533.79956301069,
+          "exact": true
+        },
+        {
+          "arm": "greedy",
+          "elapsed_ms": 21366.611081000883,
+          "exact": true
+        }
+      ],
+      "uncached_pairs": [
+        {
+          "arm": "uncached",
+          "elapsed_ms": 27031.859935988905,
+          "exact": true
+        },
+        {
+          "arm": "dflash",
+          "elapsed_ms": 25622.45708599221,
+          "exact": true
+        },
+        {
+          "arm": "dflash",
+          "elapsed_ms": 25427.58138899808,
+          "exact": true
+        },
+        {
+          "arm": "uncached",
+          "elapsed_ms": 27264.134508994175,
+          "exact": true
+        }
+      ],
+      "anchors": [
+        {
+          "anchor": 0,
+          "position": 82,
+          "added_rows": 82,
+          "elements": 839680,
+          "different_kv": 0,
+          "max_abs": 0.0,
+          "cached": [
+            8453,
+            151704,
+            100346,
+            107304
+          ],
+          "full": [
+            8453,
+            151704,
+            100346,
+            107304
+          ]
+        },
+        {
+          "anchor": 4,
+          "position": 86,
+          "added_rows": 4,
+          "elements": 880640,
+          "different_kv": 0,
+          "max_abs": 0.0,
+          "cached": [
+            86402,
+            1773,
+            116856,
+            99882
+          ],
+          "full": [
+            86402,
+            1773,
+            116856,
+            99882
+          ]
+        },
+        {
+          "anchor": 6,
+          "position": 88,
+          "added_rows": 2,
+          "elements": 901120,
+          "different_kv": 0,
+          "max_abs": 0.0,
+          "cached": [
+            116856,
+            99882,
+            119108,
+            3837
+          ],
+          "full": [
+            116856,
+            99882,
+            119108,
+            3837
+          ]
+        },
+        {
+          "anchor": 10,
+          "position": 92,
+          "added_rows": 4,
+          "elements": 942080,
+          "different_kv": 0,
+          "max_abs": 0.0,
+          "cached": [
+            34204,
+            2677,
+            2677,
+            3837
+          ],
+          "full": [
+            34204,
+            2677,
+            2677,
+            3837
+          ]
+        },
+        {
+          "anchor": 11,
+          "position": 93,
+          "added_rows": 1,
+          "elements": 952320,
+          "different_kv": 0,
+          "max_abs": 0.0,
+          "cached": [
+            2677,
+            23240,
+            104170,
+            11319
+          ],
+          "full": [
+            2677,
+            23240,
+            104170,
+            11319
+          ]
+        },
+        {
+          "anchor": 12,
+          "position": 94,
+          "added_rows": 1,
+          "elements": 962560,
+          "different_kv": 0,
+          "max_abs": 0.0,
+          "cached": [
+            3837,
+            104170,
+            11319,
+            11319
+          ],
+          "full": [
+            3837,
+            104170,
+            11319,
+            11319
+          ]
+        },
+        {
+          "anchor": 14,
+          "position": 96,
+          "added_rows": 2,
+          "elements": 983040,
+          "different_kv": 0,
+          "max_abs": 0.0,
+          "cached": [
+            99245,
+            11319,
+            11319,
+            11319
+          ],
+          "full": [
+            99245,
+            11319,
+            11319,
+            11319
+          ]
+        },
+        {
+          "anchor": 15,
+          "position": 97,
+          "added_rows": 1,
+          "elements": 993280,
+          "different_kv": 0,
+          "max_abs": 0.0,
+          "cached": [
+            11319,
+            11319,
+            151645,
+            151645
+          ],
+          "full": [
+            11319,
+            11319,
+            151645,
+            151645
+          ]
+        },
+        {
+          "anchor": 16,
+          "position": 98,
+          "added_rows": 1,
+          "elements": 1003520,
+          "different_kv": 0,
+          "max_abs": 0.0,
+          "cached": [
+            11319,
+            151645,
+            151645,
+            151645
+          ],
+          "full": [
+            11319,
+            151645,
+            151645,
+            151645
+          ]
+        }
+      ]
+    }
+  ]
+}

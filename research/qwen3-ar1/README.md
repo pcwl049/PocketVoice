@@ -907,6 +907,13 @@ DFlash 仍执行完整 16 槽双向 attention。只在草稿最终 norm 之后�
 
 复现整句计时用上述命令加 `--paired`，四行版本另加 `--narrow-head`，分别写入不同目录。复现投影用 `profile_dflash_head.py <草稿目录> <目标model.safetensors> --case <特征.safetensors> <对应的宽度回放.json>`，可重复传入 `--case`。同一[配对记录](dflash-bf16-ar4.json)内保留逐次毫秒数与逐窗投影回执。
 
+**已提交上下文的草稿 KV 复用。** 五层草稿只对新增的目标特征运行融合投影及各层 K/V 投影，用绝对位置做 K norm 后的 RoPE。每请求从空缓存开始，16 槽草稿块的临时 KV 单独参与注意力；发生纠正时，下一轮只追加目标已消费的输入行。中文/英文/混说分别将上下文投影行数从 826/168/109 降至 98/60/40。逻辑驻留 KV 每行 20 KiB；本批最大的末轮缓存为 1.91 MiB。注意力仍访问全部历史。
+
+对 15 个冻结 anchor，五层缓存与全量重投影逐值比较 11,294,720 个 BF16 K/V 元素，全部一致，60 个候选也全部相同。现场 BF16 生成的草稿候选、目标判定、回滚和终止行均复现完整重算；三句仍为 40/40 token、3/3 EOS。在同一台三线程 CPU 上，用四行词表投影直接做完整重算/缓存 AB/BA：六对均改善，配对整句耗时变化中位数 −2.36%。中文两对 −5.21% / −6.74%，英文 −2.21% / −2.03%，混说 −2.52% / −1.59%。另与同轮 greedy 做六对，缓存版整句仍慢 10.82%（配对中位数）。该优化保留为研究开关，未改变默认后端。
+
+复现缓存/greedy 对照用 `verify_dflash_bf16.py` 加 `--paired --narrow-head --cache-context`，直接缓存/重算对照把 `--paired` 换为 `--pair-caches`。冻结 anchor 的逐层比较用 `audit_dflash_context_cache.py <草稿目录> <目标model.safetensors> --case <特征.safetensors> <宽度4回放.json>`。[逐窗数值与配对耗时](dflash-bf16-context-cache.json)
+
+
 **HTP v73 的五层特征端口。** 在 1.7B/256 槽冻结图中，第 2、14、26 层（按一基计数）对应起始层 0、12、24 三个块各自的第二层残差和。用 QAIRT DLC reader 在 AR1、AR64 两个图上逐项核对：`/Add_9` 的输入来自 attention 残差和 MLP down-projection，它的输出 `/input_layernorm_2/Cast_output_0` 是下一层 RMSNorm 的输入。保留原配对 DLC、SoC 85、v73、共享权重、O=3 的配置，在原 `qnn-context-binary-generator` 命令增加：
 
 ```text
