@@ -22,6 +22,24 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
+def check_short_cases(rows):
+    cases = {r["case"]: r for r in rows if "case" in r}
+    required = {"baseline", "empty-final", "overlong-final", "wire-cancel-in-flight",
+                "cancel-in-flight", "after-model-switch"}
+    if not required.issubset(cases):
+        raise ValueError("Incomplete short-test cases")
+    wire = cases["wire-cancel-in-flight"]
+    recovery = wire.get("same_connection_recovery", {})
+    if (wire.get("text_emitted") is not False or not cases["baseline"].get("text")
+            or recovery.get("text") != cases["baseline"]["text"]
+            or recovery.get("segment") != wire["segment"] + 1):
+        raise ValueError("Missing same-connection recovery after graph cancellation")
+    models = [r["model_path"] for r in rows if r.get("backend") == "Recognizer backend: qwen3_asr_ar1_qnn"]
+    stops = [r for r in rows if r.get("listener") == "closed" and r.get("intentional_stop")]
+    if models != [BUNDLE, BUNDLE.removesuffix("06") + "17"] or len(stops) != 2:
+        raise ValueError("Missing model switch or shutdown evidence")
+
+
 def preflight(args):
     short = read_json(args.short_receipt / "artifact.json")
     receipts = read_json(args.short_receipt / "receipts.json")
@@ -30,6 +48,9 @@ def preflight(args):
         digest = hashlib.file_digest(apk, "sha256").hexdigest()
     if not receipts["pass"] or digest != short["sha256"] or f"/{PACKAGE}-" not in short["device_apk"]:
         raise ValueError("APK does not match the successful isolated Release short test")
+    if args.device and short["device"] != args.device:
+        raise ValueError("Short test used a different device")
+    check_short_cases(receipts.get("receipts", []))
     packet = args.packet.read_bytes()
     expected = (args.fixture_receipt / "expected.txt").read_bytes()
     if (hashlib.sha256(packet).hexdigest() != pair["fixture_sha256"]
