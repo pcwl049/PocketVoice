@@ -12,7 +12,8 @@ param(
     [string]$Aapt = 'aapt',
     [string]$Python = 'python',
     [switch]$PreflightOnly,
-    [int]$CpuHz
+    [int]$CpuHz,
+    [string]$CpuFallbackModel
 )
 
 $ErrorActionPreference = 'Stop'
@@ -35,6 +36,13 @@ $fixtures = @('--packet', $Packet, '--fixture-receipt', $FixtureReceipt, '--stag
 & $Python -B -X utf8 $soak @fixtures --fixture-preflight
 if ($LASTEXITCODE) { throw 'Paired soak fixture preflight failed' }
 $shortScript = Join-Path $PSScriptRoot 'verify_ar1_release_short.ps1'
+if ($CpuFallbackModel) {
+    $cpuPath = Join-Path $OutputDirectory 'cpu-fallback'
+    $cpu = $short.Clone()
+    $cpu.OutputDirectory = $cpuPath
+    $cpu.CpuFallbackModel = $CpuFallbackModel
+    & $shortScript @cpu -PreflightOnly
+}
 if ($PreflightOnly) {
     & $shortScript @short -PreflightOnly
     return
@@ -45,6 +53,10 @@ if ($PreflightOnly) {
 if ($LASTEXITCODE) { throw 'APK foreground soak failed' }
 $reportArgs = @($soakPath, $shortPath, '--require-current-evidence')
 if ($PSBoundParameters.ContainsKey('CpuHz')) { $reportArgs += @('--cpu-hz', $CpuHz) }
+if ($CpuFallbackModel) {
+    & $shortScript @cpu
+    $reportArgs += @('--cpu-receipt', $cpuPath)
+}
 & $Python -B -X utf8 (Join-Path $PSScriptRoot 'report_ar1_release_soak.py') @reportArgs |
     Tee-Object -FilePath (Join-Path $OutputDirectory 'report.json')
 if ($LASTEXITCODE) { throw 'Could not verify the completed acceptance receipt' }

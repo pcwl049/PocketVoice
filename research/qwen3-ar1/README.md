@@ -164,6 +164,12 @@ ARM64 QNN 的隔离 Release 已串行构建并通过 APK v2 验签，安装包�
 生成联合报告。报告核对同一签名 APK 和设备、两轮短测的 1.7B 图包清单、
 CPU 模型清单，以及原始日志中四次 Head、CPU 重试和恢复 AR1 的顺序。
 
+也可向 `verify_ar1_release_acceptance.ps1` 传入
+`-CpuFallbackModel <冻结 CPU 模型目录>`。统一入口先做模型预检，
+完成标准短测和连续长测后，以同一签名 APK 单独运行 CPU 回退短测，
+将回执写入 `cpu-fallback/` 并加入联合报告。加 `-PreflightOnly` 可在
+宿主机检查三组输入。
+
 长测为每个请求分配独立段号，沿用冻结的音频数据和预期文本。
 报告按段号将请求前后的 Android 热状态与同一 PID、线程的 QNN
 投票日志对应，并单列样本覆盖率。旧签名包两轮中断记录分别可
