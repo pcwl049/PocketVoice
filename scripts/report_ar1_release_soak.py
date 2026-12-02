@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import statistics
 
-from verify_ar1_release_soak import PACKAGE, read_json
+from verify_ar1_release_soak import PACKAGE, read_json, parse_resource_sample
 
 
 def measure(run, short, cpu_hz):
@@ -66,33 +66,39 @@ def measure(run, short, cpu_hz):
                   thermal_states=sorted(set(states)), battery_c_min_max=[min(temperatures)/10, max(temperatures)/10])
 
     samples = []
-    snapshots = sorted(run.glob("resources-*.txt"), key=lambda path:
-                       0 if path.stem == "resources-near-start" else int(path.stem.removeprefix("resources-")))
-    for path in snapshots:
-        lines = path.read_text(encoding="utf-8-sig").splitlines()
-        stat, = [line for line in lines if re.match(r"^\d+ \(", line)]
-        pid = int(stat.split()[0])
-        fields = stat.rsplit(")", 1)[1].split()
-        if pid != summary["pid"] or int(fields[19]) != summary["process_start_ticks"]:
-            raise ValueError(f"Resource sample has different process identity: {path}")
-        def number(label):
-            raw, = [line.split(":", 1)[1].strip().split()[0] for line in lines
-                    if line.strip().lower().startswith(label.lower() + ":")]
-            return int(raw)
-        samples.append(dict(file=path.name, rss_hwm_kib=number("VmHWM"), pss_kib=number("Pss"),
-                            user_ticks=int(fields[11]), system_ticks=int(fields[12]), battery_percent=number("level"),
-                            battery_status=number("status"), charge_uah=number("Charge counter"),
-                            voltage_mv=number("voltage")))
+    if "resource_samples" in summary:
+        timeline = summary["resource_samples"]
+        for entry in timeline:
+            if "file" in entry:
+                path = run / entry["file"]
+                samples.append(dict(file=path.name, **parse_resource_sample(
+                    path.read_text(encoding="utf-8"), summary["pid"], summary["process_start_ticks"])))
+        report["resource_sampling"] = timeline
+        if cpu_hz and "cpu_hz" in summary and summary["cpu_hz"] != cpu_hz:
+            raise ValueError("Supplied CPU tick rate differs from the device measurement")
+        cpu_hz = summary.get("cpu_hz", cpu_hz)
+    else:
+        snapshots = sorted(run.glob("resources-*.txt"), key=lambda path:
+                           0 if path.stem == "resources-near-start" else int(path.stem.removeprefix("resources-")))
+        for path in snapshots:
+            samples.append(dict(file=path.name, **parse_resource_sample(
+                path.read_text(encoding="utf-8-sig"), summary["pid"], summary["process_start_ticks"])))
     if samples:
         report["resources"] = dict(samples=samples, rss_hwm_kib=max(s["rss_hwm_kib"] for s in samples),
                                    sampled_max_pss_kib=max(s["pss_kib"] for s in samples))
     if len(samples) > 1:
         first, last = samples[0], samples[-1]
         report["resources"].update(
-            cpu_user_sampled_s=(last["user_ticks"]-first["user_ticks"])/cpu_hz,
-            cpu_system_sampled_s=(last["system_ticks"]-first["system_ticks"])/cpu_hz,
+            cpu_user_ticks=last["user_ticks"]-first["user_ticks"],
+            cpu_system_ticks=last["system_ticks"]-first["system_ticks"],
             battery_percent_start_end=[first["battery_percent"],last["battery_percent"]],
             charge_uah_start_end=[first["charge_uah"],last["charge_uah"]])
+        if min(report["resources"]["cpu_user_ticks"], report["resources"]["cpu_system_ticks"]) < 0:
+            raise ValueError("Process CPU counters decreased across samples")
+        if cpu_hz:
+            report["resources"].update(cpu_hz=cpu_hz,
+                cpu_user_sampled_s=report["resources"]["cpu_user_ticks"]/cpu_hz,
+                cpu_system_sampled_s=report["resources"]["cpu_system_ticks"]/cpu_hz)
     return report
 
 
@@ -100,9 +106,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path)
     parser.add_argument("short", type=Path)
-    parser.add_argument("--cpu-hz", type=int, required=True)
+    parser.add_argument("--cpu-hz", type=int, help="Clock ticks/second for archives without a measured rate")
     args = parser.parse_args()
-    if args.cpu_hz < 1:
+    if args.cpu_hz is not None and args.cpu_hz < 1:
         parser.error("CPU clock ticks must be positive")
     print(json.dumps(measure(args.run, args.short, args.cpu_hz), indent=2))
 

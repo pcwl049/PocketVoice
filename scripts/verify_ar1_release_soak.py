@@ -96,6 +96,21 @@ def recognize(forward, packet, segment):
     raise RuntimeError("No recognition frame")
 
 
+def parse_resource_sample(raw, pid, started):
+    lines = raw.splitlines()
+    stat, = [line for line in lines if re.match(r"^\d+ \(", line)]
+    fields = stat.rsplit(")", 1)[1].split()
+    if int(stat.split()[0]) != int(pid) or int(fields[19]) != int(started):
+        raise ValueError("Resource sample came from another process")
+    def number(label):
+        value, = [line.split(":", 1)[1].strip().split()[0] for line in lines
+                  if line.strip().lower().startswith(label.lower() + ":")]
+        return int(value)
+    return dict(rss_hwm_kib=number("VmHWM"), pss_kib=number("Pss"),
+                user_ticks=int(fields[11]), system_ticks=int(fields[12]), battery_percent=number("level"),
+                battery_status=number("status"), charge_uah=number("Charge counter"), voltage_mv=number("voltage"))
+
+
 def run(args, artifact, inventory, packet, expected, segment):
     adb = ("adb", "-s", args.device)
 
@@ -106,8 +121,8 @@ def run(args, artifact, inventory, packet, expected, segment):
     def shell(script):
         return command(*adb, "shell", script)
 
-    def root(script):
-        return shell("su -c " + shlex.quote(script))
+    def root(script, timeout=35):
+        return command(*adb, "shell", "su -c " + shlex.quote(script), timeout=timeout)
 
     def listening():
         return bool(root(f"ss -ltn | grep ':{PORT} ' || true"))
@@ -116,7 +131,11 @@ def run(args, artifact, inventory, packet, expected, segment):
         return shell(f"pidof {PACKAGE} || true")
 
     def process_start(pid):
-        return root(f"cat /proc/{pid}/stat").rsplit(")", 1)[1].split()[19]
+        stat = root(f"cat /proc/{pid}/stat")
+        fields = stat.rpartition(")")[2].split()
+        if not stat.startswith(f"{pid} (") or len(fields) < 20 or not fields[19].isdecimal():
+            raise RuntimeError("Missing validation process start time")
+        return fields[19]
 
     def require_unlocked():
         state = shell("dumpsys window policy | grep showing= || true")
@@ -148,6 +167,22 @@ def run(args, artifact, inventory, packet, expected, segment):
     stop_requested = None
     installed = stage_created = start_attempted = False
     summary = dict(requests=0, graceful_stop=False)
+
+    def sample_resources(phase):
+        entries = summary["resource_samples"]
+        entry = dict(phase=phase, elapsed_s=time.monotonic()-start)
+        entries.append(entry)
+        path = args.output / f"resource-sample-{len(entries):03d}.txt"
+        try:
+            raw = root(f"grep '^VmHWM:' /proc/{pid}/status && grep '^Pss:' /proc/{pid}/smaps_rollup "
+                       "&& dumpsys battery | grep -E '^[[:space:]]*(status|level|Charge counter|voltage):' "
+                       f"&& cat /proc/{pid}/stat", timeout=6)
+            path.write_text(raw + "\n", encoding="utf-8")
+            parse_resource_sample(raw, pid, started)
+            entry["file"] = path.name
+        except (ValueError, IndexError, subprocess.SubprocessError) as exc:
+            entry["error"] = str(exc)
+        entry["finished_s"] = time.monotonic()-start
 
     def logs(since):
         return shell(f"logcat -d -T {shlex.quote(since)} --pid={pid}")
@@ -235,12 +270,24 @@ def run(args, artifact, inventory, packet, expected, segment):
             raise RuntimeError("Missing diagnostic PID or QNN initialization receipt")
         started = process_start(pid)
         forward = int(command(*adb, "forward", "tcp:0", f"tcp:{PORT}"))
+        rate = shell("getconf CLK_TCK 2>/dev/null || true")
+        if rate.isdecimal() and int(rate) > 0:
+            summary["cpu_hz"] = int(rate)
         start = time.monotonic()
-        summary.update(pid=int(pid), process_start_ticks=int(started))
+        summary.update(resource_samples=[], pid=int(pid), process_start_ticks=int(started))
         (args.output / "memory-before.txt").write_text(shell(f"dumpsys meminfo {PACKAGE}") + "\n",
                                                        encoding="utf-8")
+        sample_resources("start")
+        next_sample = 300
         with (args.output / "responses.jsonl").open("w", encoding="utf-8") as stream:
             while True:
+                now = time.monotonic()-start
+                final_request = now >= args.seconds
+                if final_request:
+                    sample_resources("before-final-request")
+                elif now >= next_sample:
+                    sample_resources("periodic")
+                    next_sample = (int(now) // 300 + 1) * 300
                 require_visible(pid, started)
                 before = time.monotonic()
                 response = recognize(forward, packet, segment)
@@ -256,7 +303,7 @@ def run(args, artifact, inventory, packet, expected, segment):
                 stream.flush()
                 summary["requests"] += 1
                 print(f"Request {summary['requests']} accepted at {elapsed:.1f}s", flush=True)
-                if request_at >= args.seconds:
+                if final_request:
                     summary["final_request_started_at_s"] = request_at
                     summary["end_request_at_s"] = elapsed
                     break
