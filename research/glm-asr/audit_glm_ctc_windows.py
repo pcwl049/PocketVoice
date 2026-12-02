@@ -1,0 +1,108 @@
+"""Replay fixed-width CTC proposals against frozen GLM AR1 token tapes."""
+import argparse
+import csv
+import json
+from pathlib import Path
+import re
+import statistics
+
+
+def replay(target, draft, budget, repeat):
+    offset = 0
+    windows = []
+    while offset < len(target):
+        # Only an already published token may re-enable a proposal after a rejection.
+        eligible = offset == 0 or (repeat and offset < len(draft) and target[offset - 1] == draft[offset - 1])
+        proposal = []
+        if eligible:
+            for token in draft[offset:min(offset + 4, budget)]:
+                if token < 0 or token >= 59264 or token in (59246, 59253, 59255):
+                    break
+                proposal.append(token)
+        if len(proposal) < 2:
+            offset += 1
+            continue
+        matched = 0
+        for token in proposal:
+            if target[offset + matched] != token:
+                break
+            matched += 1
+        correction = target[offset + matched] if matched < len(proposal) else -1
+        windows.append([offset, len(proposal), matched, correction, *proposal])
+        offset += matched + int(correction != -1)
+    return windows
+
+
+def evaluate(path):
+    log = path.read_text(encoding="utf-8")
+    match = re.search(r"/fixture-[^ ]+ (\d+) (\d+) [^ ]+\.tape 4 ", log)
+    if match is None:
+        raise ValueError(f"Missing AR4 fixture and budget in {path}")
+    prompt, maximum = map(int, match.groups())
+    budget = min(128 - prompt, maximum)
+    raw = list(csv.reader(log.splitlines()))
+    tape = list(csv.reader(path.with_suffix(".tape").read_text().splitlines()))
+    tokens = [int(row[2]) for row in tape if row[0] == "token"]
+    stop = tape[-1][1]
+    if not tokens or len(tokens) > budget or (stop == "eos") != (tokens[-1] in (59246, 59253, 59255)):
+        raise ValueError(f"Invalid frozen stop or token count for {path.stem}")
+    arms = []
+    for arm in range(4):
+        def rows(key):
+            return [row[2:] for row in raw if row[:2] == [key, str(arm)]]
+        summary, = rows("live_summary")
+        mode, count, reason, exact, decode, draft_ms, trials, proposals, accepted, rejects = summary
+        if (int(count), reason, int(exact)) != (len(tokens), stop, 1):
+            raise ValueError(f"Arm {arm} did not match {path.stem}")
+        if [[int(i), int(t)] for i, t in rows("live_token")] != list(map(list, enumerate(tokens))):
+            raise ValueError("Published tokens differ from the independent tape")
+        timing, = rows("ctc_timing")
+        audio, prefill, generation, complete, ready, ctc, tokenize = map(float, timing)
+        data = dict(mode=mode, audio_ms=audio, prefill_ms=prefill, decode_ms=float(decode),
+                    warm_ms=complete, join_ms=complete-generation, ready=bool(ready))
+        if mode == "B":
+            if not ready:
+                raise ValueError("Expected a ready CTC transcript in this archive")
+            ids, = rows("ctc_ids")
+            draft = list(map(int, ids))
+            first = replay(tokens, draft, budget, False)
+            if first != [list(map(int, values)) for values in rows("live_window")]:
+                raise ValueError("Single-window replay differs from the measured verifier")
+            data["ctc_ms"] = ctc + tokenize
+            data["first_window"] = first
+            data["repeated_windows_offline"] = replay(tokens, draft, budget, True)
+        arms.append(data)
+    pairs = []
+    for first, second in (arms[:2], arms[2:]):
+        a, b = sorted((first, second), key=lambda arm: arm["mode"])
+        if (a["mode"], b["mode"]) != ("A", "B"):
+            raise ValueError("Unpaired observations")
+        decode_delta = b["decode_ms"] - a["decode_ms"]
+        delta = b["warm_ms"] - a["warm_ms"]
+        pairs.append(dict(order=first["mode"]+second["mode"], warm_delta_ms=delta,
+                          decode_delta_ms=decode_delta, other_delta_ms=delta-decode_delta,
+                          decode_contribution_pct_of_a=100*decode_delta/a["warm_ms"],
+                          a_decode_fraction=a["decode_ms"]/a["warm_ms"]))
+    return dict(arms=arms, pairs=pairs)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    cases = {p.stem: evaluate(p) for p in sorted(args.archive.glob("*.log"))}
+    if len(cases) != 3:
+        raise ValueError("Expected all three paired recordings")
+    pairs = [row for case in cases.values() for row in case["pairs"]]
+    result = dict(cases=cases, median_decode_contribution_pct_of_a=statistics.median(
+        row["decode_contribution_pct_of_a"] for row in pairs))
+    args.output.write_text(json.dumps(result, indent=2)+"\n", encoding="utf-8")
+    for name, case in cases.items():
+        b = next(row for row in case["arms"] if row["mode"]=="B")
+        print(name, [(w[0], w[1], w[2]) for w in b["repeated_windows_offline"]], case["pairs"])
+    print(result["median_decode_contribution_pct_of_a"])
+
+
+if __name__ == "__main__":
+    main()
