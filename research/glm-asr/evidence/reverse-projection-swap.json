@@ -1,0 +1,96 @@
+{
+  "revision": "d17ac1a44329454bbb989fe0c1a4ef88eb028689",
+  "rows": [
+    {
+      "id": "01088",
+      "valid_rows": 24,
+      "first_divergent_index": 3,
+      "native_htp_tokens": [
+        73,
+        4788,
+        412,
+        43754,
+        4368,
+        46,
+        59253
+      ],
+      "bf16_decoder": {
+        "bf16": {
+          "tokens": [
+            73,
+            4788,
+            412,
+            7760,
+            6143,
+            1106,
+            2186,
+            46,
+            59253
+          ],
+          "shared_prefix": true,
+          "bf16_minus_htp_margin": 1.0
+        },
+        "htp": {
+          "tokens": [
+            73,
+            4788,
+            412,
+            7760,
+            6143,
+            1106,
+            2186,
+            46,
+            59253
+          ],
+          "shared_prefix": true,
+          "bf16_minus_htp_margin": 0.75
+        }
+      }
+    },
+    {
+      "id": "01224",
+      "valid_rows": 33,
+      "first_divergent_index": 4,
+      "native_htp_tokens": [
+        2089,
+        1106,
+        4273,
+        320,
+        2968,
+        476,
+        46,
+        59253
+      ],
+      "bf16_decoder": {
+        "bf16": {
+          "tokens": [
+            2089,
+            1106,
+            4273,
+            320,
+            3609,
+            476,
+            46,
+            59253
+          ],
+          "shared_prefix": true,
+          "bf16_minus_htp_margin": 0.625
+        },
+        "htp": {
+          "tokens": [
+            2089,
+            1106,
+            4273,
+            320,
+            3609,
+            476,
+            46,
+            59253
+          ],
+          "shared_prefix": true,
+          "bf16_minus_htp_margin": 0.25
+        }
+      }
+    }
+  ]
+}

@@ -208,6 +208,8 @@ EOS。再仅替换实际占位所用的 24/33 行为 BF16 投影，Decoder、Hea
 
 
 
+反向对照固定原版 BF16 Decoder 和 Head，分别送入已捕获的 BF16 与 HTP 投影有效行。保留原模型的音频占位符填充、KV 和生成流程。两条 BF16 自回灌同时复现冻结 token、EOS 和首处分差。对 `01088` 注入 HTP 的 24 行后，原版对 7760 相对 43754 的领先从 1.000 缩至 0.750，9 个输出 token 全部保持。对 `01224` 注入 33 行后，3609 相对 2968 的领先从 0.625 缩至 0.250，8 个输出 token 全部保持。结合上述手机对照，`01224` 的四个组合中只有 HTP 投影配 HTP 下游时选中 2968；`01088` 的最终选择随下游路径变化。两条均未单独区分 Decoder 和 Head 的影响。复现用 `python replay_glm_projection.py <checkpoint> <ASCEND归档> <输出.json>`。[配对 token、有效行和分差](evidence/reverse-projection-swap.json)
+
 材料在 `build/glm-ascend-stratified/`。已留存 `selection.json`、`mobile-fixtures/manifest.json`、`phone/results.json`、逐请求日志和 `htp-score.json`。用 `score_glm_ascend.py <实验目录> <tokenizer.json> <结果.json>` 重算；加 `--bf16` 要求两端样本和输入全部匹配，并按语种报告 HTP 减 BF16 的误差百分点及 token 和停因均匹配的条数。评分前按该试验固定的 128 槽和最多 32 个新 token 校验两端轨迹，包括词表范围、完整长度和 EOS/容量/生成上限停因。
 
 用新样本再独立测试 GLM 链式 verifier 的故障路径。AR2 选 `00092/00581`，AR4 选 `00358/00186`，AR8 选 `00110/01312`，覆盖三种语音。核对 24 个独立批量图的指纹；每条先提交一完整窗，再注入提前 EOS，另在真实终止位注入非 EOS。每个用例都从独立原生 AR1 再现冻结 tape。20 个窗口中批量提交 51 个 token，12 次注入全部抵达及纠正，最终 **63/63 token、6/6 EOS**。原生纠正前后分别逐码核对 43,495,424 和 43,151,360 个不可写 KV 值，均保持原样。审计从原始日志重新构造每个窗的游标、接受行和纠正位置。不可写区域相同的结果不证明已提交的混合 KV 与独立 AR1 全部逐码相同。
