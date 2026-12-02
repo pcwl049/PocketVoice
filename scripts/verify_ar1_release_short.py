@@ -417,11 +417,13 @@ class Probe:
                 if root(f"test -f {marker} && echo marker_exists || true"):
                     raise RuntimeError("One-shot failure marker was not consumed")
             if wire_cancel:
-                stages = ("AR1 trace: prefill start", "AR1 trace: first head complete",
+                stages = ("AR1 trace: audio window start", "AR1 trace: audio CNN start",
+                          "AR1 trace: prefill start", "AR1 trace: first head complete",
                           "AR1 trace: decode head start", "AR1 trace: prefill complete")
+                # Early markers give the CANCEL time to reach prefill over remote ADB.
                 if not any(self.cancel_request(pcm, segment, stage)
-                           for segment, stage in zip((341, 343, 345, 347), stages)):
-                    raise RuntimeError("None of the four cancellations interrupted an active QNN graph")
+                           for segment, stage in zip(range(341, 341 + 2 * len(stages), 2), stages)):
+                    raise RuntimeError("No cancellation interrupted an active QNN graph")
             if cancel:
                 self.cancel_active(pcm)
             else:

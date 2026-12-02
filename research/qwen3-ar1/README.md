@@ -187,8 +187,15 @@ RPC 轮询设置。系统热档选择、强制 Nominal、采样失败、Turbo �
 已用独立产物 `build/graph-cancel-validation/h05-native-thermal-release-20261203/app-release.apk`
 增量构建并通过 APK v2 验签。与原验收包的对比中，非签名载荷仅
 `libstt_native.so` 有变化，测试证书相同。新包的标准短测、配对长测
-夹具和独立 CPU 回退均通过宿主预检。两份签名包各自保留，
-新包仍待真机验收。[构建与验签回执](evidence/h05-native-thermal-release.json)
+夹具和独立 CPU 回退均通过宿主预检。两份签名包各自保留。
+[构建与验签回执](evidence/h05-native-thermal-release.json)
+
+12 月 3 日，同一诊断 APK 已通过标准真机短测。首轮四次 wire CANCEL 都
+在图边界生效，均在原套接字恢复，但没有图内中断。探针加入两个较早的
+音频阶段触发点后，同包复测的段 349 取得 QNN 6031 与轮询复位证据，
+段 350 在同一套接字返回参考文本。空输入、超长、STOP、同进程切换
+1.7B、容量耗尽后恢复及卸载检查也通过。原始回执位于
+`build/graph-cancel-validation/h05-native-thermal-release-20261203/acceptance-20261203-071507/short/`。
 
 复现时在 `src/mobile` 使用 `gradlew.bat --offline --no-daemon --max-workers=1
 --init-script <隔离签名配置> -PsttUseQnn=true -PsttQwenProbes=false :app:assembleRelease`。
