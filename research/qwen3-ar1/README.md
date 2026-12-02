@@ -921,6 +921,21 @@ DFlash 仍执行完整 16 槽双向 attention。只在草稿最终 norm 之后�
 
 该 seed 只提供草稿需要的 hidden。另以同一 token 的原生 HF cache 与 bundle 中 56 个 FP32 KV 资产独立对拍；BF16 / FP32 单 token 结果按实际 AR1 历史输入编码后，各有 29,128 / 28,305 个码与归档不同（各 57,344 个）。因此保持现有目标 KV，独立保存五层特征，不从这个新前向初始化目标 KV。复现先运行 `capture_dflash_seed.py <目标目录> <seed.safetensors> <一份或多份BF16特征>`，再给上述网格回放传 `--seed <seed.safetensors>`。KV 对照使用 `compare_dflash_seed_kv.py <目标目录> <冻结bundle> <seed.safetensors> --dtype bf16`，FP32 用 `--dtype fp32`。当前 seed 在 Debian 同批目录及本地 `build/dflash-seed/`；还需在真实 HTP 后续行上验证组合效果。[首行与 KV 对照](dflash-seed-row.json)
 
+**从独立 runner 导出真实 HTP 特征的入口。** 用 `prepare_dflash_htp_capture.py <冻结candidate17.cc> <capture.cc>` 生成单句诊断程序，源和头文件均取自 `41485cb`。在该目录按 `build-windows.ps1` 的 256 槽参数及参数顺序编译，控制源逐字节复现冻结 runner `85d89714…b26`。同样编译采集源得到 Android ARM64 程序 `build/dflash-htp-capture/frozen-capture`。采集程序读取各图完成后的 U16 输出，文件只含有效行。AR64 从位置 1 开始，每次至多写 64 行；AR1 写已消费的生成 token 对应的行，被预测的 EOS 没有输入行。
+
+运行时沿用现有 256 槽 Nominal、共享 I/O、seed mode 1 配置。`PV_QWEN_CONTEXTS` 指向隔离的七块 Context 目录，shared-0、3、6.bin 用上述对应 tapped.bin，其余使用冻结图；模型资产和预存 KV 仍来自原 bundle。`PV_DFLASH_CAPTURE` 设为新 U16 文件路径，一次传一个与 BF16 参照同名的 WAV。先取得同输入的冻结运行结果，再比较新增端点的影响。收集时保存 stdout，原命令之后在同一设备 shell 追加退出状态和传输指纹：
+
+```sh
+rc=$?
+printf 'runner_exit_code,%s\n' "$rc"
+[ "$rc" -eq 0 ] || exit "$rc"
+digest=$(sha256sum "$PV_DFLASH_CAPTURE") || exit 1
+printf 'dflash_sha256,%s\n' "${digest%% *}"
+```
+
+将原码与日志回传后运行 `import_dflash_htp_capture.py <log> <raw> <BF16参照.safetensors> <seed.safetensors> dflash-htp-ports.json <输出.safetensors>`，随后可直接送入 `replay_dflash_draft.py`。导入要求完整 token、prompt 行数、EOS、原码摘要及每块的层序、编码、宽度、位置和文件偏移全部匹配。Debian 用中文样本构造传输控制：82 行 prompt、100 行总上下文，20 个调用窗口，五层均逐值匹配预期，六种错误回执被拒绝。此控制验证文件协议；实际真机端点、实际候选和传输开销仍待采集。
+
+
 
 
 
