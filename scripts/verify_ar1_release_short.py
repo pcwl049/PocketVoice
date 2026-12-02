@@ -1,5 +1,7 @@
 """Opt-in acceptance probe for the isolated PocketVoice AR1 validation APK."""
 import argparse
+import hashlib
+from io import BytesIO
 import json
 import os
 import queue
@@ -21,6 +23,8 @@ ENGINE = "Engine thread stopped"
 SERVICE = "PocketVoice foreground service stopped"
 RATE = 16000
 LONG = 25 * RATE
+CAPACITY_FRAMES = 134400
+CAPACITY_SHA256 = "58c12867320bbd01eb370845509750106dd6ad4bcfed146cfb4303e62d620315"
 
 
 def graph_abort_in_request(log, segment):
@@ -71,8 +75,8 @@ def wait(read, predicate, error, timeout=40):
         time.sleep(0.25)
 
 
-def fixture(path, min_frames=8000, max_frames=128000):
-    with wave.open(str(path), "rb") as f:
+def fixture(source, min_frames=8000, max_frames=128000):
+    with wave.open(str(source) if isinstance(source, Path) else source, "rb") as f:
         n = f.getnframes()
         if (f.getframerate(), f.getnchannels(), f.getsampwidth()) != (RATE, 1, 2):
             raise ValueError("Fixture must be 16 kHz mono PCM16")
@@ -82,6 +86,13 @@ def fixture(path, min_frames=8000, max_frames=128000):
     if len(raw) != n * 2 or not any(raw):
         raise ValueError("Fixture is truncated or silent")
     return struct.pack(f"<{n}f", *(x / 32768 for (x,) in struct.iter_unpack("<h", raw)))
+
+
+def capacity_fixture(path):
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != CAPACITY_SHA256:
+        raise ValueError("Capacity fixture differs from the frozen 1.7B input")
+    return fixture(BytesIO(data), CAPACITY_FRAMES, CAPACITY_FRAMES)
 
 
 def send(sock, pcm, segment, flags=5):
@@ -360,6 +371,7 @@ class Probe:
                              r"Recognize failed in \d+ ms: backend failure"], completed_heads=4)
                 if self.receipts[-1]["recovery"]["text"] != self.receipts[-2]["text"]:
                     raise RuntimeError("Capacity recovery text differs from the 1.7B baseline")
+                self.receipts[-1]["fixture_sha256"] = CAPACITY_SHA256
             self.stop()
         finally:
             try:
@@ -401,7 +413,7 @@ def main():
         cases.append("in-flight cancel + STOP" if a.cancel else "STOP receipts")
         cases.append("new path/backend + text")
         if a.capacity_fixture:
-            fixture(a.capacity_fixture, 134400, 134400)
+            capacity_fixture(a.capacity_fixture)
             cases.append("1.7B four-token capacity limit + same connection recovery")
         cases.append("final STOP")
         print(json.dumps({"dry_run": True, "device": a.device, "package": PACKAGE,
@@ -411,7 +423,7 @@ def main():
     os.environ["ANDROID_SERIAL"] = a.device
     probe = Probe()
     try:
-        capacity_pcm = fixture(a.capacity_fixture, 134400, 134400) if a.capacity_fixture else None
+        capacity_pcm = capacity_fixture(a.capacity_fixture) if a.capacity_fixture else None
         probe.run(initial, second, fixture(a.fixture), a.visible, a.cancel, a.injected_rpc, a.wire_cancel,
                   capacity_pcm)
     except (RuntimeError, OSError, ValueError, EOFError, wave.Error, subprocess.SubprocessError) as exc:

@@ -10,6 +10,8 @@ import struct
 import subprocess
 import time
 
+from verify_ar1_release_short import CAPACITY_FRAMES, CAPACITY_SHA256
+
 
 PACKAGE = "com.stt.mobile.ar1validation"
 ACTIVITY = f"{PACKAGE}/com.stt.mobile.MainActivity"
@@ -22,12 +24,19 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
-def check_short_cases(rows):
+def check_short_cases(rows, version=None):
     cases = {r["case"]: r for r in rows if "case" in r}
     required = {"baseline", "empty-final", "overlong-final", "wire-cancel-in-flight",
                 "cancel-in-flight", "after-model-switch"}
     if not required.issubset(cases):
         raise ValueError("Incomplete short-test cases")
+    if version == 2:
+        capacity = cases.get("context-capacity", {})
+        recovery = capacity.get("recovery", {})
+        if (capacity.get("completed_heads"), capacity.get("samples"), capacity.get("fixture_sha256"),
+                capacity.get("rejected_segment"), recovery.get("segment"), recovery.get("text")) != (
+                4, CAPACITY_FRAMES, CAPACITY_SHA256, 411, 412, cases["after-model-switch"]["text"]):
+            raise ValueError("Missing frozen capacity limit or same-connection recovery evidence")
     wire = cases["wire-cancel-in-flight"]
     recovery = wire.get("same_connection_recovery", {})
     if (wire.get("text_emitted") is not False or not cases["baseline"].get("text")
@@ -50,7 +59,7 @@ def preflight(args):
         raise ValueError("APK does not match the successful isolated Release short test")
     if args.device and short["device"] != args.device:
         raise ValueError("Short test used a different device")
-    check_short_cases(receipts.get("receipts", []))
+    check_short_cases(receipts.get("receipts", []), short.get("short_receipt_version"))
     packet = args.packet.read_bytes()
     expected = (args.fixture_receipt / "expected.txt").read_bytes()
     if (hashlib.sha256(packet).hexdigest() != pair["fixture_sha256"]

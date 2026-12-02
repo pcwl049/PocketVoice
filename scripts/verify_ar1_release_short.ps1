@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory, HelpMessage="Device staging script produced by prepare_ar1_release_stager.py")][string]$Stager,
     [Parameter(Mandatory)][string]$ModelManifest,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [string]$CapacityFixture,
+    [Parameter(Mandatory)][string]$CapacityFixture,
     [string]$Aapt = 'aapt',
     [string]$Python = 'python'
 )
@@ -49,6 +49,11 @@ $pvBadging = & $Aapt dump badging $pvApk
 if ($LASTEXITCODE -or -not ($pvBadging -match "^package: name='com\.stt\.mobile\.ar1validation'")) { throw 'APK is not the isolated test package' }
 $pvFrozenDigest = (Get-FileHash -LiteralPath $pvApk -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($pvFrozenDigest -ne $ExpectedSha256) { throw 'APK does not match the frozen signed Release' }
+$pvCaseArgs = @('--switch-to', 'ar1-17', '--visible', '--cancel', '--wire-cancel', '--device', $Device,
+                '--capacity-fixture', (Resolve-Path -LiteralPath $CapacityFixture).Path)
+$pvProbe = Join-Path $PSScriptRoot 'verify_ar1_release_short.py'
+& $Python -X utf8 -u $pvProbe @pvCaseArgs | Out-Null
+if ($LASTEXITCODE) { throw 'Short-test fixture preflight failed' }
 $pvId = & adb @pvDevice shell 'getprop ro.product.device; getprop ro.soc.model'
 if ($LASTEXITCODE -or ($pvId -join ' ') -ne 'onyx SM8735') { throw 'Unexpected test device' }
 $pvExisting = & adb @pvDevice shell "pm list packages $pvPackage"
@@ -77,7 +82,7 @@ try {
     $pvInstalledPath = $Matches[1]
     $pvDeviceDigest = (& adb @pvDevice shell "su -c 'sha256sum $pvInstalledPath'") -split '\s+' | Select-Object -First 1
     if ($LASTEXITCODE -or $pvDigest -ne $pvDeviceDigest) { throw 'Installed APK fingerprint mismatch' }
-    [ordered]@{ host_apk = $pvApk; device_apk = $pvInstalledPath; sha256 = $pvDigest; device = $pvDevice[1]; bundle_inventory_version = 1 } |
+    [ordered]@{ host_apk = $pvApk; device_apk = $pvInstalledPath; sha256 = $pvDigest; device = $pvDevice[1]; bundle_inventory_version = 1; short_receipt_version = 2 } |
         ConvertTo-Json | Set-Content -LiteralPath "$pvOut/artifact.json" -Encoding utf8
     Write-Output "$pvOut"
     & adb @pvDevice shell "pm grant $pvPackage android.permission.POST_NOTIFICATIONS"
@@ -102,10 +107,7 @@ try {
         Start-Sleep -Milliseconds 500
     }
     if ($pvHold -notmatch [regex]::Escape($pvPackage)) { throw 'Validation Activity is not holding the screen' }
-    $pvCaseArgs = @('--run', '--switch-to', 'ar1-17', '--visible', '--cancel')
-    $pvCaseArgs += @('--wire-cancel', '--device', $Device)
-    if ($CapacityFixture) { $pvCaseArgs += @('--capacity-fixture', $CapacityFixture) }
-    & $Python -X utf8 -u (Join-Path $PSScriptRoot 'verify_ar1_release_short.py') @pvCaseArgs |
+    & $Python -X utf8 -u $pvProbe --run @pvCaseArgs |
         Tee-Object "$pvOut/receipts.json"
     if ($LASTEXITCODE) { throw 'One or more APK lifecycle checks failed' }
 } finally {
