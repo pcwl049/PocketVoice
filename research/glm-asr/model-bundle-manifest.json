@@ -1,0 +1,509 @@
+{
+  "schema_version": 1,
+  "model": "zai-org/GLM-ASR-Nano-2512",
+  "modelscope_revision": "d17ac1a44329454bbb989fe0c1a4ef88eb028689",
+  "weights_sha256": "b8af83ccf6b34dfc7921cedcc46d4a6dc6aaffa661b8f71b44e3a2ff60a90a91",
+  "device": {
+    "architecture": "v73",
+    "soc": "SM8735",
+    "qairt": "2.52.1.261105"
+  },
+  "inputs": {
+    "sample_rate": 16000,
+    "mel_bins": 128,
+    "mel_frames": 3000
+  },
+  "llama": {
+    "layers": 28,
+    "hidden_width": 2048,
+    "kv_heads": 4,
+    "head_dim": 128,
+    "slots": 128,
+    "prefill_width": 1,
+    "decode_width": 1,
+    "audio_token": 59260,
+    "eos_ids": [
+      59246,
+      59253,
+      59255
+    ],
+    "vocabulary": 59264
+  },
+  "quantization": {
+    "graph": "W8A16",
+    "kv": "U16 tensor scale/offset",
+    "decoder_calibration": "complete prompt and initial decode positions"
+  },
+  "assets": {
+    "embedding.fp16": {
+      "path": "embedding.fp16",
+      "bytes": 242745344,
+      "sha256": "c3774ca28d251bce0542d9aab8daddf59072ff25b7047f312926a958a6bb3151"
+    },
+    "norm.f32": {
+      "path": "norm.f32",
+      "bytes": 8192,
+      "sha256": "b4e84eba965a9e0075364ee9bfb80041dcd499f4b916eb7b792c39e9e4d9d187"
+    },
+    "rope.f32": {
+      "path": "rope.f32",
+      "bytes": 131072,
+      "sha256": "d525a4e174aa20d98b95ecc84948295733426ad3138a45576ce2d012698ee317"
+    }
+  },
+  "graphs": {
+    "glm_encoder_frontend": {
+      "path": "glm_encoder_frontend/layer0_w8a16.bin",
+      "bytes": 7512064,
+      "sha256": "57a423660237d999ddc6a8c08d6424b59df93b8946d17e8fc414828869650970"
+    },
+    "glm_encoder_00_01": {
+      "path": "glm_encoder_00_01/layer0_w8a16.bin",
+      "bytes": 44326912,
+      "sha256": "1c6c61c5375a7740cbc0e5d09ee911ab16e211f91f15bb9b34b8b3576237f6b3"
+    },
+    "glm_encoder_02_03": {
+      "path": "glm_encoder_02_03/layer0_w8a16.bin",
+      "bytes": 44335104,
+      "sha256": "03810a119a12de169146bd8d72078da3a266a537ff4dc8c4adba4f88b2972df3"
+    },
+    "glm_encoder_04_05": {
+      "path": "glm_encoder_04_05/layer0_w8a16.bin",
+      "bytes": 44335104,
+      "sha256": "af0ffb4ca2b34c1dbbd1b1196091fdef2b454e84bc950837584385f371d72b18"
+    },
+    "glm_encoder_06_07": {
+      "path": "glm_encoder_06_07/layer0_w8a16.bin",
+      "bytes": 44326912,
+      "sha256": "1425fa3b6a38172d4a6395f50ad3b0d6e009b9f669aae4ec340a411c131ef926"
+    },
+    "glm_encoder_08_09": {
+      "path": "glm_encoder_08_09/layer0_w8a16.bin",
+      "bytes": 44326912,
+      "sha256": "427c627c0d3b90cbf40c59fca18ea9a76a9d2bf0c260a53d3463b3c50c01ab43"
+    },
+    "glm_encoder_10_11": {
+      "path": "glm_encoder_10_11/layer0_w8a16.bin",
+      "bytes": 44331008,
+      "sha256": "8ac66c251a4e545f80dd8e273a97abde510730a587b60be8f4be0085777a0062"
+    },
+    "glm_encoder_12_13": {
+      "path": "glm_encoder_12_13/layer0_w8a16.bin",
+      "bytes": 44335104,
+      "sha256": "dc54dfdf8c9d43f8e133a61491efd6f19c09d41c131811495e1a93f20fba09fd"
+    },
+    "glm_encoder_14_15": {
+      "path": "glm_encoder_14_15/layer0_w8a16.bin",
+      "bytes": 44335104,
+      "sha256": "6710cb6f34afed3d82cc3d13f2a684c2e9a28379b5c9d839c3666bedf80aae3a"
+    },
+    "glm_encoder_16_17": {
+      "path": "glm_encoder_16_17/layer0_w8a16.bin",
+      "bytes": 44335104,
+      "sha256": "247ccd189eba1a183587a2fb6bfb8ddedf99a8c3974026568e0ea2e245a133a4"
+    },
+    "glm_encoder_18_19": {
+      "path": "glm_encoder_18_19/layer0_w8a16.bin",
+      "bytes": 44322816,
+      "sha256": "38751d17e39129af666262d4a47a929997baa3822bbd4262cc80a975eb0a2e5e"
+    },
+    "glm_encoder_20_21": {
+      "path": "glm_encoder_20_21/layer0_w8a16.bin",
+      "bytes": 44326912,
+      "sha256": "7a6dfd3f4c8e9c44909fcec4d0f153fd6a08637a713f3530226c789d0da66d36"
+    },
+    "glm_encoder_22_23": {
+      "path": "glm_encoder_22_23/layer0_w8a16.bin",
+      "bytes": 44310528,
+      "sha256": "5d4d887a7a372b94fbd255157fe236e81edbd89a82b5a7c6b8b5904d05eb2140"
+    },
+    "glm_encoder_24_25": {
+      "path": "glm_encoder_24_25/layer0_w8a16.bin",
+      "bytes": 44331008,
+      "sha256": "fdcc17f3a2330d93a7b11f143d23ca88902b48163b177cc88c5424f8b2a22b0c"
+    },
+    "glm_encoder_26_27": {
+      "path": "glm_encoder_26_27/layer0_w8a16.bin",
+      "bytes": 44322816,
+      "sha256": "05c5369f9e6213df72fa4f838a48a0b358dff0318b83768ba35a119589e8ed8f"
+    },
+    "glm_encoder_28_29": {
+      "path": "glm_encoder_28_29/layer0_w8a16.bin",
+      "bytes": 44322816,
+      "sha256": "29a52c8bb6ca2025246cd2da5d06f78611e4faadc82a8f60caafa66e8c678e13"
+    },
+    "glm_encoder_30_31": {
+      "path": "glm_encoder_30_31/layer0_w8a16.bin",
+      "bytes": 44314624,
+      "sha256": "ea2e8cda4f2ec79408412577b555b984ebdbd807da75b7a3b75576450f220080"
+    },
+    "glm_projector": {
+      "path": "glm_projector/layer0_w8a16.bin",
+      "bytes": 29585408,
+      "sha256": "11166ccff77887d8433dd9858703b8f9ed32da77e72b3423e191f55597109335"
+    },
+    "glm_decoder_00_128": {
+      "path": "prompt-calibration/glm_decoder_00_128/layer0_w8a16.bin",
+      "bytes": 194625536,
+      "sha256": "2c57e5d78de6187ecaa03da9b556ac052b2735bf8cd61000f56db2a4a5e5b754"
+    },
+    "glm_decoder_01_128": {
+      "path": "prompt-calibration/glm_decoder_01_128/layer0_w8a16.bin",
+      "bytes": 194613248,
+      "sha256": "bc7849156ca18215a27d5247ac224e0125a75a302f73f34d36b36d726476fd63"
+    },
+    "glm_decoder_02_128": {
+      "path": "prompt-calibration/glm_decoder_02_128/layer0_w8a16.bin",
+      "bytes": 194629632,
+      "sha256": "ab5f4290fc2963ebc6e81c9ab39ce043f9859c908c1444486de37f2527539921"
+    },
+    "glm_decoder_03_128": {
+      "path": "prompt-calibration/glm_decoder_03_128/layer0_w8a16.bin",
+      "bytes": 194625536,
+      "sha256": "f27e29688cf9ea2affe73f51320a556e40aa6e1ce54c2d9fac16a6c1d03002a4"
+    },
+    "glm_decoder_04_128": {
+      "path": "prompt-calibration/glm_decoder_04_128/layer0_w8a16.bin",
+      "bytes": 194609152,
+      "sha256": "40d305b86bce45f22dc0f1f84ccd909b45600e8344dd9ffdd29a63d7b8d54052"
+    },
+    "glm_decoder_05_128": {
+      "path": "prompt-calibration/glm_decoder_05_128/layer0_w8a16.bin",
+      "bytes": 194637824,
+      "sha256": "a20d15d0b04c948f58b63dec37dc127b08407f7b2d49bf3e05c5059f54e05017"
+    },
+    "glm_decoder_06_128": {
+      "path": "prompt-calibration/glm_decoder_06_128/layer0_w8a16.bin",
+      "bytes": 194625536,
+      "sha256": "021e85555f2b524f7904a4a9982da594bff480018708a713e3ba006aa180b806"
+    },
+    "glm_head_ar1": {
+      "path": "glm_head_ar1/layer0_w8a16.bin",
+      "bytes": 122433536,
+      "sha256": "277a57f55a7e7c6eed712c914d78f99759b8c4d54cc41ec46c053134aa7ff591"
+    }
+  },
+  "reference_assets": {
+    "tokenizer.json": {
+      "path": "tokenizer.json",
+      "bytes": 6834995,
+      "sha256": "6a3ea16b7964ccb586b8ef90b3044470c79a4a7b41968546347de3c04ed3b6eb"
+    },
+    "tokenizer_config.json": {
+      "path": "tokenizer_config.json",
+      "bytes": 817,
+      "sha256": "85b10ec24534c28dbf66e9e03a991f780d6e990aa94f352ab28b8ea8ca5831b7"
+    },
+    "chat_template.jinja": {
+      "path": "chat_template.jinja",
+      "bytes": 851,
+      "sha256": "47effbd6fb4c9dc4b0e813ed19254a3440b744f838e60cfdc47491be83a56301"
+    },
+    "processor_config.json": {
+      "path": "processor_config.json",
+      "bytes": 537,
+      "sha256": "418d55d2f3025f9428c4e23465f1fdef7ad1734f0b595602b395e76c38dadb9b"
+    },
+    "generation_config.json": {
+      "path": "generation_config.json",
+      "bytes": 151,
+      "sha256": "b703d7ad51784a4b8b7a4ab95f54c166f12e18d88ceb7a8cd307591d7694af17"
+    }
+  },
+  "verifier_bundles": {
+    "ar2": {
+      "decode_width": 2,
+      "slots": 128,
+      "graphs": {
+        "glm_decoder_00_ar2": {
+          "path": "glm_decoder_00_ar2/layer0_w8a16.bin",
+          "sha256": "c68f64ad3eff86f7d84e526c8ae486ccfb0da909a5dfeb9860222246e17e6d41"
+        },
+        "glm_decoder_01_ar2": {
+          "path": "glm_decoder_01_ar2/layer0_w8a16.bin",
+          "sha256": "1850807d87130ba6445f72e31b916110be437a207b9c8ff96ab867b595940aec"
+        },
+        "glm_decoder_02_ar2": {
+          "path": "glm_decoder_02_ar2/layer0_w8a16.bin",
+          "sha256": "0c7ea650ecc0f14625e3d94d5cc7742d55aa8b7af1c6edab179900250f4ef792"
+        },
+        "glm_decoder_03_ar2": {
+          "path": "glm_decoder_03_ar2/layer0_w8a16.bin",
+          "sha256": "6c3e4a9c4b1bf84a7b5e52efcc7946ba2d8b91d6a4de1e28d64be50ebd53556e"
+        },
+        "glm_decoder_04_ar2": {
+          "path": "glm_decoder_04_ar2/layer0_w8a16.bin",
+          "sha256": "3012c7ef9c6044e27967027af962c5506d38828409ad2fc536881f2f28895066"
+        },
+        "glm_decoder_05_ar2": {
+          "path": "glm_decoder_05_ar2/layer0_w8a16.bin",
+          "sha256": "9a4e817f998af85344ee3927cb11800c276ba177a92e875b90a4606e0e56bbb0"
+        },
+        "glm_decoder_06_ar2": {
+          "path": "glm_decoder_06_ar2/layer0_w8a16.bin",
+          "sha256": "181ccc1d9fd60dcb29e24b8881c67897c7809d74918a9ff0378bae25522eec6d"
+        },
+        "glm_head_ar2": {
+          "path": "glm_head_ar2/layer0_w8a16.bin",
+          "sha256": "4eea0e2993fec89fdc6cc9a89bf2c830db75d4b2465e9f3f48251ebc4255a84a"
+        }
+      }
+    },
+    "ar4": {
+      "decode_width": 4,
+      "slots": 128,
+      "graphs": {
+        "glm_decoder_00_ar4": {
+          "path": "glm_decoder_00_ar4/layer0_w8a16.bin",
+          "sha256": "1f3bf4aaa161c7d2d15d9de5e50a71a7c549b3ac12c81e099c0d1c9e7b3ca695"
+        },
+        "glm_decoder_01_ar4": {
+          "path": "glm_decoder_01_ar4/layer0_w8a16.bin",
+          "sha256": "bcb888f5e1095a62241e6a1ab1268d145deb307c76297cb4f51bbc944944b2ad"
+        },
+        "glm_decoder_02_ar4": {
+          "path": "glm_decoder_02_ar4/layer0_w8a16.bin",
+          "sha256": "9c83dd2cac99e519c90ab148ae8a898793df31a53656682eab647f8961f3a0fc"
+        },
+        "glm_decoder_03_ar4": {
+          "path": "glm_decoder_03_ar4/layer0_w8a16.bin",
+          "sha256": "b005a8ccbcaf8fe49525b58b48f64389c462b20356653bb5f7fdafa78e529faf"
+        },
+        "glm_decoder_04_ar4": {
+          "path": "glm_decoder_04_ar4/layer0_w8a16.bin",
+          "sha256": "5c9aca5e634a8a2a4afa17f85e0affcade5af65d368abd635c72bd8e6f1d0de3"
+        },
+        "glm_decoder_05_ar4": {
+          "path": "glm_decoder_05_ar4/layer0_w8a16.bin",
+          "sha256": "c255abab8fd9f7528c8bd9a69cb441fbed794556a461aafec8f34a131b803636"
+        },
+        "glm_decoder_06_ar4": {
+          "path": "glm_decoder_06_ar4/layer0_w8a16.bin",
+          "sha256": "5be96f07ba31dea7f159283bb27673037f387db3f44eae3a1ffe5375e2096c83"
+        },
+        "glm_head_ar4": {
+          "path": "glm_head_ar4/layer0_w8a16.bin",
+          "sha256": "5e0c7770b5f56bfc25858f38c9762f5b55857dcf9a261277ec222ad93dc00f57"
+        }
+      }
+    },
+    "ar8": {
+      "decode_width": 8,
+      "slots": 128,
+      "graphs": {
+        "glm_decoder_00_ar8": {
+          "path": "glm_decoder_00_ar8/layer0_w8a16.bin",
+          "sha256": "b0918b6d6507272c49aa9fa98a517dc6859d65abdcc92cefe01275d012fcb3e4"
+        },
+        "glm_decoder_01_ar8": {
+          "path": "glm_decoder_01_ar8/layer0_w8a16.bin",
+          "sha256": "ad2a6b1c0a0201ff544a64d522d22a23bdd9c3d6814fb70017c219e4356dd158"
+        },
+        "glm_decoder_02_ar8": {
+          "path": "glm_decoder_02_ar8/layer0_w8a16.bin",
+          "sha256": "2d6404892b48e84c0345dc8cca97a5e523b569d5bec6a95f97a5252eb4b64cc9"
+        },
+        "glm_decoder_03_ar8": {
+          "path": "glm_decoder_03_ar8/layer0_w8a16.bin",
+          "sha256": "ed2c8e8df6079475d42396003c3ab8559755d30ebcc233e746831b19378df1d7"
+        },
+        "glm_decoder_04_ar8": {
+          "path": "glm_decoder_04_ar8/layer0_w8a16.bin",
+          "sha256": "3fd4b65dcb6f801f913fffb35042ea019b90fa3f4b6ab530409aae8026bdca32"
+        },
+        "glm_decoder_05_ar8": {
+          "path": "glm_decoder_05_ar8/layer0_w8a16.bin",
+          "sha256": "f712a212a13d6cd4f14af8c61636f686a448ac78cfd025ebd63de26a2e173696"
+        },
+        "glm_decoder_06_ar8": {
+          "path": "glm_decoder_06_ar8/layer0_w8a16.bin",
+          "sha256": "fe0917fa4006ef0979ab2dd9d54ebddb1cba3acfc9144622eb2a51445ace9468"
+        },
+        "glm_head_ar8": {
+          "path": "glm_head_ar8/layer0_w8a16.bin",
+          "sha256": "115b749abfd169486b049f183d8dbf4030d3a2077066b96070b645d8100688fb"
+        }
+      }
+    }
+  },
+  "runtime": {
+    "libQnnHtp.so": "20560278825a607d05d069e7074698e15b2d071881c004ad37a4f3fbbd14346a",
+    "libQnnSystem.so": "187ef360409784a6d7517587579a63a3a36c934d091aa3debaff1b559c938022",
+    "libQnnHtpPrepare.so": "0f8b601dd845bd422b4c85c16d9f9839b9e2999b62b4a313711ec5993ccf211f",
+    "libQnnHtpV73Stub.so": "9ec2786ebcd44a151025aafb601d8a6e6bab3449ea4988b989e640c70adba153",
+    "libQnnHtpV73Skel.so": "75bb3c44b98f54d2cdc8f09404944bd8ba4b64f86f426d0c27a18286744cf4f1"
+  },
+  "shared_bundle": {
+    "slots": 128,
+    "decode_widths": [
+      1,
+      4
+    ],
+    "contexts": {
+      "00": {
+        "path": "00/shared-block-00.bin",
+        "bytes": 196710400,
+        "sha256": "5625d244b0495e6364cd2f1a1b8fd65f2285fdee3e73b7164fde0b485b8bf5de",
+        "deployment_path": "shared-block-00.bin",
+        "ports": {
+          "glm_decoder_00_128": 21,
+          "glm_decoder_00_ar4": 21
+        }
+      },
+      "01": {
+        "path": "01/shared-block-01.bin",
+        "bytes": 196689920,
+        "sha256": "9ffd121772072b84cc16a8b2caf17664d198181ec9fe04835c2e0361bd0c34fe",
+        "deployment_path": "shared-block-01.bin",
+        "ports": {
+          "glm_decoder_01_128": 21,
+          "glm_decoder_01_ar4": 21
+        }
+      },
+      "02": {
+        "path": "02/shared-block-02.bin",
+        "bytes": 196718592,
+        "sha256": "a63df9f879d3c90992d75fc68f1b4a31884aab58a941b113de5baff920edd81b",
+        "deployment_path": "shared-block-02.bin",
+        "ports": {
+          "glm_decoder_02_128": 21,
+          "glm_decoder_02_ar4": 21
+        }
+      },
+      "03": {
+        "path": "03/shared-block-03.bin",
+        "bytes": 196722688,
+        "sha256": "bf7adba2e3933a4e3681fdae221dc01677d058c238a089810b3915c7eb2afe0e",
+        "deployment_path": "shared-block-03.bin",
+        "ports": {
+          "glm_decoder_03_128": 21,
+          "glm_decoder_03_ar4": 21
+        }
+      },
+      "04": {
+        "path": "04/shared-block-04.bin",
+        "bytes": 196685824,
+        "sha256": "e7ed06e9fac086328b49212501c941c8edd7996c1cfdd1b6138add24176aa481",
+        "deployment_path": "shared-block-04.bin",
+        "ports": {
+          "glm_decoder_04_128": 21,
+          "glm_decoder_04_ar4": 21
+        }
+      },
+      "05": {
+        "path": "05/shared-block-05.bin",
+        "bytes": 196739072,
+        "sha256": "eb8c9fc02e724ef729716c42a1b93ce56fdc9adfcbaf54ae86dc6e86a303e4fd",
+        "deployment_path": "shared-block-05.bin",
+        "ports": {
+          "glm_decoder_05_128": 21,
+          "glm_decoder_05_ar4": 21
+        }
+      },
+      "06": {
+        "path": "06/shared-block-06.bin",
+        "bytes": 196632576,
+        "sha256": "48864c136e87e8813b17e5bbe9547771d0de253b5dec1e507c20d252e22b62a8",
+        "deployment_path": "shared-block-06.bin",
+        "ports": {
+          "glm_decoder_06_128": 21,
+          "glm_decoder_06_ar4": 21
+        }
+      },
+      "head": {
+        "path": "head/shared-block-head.bin",
+        "bytes": 122847232,
+        "sha256": "8b46592c257ff69e0b985a1997f5ab8fd62aa0986284d6ee6ad49acf432995bc",
+        "deployment_path": "shared-block-head.bin",
+        "ports": {
+          "glm_head_ar1": 2,
+          "glm_head_ar4": 2
+        }
+      }
+    }
+  },
+  "decoder_calibration_audit": {
+    "path": "decoder-calibration-audit.json",
+    "bytes": 1693,
+    "sha256": "0a49776ea230e47346ee86abc787ca47a08c121f1fab8e627e0d0eaad1348a68",
+    "sources": {
+      "0": {
+        "calibration": [
+          "zh-finance.wav",
+          "zh-intro.wav"
+        ],
+        "validation": [
+          "ascend-new-00126.wav",
+          "ascend-new-01071.wav",
+          "ascend-new-01151.wav"
+        ]
+      },
+      "1": {
+        "calibration": [
+          "zh-finance.wav",
+          "zh-intro.wav"
+        ],
+        "validation": [
+          "ascend-new-00126.wav",
+          "ascend-new-01071.wav",
+          "ascend-new-01151.wav"
+        ]
+      },
+      "2": {
+        "calibration": [
+          "zh-finance.wav",
+          "zh-intro.wav"
+        ],
+        "validation": [
+          "ascend-new-00126.wav",
+          "ascend-new-01071.wav",
+          "ascend-new-01151.wav"
+        ]
+      },
+      "3": {
+        "calibration": [
+          "zh-finance.wav",
+          "zh-intro.wav"
+        ],
+        "validation": [
+          "ascend-new-00126.wav",
+          "ascend-new-01071.wav",
+          "ascend-new-01151.wav"
+        ]
+      },
+      "4": {
+        "calibration": [
+          "zh-finance.wav",
+          "zh-intro.wav"
+        ],
+        "validation": [
+          "ascend-new-00126.wav",
+          "ascend-new-01071.wav",
+          "ascend-new-01151.wav"
+        ]
+      },
+      "5": {
+        "calibration": [
+          "zh-finance.wav",
+          "zh-intro.wav"
+        ],
+        "validation": [
+          "ascend-new-00126.wav",
+          "ascend-new-01071.wav",
+          "ascend-new-01151.wav"
+        ]
+      },
+      "6": {
+        "calibration": [
+          "zh-finance.wav",
+          "zh-intro.wav"
+        ],
+        "validation": [
+          "ascend-new-00126.wav",
+          "ascend-new-01071.wav",
+          "ascend-new-01151.wav"
+        ]
+      }
+    }
+  }
+}

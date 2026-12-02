@@ -1,0 +1,21 @@
+{
+  "manifest_sha256": "90dad9bb7cf57efcdb89f380313e9128ee40476fcbf667540415a593940a4f8e",
+  "model": "zai-org/GLM-ASR-Nano-2512",
+  "model_revision": "d17ac1a44329454bbb989fe0c1a4ef88eb028689",
+  "target": {
+    "architecture": "v73",
+    "soc": "SM8735",
+    "qairt": "2.52.1.261105"
+  },
+  "scope": "local file integrity",
+  "layout": "native+shared",
+  "verified": {
+    "runtime": 5,
+    "bundle": 29,
+    "shared": 8,
+    "reference": 5,
+    "ar2": 8,
+    "ar4": 8,
+    "ar8": 8
+  }
+}

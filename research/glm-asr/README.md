@@ -34,6 +34,8 @@ GLM AR1 与 Qwen 128/256 槽 runner 共用 `kv_writeback.hpp` 的按 head KV 前
 
 启动前可执行 `python -B research/glm-asr/verify_glm_bundle.py <清单> <回执> --device <EasyTier 端点> --runtime <设备运行库目录> --bundle <设备图包目录>`。使用共享包时加 `--shared <设备共享 Context 目录>`。本轮原生包在 onyx 上验证了 5 个运行库和 29 个模型文件，共享 Context 在宿主机和转换回执逐份核对。扩展清单与原生部署回执在 `build/glm-ascend-stratified/model-bundle/`。
 
+离线校验在 Debian 逐文件比对了 **71 项**冻结资产，包括 5 个 QAIRT 库、29 个原生图包文件、8 个共享 Context、5 个参考 tokenizer/模板配置文件和 AR2/4/8 每档各 8 个验证图。三档验证图从转换回执定位原始二进制，再读取内容复算摘要，清单和实际文件必须同时匹配。复现命令为 `python -B research/glm-asr/verify_glm_bundle.py <清单> <回执> --local --runtime <QAIRT SDK根目录> --bundle <原生图包目录> --shared <共享矩阵目录> --checkpoint <参考文件目录> --verifier-receipts <三档转换回执目录>`。离线回执证明图包文件身份，实际设备加载和模型输出仍由对应运行回执证明。[冻结清单](model-bundle-manifest.json) · [离线回执](evidence/local-bundle-integrity.json)
+
 
 首版整链三条均只输出 EOS。Head 单独接官方 BF16 的 18 个留出 hidden 向量时，argmax 18/18 一致。混合语音把 HTP 全音频路径替换为 BF16 的 projected audio，仍输出 EOS。第一组四层 Decoder 在最后一个 prefill 位置已出现约 102% 的 hidden 相对 L2 差异。
 
