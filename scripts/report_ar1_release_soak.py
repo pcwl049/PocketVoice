@@ -52,7 +52,7 @@ def request_trace(log, pid):
                     cb, start, head, end = (datetime.strptime("2000-"+value, "%Y-%m-%d %H:%M:%S.%f")
                                            for value in (record["callback"], record["start"], record["head"], stamp))
                     if cb <= start <= head <= end:
-                        samples.append((head-cb).total_seconds()*1000)
+                        samples.append((record["segment"], (head-cb).total_seconds()*1000))
     return samples, votes
 
 
@@ -145,7 +145,8 @@ def measure(run, short, cpu_hz, require_current_evidence=False):
     traces = [(name, *request_trace((run / name).read_text(encoding="utf-8"), summary["pid"]))
               for name in ("head-trace.log", "lifecycle.log") if (run / name).is_file()]
     if traces:
-        source, marks, _ = max(traces, key=lambda trace: len(trace[1]))
+        source, head_samples, _ = max(traces, key=lambda trace: len(trace[1]))
+        marks = [elapsed for _, elapsed in head_samples]
         if len(marks) > len(rows):
             raise ValueError("More completed Head samples than soak requests")
         report["audio_callback_to_first_head"] = dict(source=source, samples=len(marks), requests=len(rows),
@@ -163,6 +164,16 @@ def measure(run, short, cpu_hz, require_current_evidence=False):
             paired = Counter(f"{thermal_brackets[segment]}: {outcome}"
                              for segment, outcome in observed.items() if segment in thermal_brackets)
             report["htp_votes"]["by_thermal_bracket"] = dict(paired)
+    if segment_base is not None:
+        confirmed = set()
+        for _, heads, _ in traces:
+            logged = {segment for segment, _ in heads}
+            if len(logged) != len(heads) or not logged <= set(segments):
+                raise ValueError("The Head trace has duplicate or unknown request segments")
+            confirmed.update(logged)
+        report["htp_inference"] = dict(confirmed_requests=len(confirmed), requests=len(segments))
+        if require_current_evidence and confirmed != set(segments):
+            raise ValueError(f"Missing fresh HTP inference for {len(segments) - len(confirmed)} soak requests")
     if summary.get("head_trace_errors"):
         report["head_trace_errors"] = summary["head_trace_errors"]
 
