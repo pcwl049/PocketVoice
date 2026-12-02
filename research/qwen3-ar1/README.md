@@ -125,6 +125,8 @@ Android 事件记录在第约 11 分钟暂停测试 Activity，工具终止并�
 为 124,527 KiB。归档位于
 `build/graph-cancel-validation/signed-release-237ba85-soak-20261202-161756/`。
 
+Git 中的[同包验收记录](evidence/signed-release-237ba85-lifecycle.json)保留了安装包与夹具指纹、短测结果及长测的 25 条响应耗时和温度读数。
+
 长测工具在失败时记录测试 Activity 的暂停事件。若确认同一次系统启动、
 本轮启动的隔离服务仍存在且进程身份匹配，会先尝试 STOP，再移除转发、
 卸载隔离包并验证清理。启动后还未监听的情况单独记录服务和监听退出，
