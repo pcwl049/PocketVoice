@@ -404,6 +404,10 @@ U16 Gather 表。单测索引和完整接线两路都通过 Dequantize 验证，
 
 ### M0 原始记录复核
 
+本地证据包 `build/m0-evidence/PocketVoice-M0-ASCEND-128.zip` 可在不连接手机的环境复核。用 `bundle_baseline_evidence.py <M0归档目录> <输出.zip>` 生成。入口 `requests.jsonl` 按模型和官方分段对齐 2,820 条记录，保留源录音 ID、帧起止、语种和整句参考。每条记录分别列出 BF16、原 HTP 计时和资源补录三次运行；温度按原采样间隔解释，RSS 为进程生命周期高水位。每模型的 1,410 段均有补录图调用、进程 CPU、RSS 和邻近热状态。`coverage.json` 给出覆盖数。压缩包另收录对应批次原始日志、计分与资源汇总、固定资产清单和独立 0.6B 覆盖版 Head 结果。
+
+在空目录解包，使用包内 `tools/score_ascend.py` 和 `tools/merge_baseline_resources.py` 分别复算三份配对全量 MER 和两份逐段资源 JSONL，冻结结果逐项一致。计分分母为 1,315 条录音、11,614 个参考单位；不按 1,410 个分段重复计整句文本。该包支持复核已记录观测，DSP 运行中堆峰值仍缺测。
+
 用 `export_baseline_timings.py <archive> <requests.jsonl> <summary.json>` 从 `ascend-htp-06` 和 `ascend-htp-17` 分别重建 1,315 条、1,410 个请求。每行通过 WAV、完整 token 序列、终止原因和阶段计时与原始批次日志配对。0.6B / 1.7B 的首 token P50 为 123.21 / 153.47 ms，热整段 P50 为 572.20 / 864.90 ms。结果在 `$EVIDENCE/pocketvoice-htp-m0-rerun-20261130/baseline-timings-{06,17}.{jsonl,json}`。历史日志没有逐请求的图调用次数、CPU、PSS/RSS、DSP 内存或温度，输出将缺项保留为空值。
 
 同一原始计时补充 P95/P99 与实时率。0.6B / 1.7B 热整段 P95 为 1,119.39 / 1,701.17 ms，P99 为 1,320.79 / 2,012.09 ms。首 token P95 为 220.24 / 270.80 ms，P99 为 245.09 / 293.12 ms。实时率按热整段墙钟除以该段原始音频时长，P50/P95/P99 分别为 0.290/0.857/1.151 与 0.434/1.281/1.716。百分位采用线性插值。两档输出均含中文、英文、混说及小于 2 秒、2 至不足 4 秒、至少 4 秒的请求统计，三个时长组各有 695、496、219 段。新增统计与既有 P50、计时覆盖及终止原因一致。本次重算在 `build/ascend-baseline-tail/`。
