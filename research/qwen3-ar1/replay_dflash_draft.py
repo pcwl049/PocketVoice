@@ -53,6 +53,11 @@ def replay(draft_path, target_path, capture_path, verifier_width=None):
         anchor += accepted + int(corrected or bonus)
     report = dict(prompt_rows=prompt, reference_tokens=truth, rounds=rounds,
                   accepted=sum(r["accepted"] for r in rounds), eligible=sum(r["eligible"] for r in rounds))
+    with safe_open(capture_path, framework="pt") as source:
+        provenance = source.metadata() or {}
+        if "target_tape" in provenance:
+            report.update(target_tape=provenance["target_tape"], native_log=provenance["native_log"],
+                          bf16_tokens_match=provenance["bf16_tokens_match"] == "true")
     if verifier_width is not None:
         report["verifier_width"] = verifier_width
     return report

@@ -949,6 +949,8 @@ DFlash 仍执行完整 16 槽双向 attention。只在草稿最终 norm 之后�
 
 用 `diagnose_dflash_int8.py` 在英文 00002 首窗口逐层复用 W8/BF16 对照的相同输入。五层特征拼接后的第一处 fc 投影已产生 31.90% 相对 L2 误差，第三个草稿块的 MLP down 投影为 33.03%。首窗口四个候选均变化。另将 fc 和全部五个 down 投影恢复为 W8 解码后的 BF16 运算，在原三句 15 个固定窗口只接受 15/53 个位置（原 BF16 草稿 27/53）。当前动态 INT8 配置未达到速度门槛。该回执适用于 x86 CPU，手机 HTP 特征和实机成本待测。[同输入逐层误差及混合精度对照](dflash-int8-first-anchor.json)
 
+评测 HTP 目标时，给 `import_dflash_htp_capture.py` 传入 `--native-log <原始未加探针的1.7B/256单请求日志>`。对照与采集应使用相同图包、WAV、提示和解码配置。工具用 BF16 文件提供提示 token 和起始 seed，以独立 HTP AR1 的 token 和 EOS 构造后续输入，并核对采集端的逐 token 记录、行位置和文件摘要。因此 HTP 与 BF16 在输出长度或用词上分歧时也能进入比较。省略该参数仍逐 token 对拍 BF16。Debian 协议夹具将 19 个参考 token 改为 18 个目标 token，五层各 99 行完全对齐，真实 DFlash CPU 回放采用了改变后的目标。该夹具只验证数据通路；手机接受率需要真实 HTP 特征。回放 JSON 标注目标日志及其 token 是否匹配 BF16。
+
 **补全固定起始行。** 冻结 HTP runner 预装位置 0 的 28 层 KV，从位置 1 运行 AR1 或 AR64；DFlash 需要从位置 0 开始的目标特征。用同一 1.7B checkpoint 对 prompt 首个文本 token 151644 单独做一次 BF16 eager 前向，取五层输出保存为独立 seed。三条诊断录音的完整多模态 prefill 逐层对照均完全一致（每句 10,240 个 BF16 标量）。用此 seed 的 AR1 端口网格代替原先保留的第 0 行，保持其余行及生成逻辑相同。固定五层共 68 项裁剪、1,011 项 BF16 值变化；对照此前第 0 行未量化的同一回放，三句 15 个窗口的 60 个候选及各轮接受长度全部相同。
 
 该 seed 只提供草稿需要的 hidden。另以同一 token 的原生 HF cache 与 bundle 中 56 个 FP32 KV 资产独立对拍；BF16 / FP32 单 token 结果按实际 AR1 历史输入编码后，各有 29,128 / 28,305 个码与归档不同（各 57,344 个）。因此保持现有目标 KV，独立保存五层特征，不从这个新前向初始化目标 KV。复现先运行 `capture_dflash_seed.py <目标目录> <seed.safetensors> <一份或多份BF16特征>`，再给上述网格回放传 `--seed <seed.safetensors>`。KV 对照使用 `compare_dflash_seed_kv.py <目标目录> <冻结bundle> <seed.safetensors> --dtype bf16`，FP32 用 `--dtype fp32`。当前 seed 在 Debian 同批目录及本地 `build/dflash-seed/`；还需在真实 HTP 后续行上验证组合效果。[首行与 KV 对照](dflash-seed-row.json)

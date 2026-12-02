@@ -10,7 +10,7 @@ from safetensors import safe_open
 from safetensors.torch import save_file
 
 
-def assemble(log, raw, reference, seed_path, grids, output):
+def assemble(log, raw, reference, seed_path, grids, output, native_log=None):
     lines = log.read_text(encoding="utf-8-sig").splitlines()
     fields = [line.split(",") for line in lines]
     def records(key):
@@ -22,10 +22,30 @@ def assemble(log, raw, reference, seed_path, grids, output):
         truth = ref.get_tensor("next_tokens")
         prompt = ids.shape[1] - truth.shape[1] + 1
         tokens = truth[0].tolist()
-        if (not tokens or tokens[-1] not in (151643, 151645) or ids[0, prompt:].tolist() != tokens[:-1]
+        if (not 1 <= prompt <= 256 or not tokens or tokens[-1] not in (151643, 151645) or ids[0, prompt:].tolist() != tokens[:-1]
                 or seed.metadata()["revision"] != meta["revision"]
                 or not torch.equal(seed.get_tensor("input_ids"), ids[:, :1])):
             raise ValueError("Mismatched target tape or seed")
+        if native_log is not None:
+            baseline = [line.split(",") for line in native_log.read_text(encoding="utf-8-sig").splitlines()]
+            def native(key):
+                return [r[1:] for r in baseline if r[0] == key]
+            if (native("wav") != [[meta["wav"]]] or native("prompt_rows") != [[str(prompt)]]
+                    or native("stop") != [["eos"]] or native("dflash_rows")
+                    or any(code != ["0"] for key in ("exit_code", "runner_exit_code") for code in native(key))
+                    or native_log.samefile(log)):
+                raise ValueError("Expected one matching untapped native AR1 EOS run")
+            tape = [(int(i), int(t)) for i, t, _ in native("token")]
+            tokens = [token for _, token in tape]
+            eos = (151643, 151645)
+            if (not tokens or tape != list(enumerate(tokens)) or tokens[-1] not in eos
+                    or any(t in eos or not 0 <= t < 151936 for t in tokens[:-1])
+                    or prompt + len(tokens) - 1 > 256):
+                raise ValueError("Invalid native AR1 token history")
+            meta = {**meta, "target_tape": "untapped HTP AR1", "native_log": native_log.name,
+                    "bf16_tokens_match": str(tokens == truth[0].tolist()).lower()}
+            truth = truth.new_tensor([tokens])
+            ids = torch.cat((ids[:, :prompt], truth[:, :-1]), dim=1)
         if (records("wav") != [[meta["wav"]]] or records("prompt_rows") != [[str(prompt)]]
                 or records("stop") != [["eos"]]
                 or [(int(i), int(t)) for i, t, _ in records("token")] != list(enumerate(tokens))):
@@ -67,6 +87,7 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     for key in ("log", "raw", "reference", "seed", "grid_report", "output"):
         cli.add_argument(key, type=Path)
+    cli.add_argument("--native-log", type=Path, help="Use an independent untapped 1.7B/256 AR1 EOS run as the target tape")
     args = cli.parse_args()
     assemble(args.log, args.raw, args.reference, args.seed,
-             json.loads(args.grid_report.read_text(encoding="utf-8"))["feature_grids"], args.output)
+             json.loads(args.grid_report.read_text(encoding="utf-8"))["feature_grids"], args.output, args.native_log)
