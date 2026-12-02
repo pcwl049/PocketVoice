@@ -413,7 +413,11 @@ U16 Gather 表。单测索引和完整接线两路都通过 Dequantize 验证，
 包内的 Nominal 和 Turbo 各有 24 条冻结轨迹，逐 token 与自然 EOS 一致。
 另收录两档各 8 条逐块诊断记录，保留独立的仪器化调用参数。
 解包后可用包内工具离线复算，或把 `replay-tape.jsonl` 交给
-`replay_frozen.py --model 17-256` 在匹配设备和资产上复跑。
+`replay_frozen.py --model 17-256 --wav-manifest wav-sha256.json` 在匹配设备和资产上复跑。
+生成包时可重复指定 `--wav-dir`，将本地归档的 24 份 WAV 冻结为
+`wav-sha256.json`。复跑先核对设备上的 WAV 内容。该清单绑定本次
+归档的本地副本和日后的复跑输入。历史运行的设备 WAV 没有逐件摘要回执。
+冻结轨迹带 `limit_reason` 时，复跑会分别核对容量耗尽和生成上限。
 该包保留调用参数、模型与 SDK 身份、原始日志和冻结轨迹。
 参考音频、运行库与图包由复跑方提供，样本范围为 24 条边界语音。
 

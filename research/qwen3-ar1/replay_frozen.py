@@ -7,6 +7,9 @@ import shlex
 import subprocess
 
 
+LIMIT_REASONS = {"context_capacity", "max_new"}
+
+
 def run_shell(adb, words, timeout=60):
     command = shlex.join(words)
     result = subprocess.run([*adb, "shell", command], check=True, capture_output=True,
@@ -37,13 +40,28 @@ def parse_log(text):
             if int(index) != len(rows[-1]["tokens"]):
                 raise ValueError(f"Unexpected token index in {rows[-1]['wav']}")
             rows[-1]["tokens"].append(int(token))
-        elif rows and key == "stop":
-            rows[-1]["stop"] = data.split(",")[0]
+        elif rows and key in {"stop", "limit_reason"}:
+            if key in rows[-1]:
+                raise ValueError(f"Duplicate stop evidence in {rows[-1]['wav']}")
+            rows[-1][key] = data
         elif rows and key in {"profile", "graph_calls", "request_usage"}:
             rows[-1][key] = [float(x) for x in data.split(",")]
         elif rows and key.endswith("_ms"):
             rows[-1][key] = float(data)
+    for row in rows:
+        check_stop(row)
     return rows
+
+
+def check_stop(row):
+    stop, reason = row.get("stop"), row.get("limit_reason")
+    if stop not in {"eos", "limit"} or (reason is not None and (stop != "limit" or reason not in LIMIT_REASONS)):
+        raise ValueError(f"Invalid stop evidence in {row['wav']}")
+
+
+def same_trace(expected, observed):
+    return (expected["tokens"] == observed["tokens"] and expected["stop"] == observed["stop"]
+            and ("limit_reason" not in expected or expected["limit_reason"] == observed.get("limit_reason")))
 
 
 def read_tape(path, model, mode):
@@ -61,7 +79,11 @@ def read_tape(path, model, mode):
                 stop = part["stop"]
                 if isinstance(stop, list):
                     stop = stop[0]
-                rows.append(dict(wav=wav, tokens=part["tokens"], stop=stop))
+                row = dict(wav=wav, tokens=part["tokens"], stop=stop)
+                if "limit_reason" in part:
+                    row["limit_reason"] = part["limit_reason"]
+                check_stop(row)
+                rows.append(row)
     if not rows:
         raise ValueError("No matching WAV entries in the replay tape")
     return rows
@@ -75,6 +97,7 @@ def main():
     for option in ("runtime", "runner-dir", "bundle", "contexts", "wavs"):
         parser.add_argument("--" + option, required=True)
     parser.add_argument("--tape", type=Path, required=True)
+    parser.add_argument("--wav-manifest", type=Path, help="SHA-256 map of the frozen WAV files")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--limit", type=int)
     parser.add_argument("--batch", type=int, default=8)
@@ -84,6 +107,14 @@ def main():
         parser.error("batch must be 1 to 32 and limit must be positive")
     manifest = json.loads(Path(__file__).with_name("baseline-manifest.json").read_text(encoding="utf-8"))
     model = manifest["models"][args.model]
+    tape = read_tape(args.tape, args.model, args.mode)[:args.limit]
+    wav_hashes = None
+    if args.wav_manifest:
+        hashes = json.loads(args.wav_manifest.read_text(encoding="utf-8"))
+        names = sorted({row["wav"] for row in tape})
+        if any(not re.fullmatch(r"[a-f0-9]{64}", hashes.get(name, "")) for name in names):
+            raise ValueError("Missing or invalid checksum for a requested WAV")
+        wav_hashes = [(name, hashes[name]) for name in names]
     adb = ["adb", "-s", args.serial]
     device, _ = run_shell(adb, ["getprop", "ro.product.device"])
     soc, _ = run_shell(adb, ["getprop", "ro.soc.model"])
@@ -92,6 +123,9 @@ def main():
     version, _ = run_shell(adb, ["getprop", "ro.build.fingerprint"])
     if version.strip() != manifest["device"]["android_build_fingerprint"] and not args.skip_asset_verification:
         raise ValueError("Device build fingerprint differs from the frozen runtime")
+    if wav_hashes:
+        for offset in range(0, len(wav_hashes), 100):
+            verify_files(adb, args.wavs, dict(wav_hashes[offset:offset+100]))
     if not args.skip_asset_verification:
         verify_files(adb, args.runtime, manifest["runtime"])
         for section, directory in (("runner", args.runner_dir), ("bundle", args.bundle), ("contexts", args.contexts)):
@@ -110,7 +144,6 @@ def main():
     if args.mode == "turbo":
         settings.update(PV_RPC_CONTROL_US=profile["rpc_control_us"], PV_RPC_POLL_US=profile["rpc_poll_us"])
     runner = str(PurePosixPath(args.runner_dir) / next(iter(model["runner"])))
-    tape = read_tape(args.tape, args.model, args.mode)[:args.limit]
     exact = 0
     with args.output.open("x", encoding="utf-8") as output:
         for index in range(0, len(tape), args.batch):
@@ -124,7 +157,7 @@ def main():
             for ref, got in zip(expected, actual, strict=True):
                 if ref["wav"] != got["wav"] or "stop" not in got:
                     raise ValueError(f"Incomplete runner response: {got['wav']}")
-                same = (ref["tokens"], ref["stop"]) == (got["tokens"], got["stop"])
+                same = same_trace(ref, got)
                 exact += int(same)
                 output.write(json.dumps(dict(**got, expected=ref, exact=same, command=invocation)) + "\n")
             output.flush()

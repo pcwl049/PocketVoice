@@ -1,5 +1,6 @@
 """Verify and package the independent Qwen 1.7B/256 boundary baseline."""
 import argparse
+from hashlib import file_digest
 import json
 from pathlib import Path, PurePosixPath
 import shlex
@@ -84,6 +85,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--wav-dir", type=Path, action="append", default=[],
+                        help="locally archived WAV directory, repeat for additional sources")
     args = parser.parse_args()
     tools = Path(__file__).resolve().parent
     manifest = read(tools / "baseline-manifest.json")
@@ -96,6 +99,25 @@ def main():
     if (len(references) != 24 or any((ref["tokens"], ref["stop"]) != references[ref["wav"]]
                                     for ref in paired + profiled)):
         raise ValueError("Power profiles or profiled rows differ from the native baseline tape")
+    previous = args.archive / "wav-sha256.json"
+    hashes = read(previous) if previous.is_file() else None
+    if args.wav_dir:
+        local = {}
+        for name in sorted(references):
+            candidates = set()
+            for directory in args.wav_dir:
+                path = directory / name
+                if path.is_file():
+                    with path.open("rb") as wav:
+                        candidates.add(file_digest(wav, "sha256").hexdigest())
+            if len(candidates) != 1:
+                raise ValueError(f"Missing or conflicting local WAV: {name}")
+            local[name] = candidates.pop()
+        if hashes is not None and local != hashes:
+            raise ValueError("Local WAV bytes differ from the archived checksums")
+        hashes = local
+    if hashes is not None and set(hashes) != references.keys():
+        raise ValueError("WAV checksum inventory differs from the boundary tape")
     with ZipFile(args.output, "x", compression=ZIP_DEFLATED) as package:
         for name in ("baseline-manifest.json", "replay_frozen.py", Path(__file__).name):
             package.write(tools / name, f"tools/{name}")
@@ -106,6 +128,8 @@ def main():
             filtered = [line for line in original if json.loads(line)["model"] == MODEL]
             package.writestr(f"{family}/results.jsonl", "\n".join(filtered) + "\n")
         package.writestr("replay-tape.jsonl", "".join(json.dumps(row) + "\n" for row in paired))
+        if hashes is not None:
+            package.writestr("wav-sha256.json", json.dumps(hashes, indent=2) + "\n")
     print(f"{len(paired)} regular and {len(profiled)} instrumented 256-slot rows verified")
 
 
