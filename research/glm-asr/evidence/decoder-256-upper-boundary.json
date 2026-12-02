@@ -1,0 +1,60 @@
+{
+  "source": {
+    "dataset": "CAiRE/ASCEND",
+    "revision": "737e9800ae31be9932ba8464c80366559bd28424",
+    "records": [
+      {
+        "id": "00420",
+        "language": "zh",
+        "frames": 121763,
+        "sources": {
+          "ascend-00420-0.wav": "d78045f265598a28c2d13bfca031566ae8fdf35bb27b12e0be795ba762d6b092",
+          "ascend-00420-1.wav": "34e19cdcd0aa9fb47707e32f3b45e02ec80a1f1ec91e9c716c9ea588fc6b1ca7"
+        }
+      },
+      {
+        "id": "01055",
+        "language": "mixed",
+        "frames": 181440,
+        "sources": {
+          "ascend-01055-0.wav": "15412f753f23d18291222e20bc535b44923d1fa3f63e8f4868e3a81a8d47ecb1",
+          "ascend-01055-1.wav": "26cb382d6fa852c626cc0d23b775476c31d0e813c287300c3d950caa65b568a2"
+        }
+      }
+    ],
+    "gap_frames": 3997,
+    "total_frames": 307200,
+    "wav": "ascend-00420-01055-boundary.wav",
+    "sha256": "1975362b2e4a0c19ae6095bd7d951710530ca51e06bb4eb22b1916d75e2ba9fa"
+  },
+  "checkpoint": {
+    "revision": "d17ac1a44329454bbb989fe0c1a4ef88eb028689",
+    "sha256": "b8af83ccf6b34dfc7921cedcc46d4a6dc6aaffa661b8f71b44e3a2ff60a90a91",
+    "torch": "2.6.0+cpu",
+    "transformers": "5.20.2"
+  },
+  "inputs": {
+    "prompt.i32": "df6f25f2cc80174b8967af9c0dd57fe4e682e17a4adb2cab4dd1585d2329057e",
+    "input_features.f32": "5410589e8fbc6b147bb78766c19e6e6251cfa7b06b299bf4ec00982a46438802"
+  },
+  "slots": 256,
+  "prompt_tokens": 255,
+  "audio_tokens": 240,
+  "max_new_tokens": 4,
+  "bf16": {
+    "tokens": [
+      4264
+    ],
+    "stop": "capacity",
+    "transcription": "然后",
+    "elapsed_ms": 330215.129
+  },
+  "reference_pack_128_rejected": true,
+  "expected_decoder_steps": 255,
+  "expected_last_decoder_position": 254,
+  "android_profile_runners": {
+    "128": "9fdcf4bef4035b3ae4cfc1d09927d2c295fcee6c0f3d71eef10efd6bf5e61c3b",
+    "256": "1b66e76a892f5ba6fb9996c33438a4be4d8c1eec4fa0948cd6c3a41135fc6198"
+  },
+  "device_tested": false
+}

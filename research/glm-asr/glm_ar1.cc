@@ -240,6 +240,8 @@ int main(int argc, char** argv) try {
         std::array<float,width> state{};
         std::array<float,contextSlots+1> mask;
         size_t audioRow = 0;
+        size_t decoderSteps = 0;
+        size_t lastDecoderPosition = 0;
         auto step = [&](size_t pos) {
             mask.fill(-10000.f);
             std::fill_n(mask.begin(),pos,0.f);
@@ -250,6 +252,10 @@ int main(int argc, char** argv) try {
                 if (trace && pos == promptSize-1) {
                     writeValues(Path(trace)/("block-" + std::to_string(i) + ".f32"),state);
                 }
+            }
+            if (profile) {
+                ++decoderSteps;
+                lastDecoderPosition = pos;
             }
         };
         const auto promptStart = Clock::now();
@@ -273,7 +279,9 @@ int main(int argc, char** argv) try {
             if (profile) {
                 std::cout << "profile_first_token_ms," << firstTokenMs << '\n'
                           << "profile_request_ms," << requestMs << '\n'
-                          << "profile_decode_ms," << decodeMs << '\n';
+                          << "profile_decode_ms," << decodeMs << '\n'
+                          << "profile_decoder_steps," << decoderSteps << '\n'
+                          << "profile_last_decoder_position," << lastDecoderPosition << '\n';
                 struct rusage usage{};
                 if (getrusage(RUSAGE_SELF, &usage) == 0) {
                     const auto millis = [](const timeval& stamp) {

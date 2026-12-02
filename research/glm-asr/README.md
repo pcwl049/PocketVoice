@@ -120,6 +120,26 @@ Decoder 图。离线核对了 29 件运行资产、5 件 QAIRT 库和 5 件参�
 粤语留出到位置 131。深位置和设备端的精度、资源及耗时仍待验证。
 [256 槽清单](model-bundle-256-manifest.json) · [七块及整包回执](evidence/decoder-256-full-bundle.json)
 
+### 256 槽上限夹具
+
+用 `prepare_glm_boundary_wav.py <ASCEND 分段 WAV> <M0 证据包> <输出目录>`
+重组两条完整录音 `00420` 和 `01055`，中间插入 3,997 帧静音。
+共 307,200 帧、19.2 秒。合成夹具仅用于容量测试。从未用于 256 槽
+图校准，也不纳入 CER 汇总。原始分段和拼接后的文件均已冻结。
+
+用 `prepare_glm_ar1.py --bf16 --slots 256 --max-new-tokens 4` 和
+官方 checkpoint 生成参考。官方处理器给出 255 个 prompt token，
+其中 240 个为音频占位。Debian BF16 只生成 token 4264（“然后”）
+并以 `capacity` 停止。128 槽准备入口明确拒绝这份 prompt。
+
+设备运行同一份夹具时，先请求 4 个新 token，再请求 1 个。对于
+非 EOS 输出，应分别记录 `capacity` 和 `limit`，并对照两次
+首 token。EOS 优先于两类预算终止。启用 `PV_GLM_PROFILE=1`
+后，runner 另报 Decoder 实际步数和最后成功执行的位置。
+这份夹具的预期为 255 步、最后位置 254。两个容量规格的诊断
+runner 均通过 NDK 编译，设备结果尚待采集。
+[夹具来源、原版输出和 runner 指纹](evidence/decoder-256-upper-boundary.json)
+
 首块 AR2/4/8 使用实际官方权重，在 CPU 上与同权重逐行 AR1 对比 9 组。AR2 hidden/KV 最大绝对差 3.05e−5/2.86e−6，AR4/8 为 1.07e−4/1.10e−5。受遮挡的未来候选和无效历史槽被污染时，首行仍保持一致。进一步在 Debian 将 AR2 首块按完整 prompt 位置打包校准。46 个校准窗口和 6 个留出窗口通过浮点对照，QAIRT 生成 194,609,152 B 的 W8A16 v73 Context。
 
 onyx 上先用三组真实状态完成 AR2 与两次顺序 AR1 的首块对照。第一行使用相同逻辑 past，第二次 AR1 显式提交第一行的 AR1 K/V 后继续。首行 hidden 最大绝对差分别为 0.02297、0.06573、0.04570，第二行为 0.01861、0.02140、0.02444，全部 8 个新 K/V 张量也逐项记录。图包和对照位于 `build/glm-hpt/glm-ar2-linux/` 下各 `validation-*/device-comparison.json`。

@@ -32,14 +32,16 @@ def digest(path):
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
-def validate_tape(wav, mode, tokens, stop, prompt_tokens):
-    available = CONTEXT_SLOTS - prompt_tokens
-    budget = min(MAX_NEW_TOKENS, available)
+def validate_tape(wav, mode, tokens, stop, prompt_tokens, *, slots=CONTEXT_SLOTS, max_new_tokens=MAX_NEW_TOKENS):
+    if not 0 < prompt_tokens < slots or max_new_tokens < 1:
+        raise ValueError(f"Invalid {mode} prompt or generation budget: {wav}")
+    available = slots - prompt_tokens
+    budget = min(max_new_tokens, available)
     if not (0 < len(tokens) <= budget and all(type(token) is int and 0 <= token < VOCAB_SIZE for token in tokens)):
         raise ValueError(f"Invalid {mode} token count or vocabulary: {wav}")
     if EOS_IDS.intersection(tokens[:-1]):
         raise ValueError(f"Premature {mode} EOS: {wav}")
-    expected_stop = "capacity" if available < MAX_NEW_TOKENS else "limit"
+    expected_stop = "capacity" if available < max_new_tokens else "limit"
     if tokens[-1] in EOS_IDS:
         expected_stop = "eos"
     elif len(tokens) != budget:
