@@ -93,6 +93,7 @@ def generate(source):
         const auto nativeTailEnd=nativePrefix+nativeTailCount;
         const bool incrementalKv=std::getenv("PV_QWEN06_INCREMENTAL_KV")!=nullptr;
         const bool auditMirror=incrementalKv && std::getenv("PV_QWEN06_AUDIT_MIRROR")!=nullptr;
+        const bool profileStages=std::getenv("PV_QWEN06_PROFILE_STAGES")!=nullptr;
         size_t mirrorPosition=0;
         std::cout<<"hybrid_kv_sync_policy,"<<(incrementalKv?"incremental":"full")<<'\n';
         std::cout<<"hybrid_kv_policy,"<<(nativeTailCount==0 ? "batch-tail" :
@@ -122,10 +123,13 @@ def generate(source):
                 oracle[b].run(packed,cos,sin,mask,pos,rows,nullptr,0,false,nullptr,false);
             }
             const double tailMs=ms(roundStart)-nativeMs;''', r'''            KvCopyStats stats;
+            double mirrorMs=0;
             size_t auditedCodes=0;
             const size_t previous=incrementalKv?mirrorPosition:0;
             for(size_t b=nativePrefix;b<blocks.size();++b) {
+                const auto mirrorStart=profileStages?Clock::now():Clock::time_point{};
                 oracle[b].snapshotPrefixFrom(blocks[b],pos,stats,previous);
+                if (profileStages) mirrorMs+=ms(mirrorStart);
                 if (auditMirror) {
                     const auto incremental=oracle[b].saveRows(0,capacity);
                     KvCopyStats control;
@@ -143,12 +147,15 @@ def generate(source):
                      <<','<<auditedCodes<<'\n';''')
     start = source.index("            size_t accepted=0, corrected=0;")
     end = source.index("            if (mismatches) break;", start)
-    source = source[:start] + r'''            size_t accepted=0, corrected=0;
+    source = source[:start] + r'''            double headMs=0;
+            size_t accepted=0, corrected=0;
             bool rejection=false;
             for(size_t lane=0;lane<rows;++lane) {
                 Row state{};
                 std::copy_n(packed.data()+lane*modelWidth,modelWidth,state.begin());
+                const auto headStart=profileStages?Clock::now():Clock::time_point{};
                 const auto next=selectHeadRow(oracleHead,state,embeddings,norm,rerank,lane,oracleWidth);
+                if (profileStages) headMs+=ms(headStart);
                 if (next<0) throw std::runtime_error("Missing verifier target");
                 std::cout<<"hybrid_candidate,"<<total+lane<<','<<proposed[lane]<<','<<next<<','<<gold[total+lane]<<'\n';
                 targetDrifts+=next!=gold[total+lane];
@@ -165,6 +172,7 @@ def generate(source):
             if (accepted<rows) for (size_t b=0;b<nativePrefix;++b) {
                 blocks[b].restoreSuffix(pos,rows,accepted,backup[b]);
             }
+            const auto replayStart=profileStages?Clock::now():Clock::time_point{};
             if (nativeTailCount) {
                 for (size_t lane=0;lane<accepted;++lane) {
                     const auto slot=pos+lane;
@@ -178,6 +186,7 @@ def generate(source):
                     }
                 }
             }
+            const double replayMs=profileStages?ms(replayStart):0;
             if (accepted) {
                 for (size_t b=nativeTailEnd;b<blocks.size();++b) oracle[b].commitTo(blocks[b],pos,accepted);
             }
@@ -198,6 +207,8 @@ def generate(source):
             total += accepted+corrected;
             std::cout<<"hybrid_round,"<<pos<<','<<rows<<','<<accepted<<','<<nativeMs<<','
                      <<tailMs<<','<<ms(roundStart)<<','<<corrected<<'\n';
+            if (profileStages)
+                std::cout<<"hybrid_profile,"<<pos<<','<<mirrorMs<<','<<headMs<<','<<replayMs<<'\n';
 ''' + source[end:]
     source = replace_once(source, r'''                 <<ms(hybridStart)<<','<<rejected<<'\n';''',
                           r'''                 <<ms(hybridStart)<<','<<rejected<<','<<targetDrifts<<','<<injected<<'\n';''')

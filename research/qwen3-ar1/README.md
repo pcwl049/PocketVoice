@@ -171,6 +171,33 @@ AR4 原始图中有 32/56 个历史 KV 输入编码与 AR1 不同。编码覆盖
 
 七条无注入请求的 81 个窗口中，每臂同步 U16 元素由 312,729,600 降到 25,239,552，减少 91.93%。包括注入在内，共 120 个窗口的增量缓冲与全量重建逐码一致。无审计的解码合计从 13.27 秒降至 12.75 秒，同轮原生步骤为 12.53 秒，仍慢 1.72%。计时采用冻结候选，真实 Draft 与热整句另行验证。开关为 `PV_QWEN06_INCREMENTAL_KV=1`，加 `PV_QWEN06_AUDIT_MIRROR=1` 执行逐码审计。证据在 `build/m2-oracle-matrix/short-06-256/hybrid-ar2/incremental/`。
 
+#### AR2 两块原生重算的分段计时
+
+同一 0.6B/256 runner 在 onyx 跑七条冻结录音。每个功耗档均完整匹配
+165/165 token、六条 EOS 和一条容量停止。汇总 81 个窗口，单位为秒。
+
+| 档位 | 前四块及准备 | KV 镜像 | AR2 尾图及管理 | Head | 两块 AR1 重算 | 其余 | AR2 解码 | 同运行 AR1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Nominal | 6.449 | 0.078 | 2.399 | 0.071 | 3.068 | 0.468 | 12.535 | 12.309 |
+| Turbo，解码期轮询 | 5.114 | 0.031 | 1.869 | 0.128 | 2.454 | 0.312 | 9.925 | 9.898 |
+
+Nominal 下的差距是 226 ms，增量镜像与 Head 合计只有 148 ms。
+若其他阶段耗时相同，两块原生重算需要快 7.4% 才能与 AR1 持平。
+Turbo 下只差 27 ms，七条中三条更快，单轮结果不足以证明稳定收益。
+两个档位都使用冻结候选，时长仅含首 token 后的解码。系统热状态保持 0，
+电池温度分别为 35.7→35.8 °C 和 36.1→36.3 °C。Turbo 每条的两段解码
+均实测 9999 µs 轮询启动后归零，RPC 配置回执均成功。
+
+生成 probe 后用归档的 18 秒 `wave_prompt_power06.hpp` 优先于仓库同名
+头文件进行编译。使用 `PV_QWEN06_INCREMENTAL_KV=1`、
+`PV_QWEN06_CANONICAL_TAIL_COUNT=2`、`PV_QWEN06_PROFILE_STAGES=1`。
+Turbo 再设 `QWEN_HTP_PERFORMANCE=turbo`、`PV_RPC_CONTROL_US=100`、
+`PV_RPC_POLL_US=9999` 和 `PV_AR1_DECODE_POLL_ONLY=1`。
+`hybrid_profile` 依次记录槽位、KV 镜像、Head、原生重算毫秒数。
+`hybrid_round` 的尾阶段减去镜像为 AR2 尾图及管理，其余为单窗总计扣除
+已列阶段后的余量。原始回执见
+`build/m2-oracle-matrix/short-06-256/hybrid-ar2/profile{,-turbo}/summary.json`。
+
 ### AR4 Decoder 与 Head 交叉对拍
 
 沿用 0.6B / 128 槽的 90 条归档音频，按相同 token 位置比较 1,168 行隐藏状态。AR1 Decoder 的输出交给四行 Head 后全部匹配。AR4 Decoder 的输出分别交给原 AR1 Head 与四行 Head，两种 Head 得到的 token 逐项相同，并复现了原始 AR4 的全部 25 个差异。整套编码覆盖版同样复现 69 个差异。这两组对照将本批样本的差异定位到 Decoder / KV 路径。
