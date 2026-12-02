@@ -33,7 +33,7 @@ def replay(target, draft, budget, repeat):
     return windows
 
 
-def evaluate(path):
+def evaluate(path, repeated):
     log = path.read_text(encoding="utf-8")
     match = re.search(r"/fixture-[^ ]+ (\d+) (\d+) [^ ]+\.tape 4 ", log)
     if match is None:
@@ -66,11 +66,16 @@ def evaluate(path):
             ids, = rows("ctc_ids")
             draft = list(map(int, ids))
             first = replay(tokens, draft, budget, False)
-            if first != [list(map(int, values)) for values in rows("live_window")]:
-                raise ValueError("Single-window replay differs from the measured verifier")
+            reuse = replay(tokens, draft, budget, True)
+            expected = reuse if repeated else first
+            if expected != [list(map(int, values)) for values in rows("live_window")]:
+                raise ValueError("Replay differs from the measured verifier")
+            if (len(expected), sum(w[1] for w in expected), sum(w[2] for w in expected),
+                    sum(w[3] != -1 for w in expected)) != tuple(map(int, (trials, proposals, accepted, rejects))):
+                raise ValueError("Window totals differ from the device summary")
             data["ctc_ms"] = ctc + tokenize
             data["first_window"] = first
-            data["repeated_windows_offline"] = replay(tokens, draft, budget, True)
+            data["repeated_windows_offline"] = reuse
         arms.append(data)
     pairs = []
     for first, second in (arms[:2], arms[2:]):
@@ -80,6 +85,8 @@ def evaluate(path):
         decode_delta = b["decode_ms"] - a["decode_ms"]
         delta = b["warm_ms"] - a["warm_ms"]
         pairs.append(dict(order=first["mode"]+second["mode"], warm_delta_ms=delta,
+                          warm_delta_pct=100*delta/a["warm_ms"],
+                          decode_delta_pct=100*decode_delta/a["decode_ms"],
                           decode_delta_ms=decode_delta, other_delta_ms=delta-decode_delta,
                           decode_contribution_pct_of_a=100*decode_delta/a["warm_ms"],
                           a_decode_fraction=a["decode_ms"]/a["warm_ms"]))
@@ -90,12 +97,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--repeated", action="store_true", help="audit measured repeated-window logs")
     args = parser.parse_args()
-    cases = {p.stem: evaluate(p) for p in sorted(args.archive.glob("*.log"))}
+    cases = {p.stem: evaluate(p, args.repeated) for p in sorted(args.archive.glob("*.log"))}
     if len(cases) != 3:
         raise ValueError("Expected all three paired recordings")
     pairs = [row for case in cases.values() for row in case["pairs"]]
-    result = dict(cases=cases, median_decode_contribution_pct_of_a=statistics.median(
+    warm_delta = [row["warm_delta_pct"] for row in pairs]
+    result = dict(cases=cases, measured_windows="repeated" if args.repeated else "first",
+                  median_paired_warm_delta_pct=statistics.median(warm_delta),
+                  median_paired_decode_delta_pct=statistics.median(row["decode_delta_pct"] for row in pairs),
+                  pairs_meeting_ten_percent=sum(delta <= -10 for delta in warm_delta),
+                  median_decode_contribution_pct_of_a=statistics.median(
         row["decode_contribution_pct_of_a"] for row in pairs))
     args.output.write_text(json.dumps(result, indent=2)+"\n", encoding="utf-8")
     for name, case in cases.items():

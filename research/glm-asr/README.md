@@ -123,6 +123,30 @@ CTC token 均一致。每条录音只计一次，普通话为 15/19（五窗）�
 多窗 runner 由 `generate_glm_repeated_ctc.py <归档 live-ctc.cc> <输出.cc>`
 生成，保持原来的校验、纠错、提交、计时与现场 tokenizer。
 
+**真机多窗对照。** onyx 使用同一 AR1/AR4 共享图包、SenseVoice INT8
+CPU 与设备端 tokenizer。三条录音各运行 ABBA 或 BAAB，A 为 AR1，
+B 为现场多窗 CTC。两臂各 116/116 token、四个 EOS 和两个容量停止
+与冻结轨迹一致。六个草稿均在 prefill 后就绪，18 个验证窗接受
+40/70 个候选，纠正 12 次；所有提案、接受长度及纠正 ID 均与离线
+重放一致。
+
+| 录音（各两对） | 每次接受/提案 | 配对解码耗时变化 | 配对整句热图耗时变化 |
+| --- | ---: | ---: | ---: |
+| 普通话 | 15/19 | −40.81%、−45.71% | −4.20%、−6.91% |
+| 英文耳语 | 3/12 | −2.75%、−4.86% | −1.53%、+4.22% |
+| 粤语容量样本 | 2/4 | +9.80%、+10.39% | +5.36%、+1.09% |
+
+六对的解码耗时变化中位数为 −3.81%，整句热图路径为 −0.22%，
+0/6 对达到 10% 改善。按模式汇总六次运行，热图 P50/P95 为
+16.01/20.08 → 15.12/20.50 秒。该计时包含音频、prefill、解码
+与等待草稿线程返回，不含模型冷加载或 APK 传输。该样本支持在高命中
+录音上复用后续候选，尚不支持默认开启或按语言自动选策略。
+
+实测入口为 `$EXPERIMENT_SCRIPTS/pocketvoice-glm-live-ctc-repeated-device.py`
+配 `--ctc --shared-matrix`，对实机日志运行
+`audit_glm_ctc_windows.py <目录> <输出.json> --repeated`。原始日志、
+轨迹及配对复核见 `build/glm-live-ctc/repeated-windows/phone-20261202-170849/`。
+
 ### ASCEND 分层原生 AR1 筛查
 
 从相同修订的 ASCEND test 另选 18 条未分片录音，按普通话、英语、混说各 6 条，三个时长区间各取 2 条。排除了原 GLM ASCEND 三条及其衰减变体的原音。每条保留原始 WAV 摘要、人工转写、语种和时长；使用同一冻结官方 processor 生成 128 槽输入。选择脚本为 `pocketvoice-glm-ascend-stratify.py`。
