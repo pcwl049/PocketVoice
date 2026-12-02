@@ -74,6 +74,15 @@ Debian 从冻结 W8 DLC 重编控制图，另用同一 DLC 仅加倍 tile 8 的�
 
 离线审计从全部 165 批原始日志核对 WAV、token 和停因，用冻结 tokenizer 重解码 1,410 段，再以独立计分入口复算全量和分层结果。记录见 `ascend-htp-06-head-cover-formal/{run,progress,paired-audit}.json`。严格验证器的参照仍为冻结原版 AR1 token 和 EOS。
 
+用 `python -B research/qwen3-ar1/audit_covered_head_timings.py <M0 ZIP>`
+从归档复算同一批 ASCEND 输入的两轮耗时。全量热请求 P50/P95 为原版
+572.20/1,119.39 ms、覆盖版 550.06/1,073.82 ms。首 token P50/P95
+为 123.21/220.24 ms 和 121.76/219.44 ms。相同 token 数的 1,379 段中，
+热请求 P50/P95 为 565.76/1,117.01 ms 和 544.86/1,075.82 ms。
+全量 RTF P95 从 0.857 降到 0.849，P99 从 1.151 升到 1.188。
+两轮均用 Nominal，分开运行。全量热请求 P50 的历史差值为 3.87%，
+低于路线的 10% 性能初筛目标，Head 的性能收益仍需同轮配对确认。
+
 `00361` 的 BF16 首段在相同的 64-token 预算中重复生成 `358,11`（“ I,”），HTP 首段正常结束，第二段两端逐 token 相同。该录音共 30 个参考计分单位，BF16 和 HTP 分别有 29 和 3 处编辑。全量 1.7B 的 HTP−BF16 为 −0.215 个百分点，由此保留上段双 EOS 子集作为敏感性对照。
 
 复现实验的本地记录包括 `ascend-test/manifest.json`、逐条 token 与阶段日志、`ascend-paired-summary.json`、`reproduction-summary.json` 和 `phone-asset-sha256.json`。全量精度结果采用相同分段协议，可据此比较 HTP 和 BF16。
