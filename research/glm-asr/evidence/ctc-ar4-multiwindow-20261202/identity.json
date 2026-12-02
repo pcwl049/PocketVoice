@@ -1,0 +1,9 @@
+{
+  "bundle_manifest_sha256": "60301cded1153f46a6e033580e54ffe1a88e0d41ab7554b576c258e904f1909c",
+  "runner_sha256": "524cf861b87e827b45124d4c5befa9fd2ac85a0cfb8517c65a505c121100527b",
+  "layout": "shared",
+  "draft": "ctc",
+  "sdk": "2.52.1.261105",
+  "soc": "SM8735",
+  "htp": "v73"
+}

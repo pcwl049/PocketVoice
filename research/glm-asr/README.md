@@ -147,6 +147,16 @@ B 为现场多窗 CTC。两臂各 116/116 token、四个 EOS 和两个容量停�
 `audit_glm_ctc_windows.py <目录> <输出.json> --repeated`。原始日志、
 轨迹及配对复核见 `build/glm-live-ctc/repeated-windows/phone-20261202-170849/`。
 
+Git 中保存了三条录音的冻结 AR1 token、12 次运行的输出 token、草稿
+ID、各窗接受/纠正记录和分段计时。CSV 首行 `fixture_budget` 的三个数
+来自运行命令的 prompt 长度、生成上限和验证宽度。其余测量行直接
+取自真机日志。两种输入复算得到相同的配对报告。复核命令：
+
+```sh
+python research/glm-asr/audit_glm_ctc_windows.py research/glm-asr/evidence/ctc-ar4-multiwindow-20261202 paired-audit.json --repeated
+```
+
+
 ### ASCEND 分层原生 AR1 筛查
 
 从相同修订的 ASCEND test 另选 18 条未分片录音，按普通话、英语、混说各 6 条，三个时长区间各取 2 条。排除了原 GLM ASCEND 三条及其衰减变体的原音。每条保留原始 WAV 摘要、人工转写、语种和时长；使用同一冻结官方 processor 生成 128 槽输入。选择脚本为 `pocketvoice-glm-ascend-stratify.py`。

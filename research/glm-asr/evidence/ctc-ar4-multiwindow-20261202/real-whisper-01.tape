@@ -1,0 +1,13 @@
+token,0,4661
+token,1,2255
+token,2,2376
+token,3,2968
+token,4,18662
+token,5,32554
+token,6,332
+token,7,18662
+token,8,1243
+token,9,1894
+token,10,46
+token,11,59253
+stop,eos

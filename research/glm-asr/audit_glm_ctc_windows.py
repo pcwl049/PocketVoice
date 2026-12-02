@@ -35,7 +35,10 @@ def replay(target, draft, budget, repeat):
 
 def evaluate(path, repeated):
     log = path.read_text(encoding="utf-8")
-    match = re.search(r"/fixture-[^ ]+ (\d+) (\d+) [^ ]+\.tape 4 ", log)
+    if path.suffix == ".csv":
+        match = re.fullmatch(r"fixture_budget,(\d+),(\d+),4", log.splitlines()[0])
+    else:
+        match = re.search(r"/fixture-[^ ]+ (\d+) (\d+) [^ ]+\.tape 4 ", log)
     if match is None:
         raise ValueError(f"Missing AR4 fixture and budget in {path}")
     prompt, maximum = map(int, match.groups())
@@ -43,6 +46,8 @@ def evaluate(path, repeated):
     raw = list(csv.reader(log.splitlines()))
     tape = list(csv.reader(path.with_suffix(".tape").read_text().splitlines()))
     tokens = [int(row[2]) for row in tape if row[0] == "token"]
+    if tape[:-1] != [["token", str(i), str(t)] for i, t in enumerate(tokens)] or tape[-1][0] != "stop":
+        raise ValueError(f"Unexpected frozen token positions in {path.stem}")
     stop = tape[-1][1]
     if not tokens or len(tokens) > budget or (stop == "eos") != (tokens[-1] in (59246, 59253, 59255)):
         raise ValueError(f"Invalid frozen stop or token count for {path.stem}")
@@ -58,7 +63,8 @@ def evaluate(path, repeated):
             raise ValueError("Published tokens differ from the independent tape")
         timing, = rows("ctc_timing")
         audio, prefill, generation, complete, ready, ctc, tokenize = map(float, timing)
-        data = dict(mode=mode, audio_ms=audio, prefill_ms=prefill, decode_ms=float(decode),
+        data = dict(mode=mode, tokens=int(count), stop=reason, proposed=int(proposals),
+                    accepted=int(accepted), corrections=int(rejects), audio_ms=audio, prefill_ms=prefill, decode_ms=float(decode),
                     warm_ms=complete, join_ms=complete-generation, ready=bool(ready))
         if mode == "B":
             if not ready:
@@ -99,7 +105,8 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--repeated", action="store_true", help="audit measured repeated-window logs")
     args = parser.parse_args()
-    cases = {p.stem: evaluate(p, args.repeated) for p in sorted(args.archive.glob("*.log"))}
+    files = sorted(args.archive.glob("*.log")) or sorted(args.archive.glob("*.csv"))
+    cases = {p.stem: evaluate(p, args.repeated) for p in files}
     if len(cases) != 3:
         raise ValueError("Expected all three paired recordings")
     pairs = [row for case in cases.values() for row in case["pairs"]]
@@ -110,6 +117,16 @@ def main():
                   pairs_meeting_ten_percent=sum(delta <= -10 for delta in warm_delta),
                   median_decode_contribution_pct_of_a=statistics.median(
         row["decode_contribution_pct_of_a"] for row in pairs))
+    result["modes"] = {}
+    for mode in ("A", "B"):
+        arms = [a for case in cases.values() for a in case["arms"] if a["mode"] == mode]
+        warm = [a["warm_ms"] for a in arms]
+        result["modes"][mode] = dict(
+            arms=len(arms), tokens=sum(a["tokens"] for a in arms),
+            eos=sum(a["stop"] == "eos" for a in arms), capacity=sum(a["stop"] == "capacity" for a in arms),
+            proposed=sum(a["proposed"] for a in arms), accepted=sum(a["accepted"] for a in arms),
+            corrections=sum(a["corrections"] for a in arms), warm_p50_ms=statistics.median(warm),
+            warm_p95_ms=statistics.quantiles(warm, n=100, method="inclusive")[94])
     args.output.write_text(json.dumps(result, indent=2)+"\n", encoding="utf-8")
     for name, case in cases.items():
         b = next(row for row in case["arms"] if row["mode"]=="B")
