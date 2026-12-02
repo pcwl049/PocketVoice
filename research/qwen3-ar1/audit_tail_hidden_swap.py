@@ -9,7 +9,7 @@ import numpy as np
 from compare_tail_window import compare
 
 
-def audit(captures, bundle, manifest):
+def audit(captures, bundle, manifest, single_row=False):
     expected = json.loads(manifest.read_text(encoding="utf-8"))["models"]["17-256"]["bundle"]
     for name in ("embedding.fp16", "norm.raw"):
         with (bundle / name).open("rb") as stream:
@@ -29,7 +29,8 @@ def audit(captures, bundle, manifest):
         index, wrong, _, correct = data["false_accept"]
         cases[case] = (graph, index - graph["index"], correct, wrong, path.with_name(data["file"]).read_bytes())
 
-    folder = captures / "hidden-swap"
+    swap = "native-history" if single_row else "native-hidden"
+    folder = captures / ("native-history" if single_row else "hidden-swap")
     output = (folder / "output.bin").read_bytes()
     seen = {}
     scores = {}
@@ -38,7 +39,7 @@ def audit(captures, bundle, manifest):
         if not line.startswith("replay,"):
             continue
         _, label, name, start, length, scale, bias, *dims = line.split(",")
-        role = "stock" if label.endswith("-stock") else "native-hidden"
+        role = "stock" if label.endswith("-stock") else swap
         case = label.removesuffix("-" + role)
         if case not in cases:
             raise ValueError(f"Unexpected replay arm: {label}")
@@ -61,12 +62,14 @@ def audit(captures, bundle, manifest):
             if buf != capture[offset:offset+size]:
                 raise ValueError(f"Stock replay output differs at {label}/{name}")
         if name == "hidden_out":
+            if single_row and role == swap:
+                lane = 0
             x = (np.frombuffer(buf, "<u2").reshape(graph["width"], 2048)[lane].astype(np.float64)
                  + port["quant_offset"]) * port["scale"]
             pair = weights[[correct, wrong]].astype(np.float64) @ (x * norm / np.sqrt(np.mean(x*x) + 1e-6))
             scores.setdefault(case, {})[role] = float(pair[0] - pair[1])
     if end != len(output) or any(len(seen.get((name, role), [])) != 9 for name in cases
-                                 for role in ("stock", "native-hidden")):
+                                 for role in ("stock", swap)):
         raise ValueError("Incomplete block-six replay output")
     return {name: dict(correct=correct, wrong=wrong, stock_verified_ports=seen[name, "stock"],
                        correct_minus_wrong=scores[name])
@@ -77,5 +80,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("captures", "bundle", "manifest"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--single-row", action="store_true", help="Check the AR4 lane-zero replay with native history")
     args = parser.parse_args()
-    print(json.dumps(audit(args.captures, args.bundle, args.manifest), indent=2))
+    print(json.dumps(audit(args.captures, args.bundle, args.manifest, args.single_row), indent=2))
