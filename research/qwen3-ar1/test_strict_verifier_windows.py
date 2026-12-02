@@ -1,6 +1,30 @@
 import unittest
+from unittest.mock import Mock
 
-from audit_strict_verifier import check_windows
+from audit_strict_verifier import check_reference, check_windows
+
+
+class StrictStopTest(unittest.TestCase):
+    def check(self, tape_stop, reason, prompt=254, last=9):
+        tape = Mock()
+        tape.read_text.return_value = f"{tape_stop}\n8 {last}\n"
+        fields = {"prompt_rows": [[prompt]], "token": [[0, 8, 0], [1, last, 0]],
+                  "stop": [["eos" if last == 151645 else "limit"]]}
+        if reason:
+            fields["limit_reason"] = [[reason]]
+        return check_reference(fields, tape, 256)[0]
+
+    def test_full_context_can_end_at_requested_limit(self):
+        self.assertEqual(self.check("LIMIT", "max_new"), "LIMIT")
+        self.assertEqual(self.check("LIMIT", "context_capacity"), "CAPACITY")
+        self.assertEqual(self.check("EOS", None, last=151645), "EOS")
+
+    def test_conflicting_or_missing_budget_evidence(self):
+        for stop, reason, prompt in [("CAPACITY", "max_new", 254),
+                                     ("LIMIT", "context_capacity", 253),
+                                     ("LIMIT", None, 254)]:
+            with self.subTest(stop=stop, reason=reason, prompt=prompt), self.assertRaises(ValueError):
+                self.check(stop, reason, prompt)
 
 
 class StrictWindowTest(unittest.TestCase):

@@ -24,7 +24,7 @@ def read_log(path):
 
 
 def only(fields, key):
-    require(len(fields[key]) == 1, f"Expected one {key} record")
+    require(len(fields.get(key, [])) == 1, f"Expected one {key} record")
     return fields[key][0]
 
 
@@ -40,14 +40,19 @@ def check_reference(fields, tape, slots):
     require(native_tokens == list(enumerate(tokens)), "Independent AR1 token trace differs from frozen tape")
     prompt, = map(int, only(fields, "prompt_rows"))
     native_stop, = only(fields, "stop")
-    if stop == "LIMIT" and prompt + len(tokens) == slots:
-        # The frozen native runner reports full context as a limit as well.
-        stop = "CAPACITY"
     if stop == "EOS":
         require(native_stop == "eos" and tokens[-1] in EOS_IDS, "Independent AR1 EOS mismatch")
+        require(not fields.get("limit_reason"), "Unexpected budget reason for EOS")
     else:
         require(native_stop == "limit" and tokens[-1] not in EOS_IDS, "Independent AR1 budget stop mismatch")
-        require((prompt + len(tokens) == slots) == (stop == "CAPACITY"), "Context capacity mismatch")
+        reason, = only(fields, "limit_reason")
+        require(reason in ("max_new", "context_capacity"), "Invalid native limit reason")
+        if reason == "context_capacity":
+            require(prompt + len(tokens) == slots, "Context capacity mismatch")
+            # A frozen LIMIT tape covers either native budget reason.
+            stop = "CAPACITY"
+        else:
+            require(stop == "LIMIT", "Capacity tape conflicts with native request limit")
     require(prompt + len(tokens) <= slots, "Frozen tape would exceed the context")
     require(not (set(tokens[:-1]) & EOS_IDS), "Premature EOS in the frozen tape")
     return stop, tokens, prompt
