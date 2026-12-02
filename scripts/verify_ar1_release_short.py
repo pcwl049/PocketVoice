@@ -71,13 +71,13 @@ def wait(read, predicate, error, timeout=40):
         time.sleep(0.25)
 
 
-def fixture(path):
+def fixture(path, min_frames=8000, max_frames=128000):
     with wave.open(str(path), "rb") as f:
         n = f.getnframes()
         if (f.getframerate(), f.getnchannels(), f.getsampwidth()) != (RATE, 1, 2):
             raise ValueError("Fixture must be 16 kHz mono PCM16")
-        if not 8000 <= n <= 128000:
-            raise ValueError("Fixture must be 0.5–8 seconds")
+        if not min_frames <= n <= max_frames:
+            raise ValueError(f"Fixture must contain {min_frames}–{max_frames} frames")
         raw = f.readframes(n)
     if len(raw) != n * 2 or not any(raw):
         raise ValueError("Fixture is truncated or silent")
@@ -183,13 +183,22 @@ class Probe:
             send(sock, pcm, segment)
             self.receipts.append({"case": case, **text(sock, segment)})
 
-    def reject(self, pcm, segment, good_pcm, case, expected):
+    def reject(self, pcm, segment, good_pcm, case, expected, completed_heads=None):
         n = len(pcm) // 4
         baseline = self.log()
         callback = re.compile(rf"Audio cb: .*?, {n} samples, segment={segment}\b")
         def accept(log):
             match = callback.search(log)
-            return match and all(re.search(p, log[match.end():]) for p in expected)
+            if not match:
+                return False
+            tail = log[match.end():].split("Audio cb:", 1)[0]
+            if not all(re.search(p, tail) for p in expected):
+                return False
+            if completed_heads is not None:
+                heads = re.findall(r"AR1 trace: (first|decode) head complete", tail)
+                if heads != ["first"] + ["decode"] * (completed_heads - 1):
+                    raise RuntimeError(f"{case}: expected {completed_heads} completed Head calls, got {heads}")
+            return True
         with self.connect() as sock:
             send(sock, pcm, segment)
             wait(self.after(baseline), accept, f"{case}: no fresh correlated rejection")
@@ -197,8 +206,11 @@ class Probe:
             # unwanted frame will fail the next strict response/segment check.
             send(sock, good_pcm, segment + 1)
             result = text(sock, segment + 1)
-        self.receipts.append({"case": case, "rejected_segment": segment, "samples": n,
-                              "log_patterns": expected, "recovery": result})
+        receipt = {"case": case, "rejected_segment": segment, "samples": n,
+                   "log_patterns": expected, "recovery": result}
+        if completed_heads is not None:
+            receipt["completed_heads"] = completed_heads
+        self.receipts.append(receipt)
 
     def cancel_active(self, pcm):
         samples = 7 * RATE
@@ -289,7 +301,7 @@ class Probe:
                               "text_emitted": False, "same_connection_recovery": recovery})
         return True
 
-    def run(self, initial, second, pcm, visible, cancel, injected_rpc, wire_cancel):
+    def run(self, initial, second, pcm, visible, cancel, injected_rpc, wire_cancel, capacity_pcm=None):
         if adb("shell", "getprop ro.product.device; getprop ro.soc.model").split() != ["onyx", "SM8735"]:
             raise RuntimeError("Unexpected device identity")
         if not adb("shell", "pm path " + PACKAGE).startswith("package:"):
@@ -342,6 +354,12 @@ class Probe:
             # START while running ignores a new modelDir; STOP/START is required.
             self.start(second)
             self.good(pcm, 401, "after-model-switch")
+            if capacity_pcm is not None:
+                self.reject(capacity_pcm, 411, pcm, "context-capacity",
+                            ["Decode: AR1 token budget exhausted before EOS",
+                             r"Recognize failed in \d+ ms: backend failure"], completed_heads=4)
+                if self.receipts[-1]["recovery"]["text"] != self.receipts[-2]["text"]:
+                    raise RuntimeError("Capacity recovery text differs from the 1.7B baseline")
             self.stop()
         finally:
             try:
@@ -360,6 +378,7 @@ def main():
     p.add_argument("--initial", default="ar1-06")
     p.add_argument("--switch-to", help="Distinct staged AR1 bundle basename, required with --run")
     p.add_argument("--fixture", type=Path, default=FIXTURE)
+    p.add_argument("--capacity-fixture", type=Path, help="Frozen 8.4 s PCM fixture that uses 124 slots on ar1-17")
     p.add_argument("--visible", action="store_true", help="keep the isolated Activity visible during testing")
     p.add_argument("--cancel", action="store_true", help="test STOP during active AR1 inference")
     p.add_argument("--wire-cancel", action="store_true", help="test wire CANCEL during active AR1 inference")
@@ -370,6 +389,8 @@ def main():
             p.error("Bundle names must be simple basenames under the validation APK files directory")
     if a.initial == a.switch_to or (a.run and not a.switch_to):
         p.error("--switch-to must name a different staged bundle")
+    if a.capacity_fixture and a.switch_to != "ar1-17":
+        p.error("--capacity-fixture requires the staged ar1-17 model")
     initial, second = BASE + a.initial, BASE + a.switch_to if a.switch_to else None
     if not a.run:
         cases = ["baseline", "empty + recovery", "25 s long + recovery"]
@@ -378,7 +399,11 @@ def main():
         if a.wire_cancel:
             cases.append("in-flight wire CANCEL + same connection recovery")
         cases.append("in-flight cancel + STOP" if a.cancel else "STOP receipts")
-        cases.extend(("new path/backend + text", "final STOP"))
+        cases.append("new path/backend + text")
+        if a.capacity_fixture:
+            fixture(a.capacity_fixture, 134400, 134400)
+            cases.append("1.7B four-token capacity limit + same connection recovery")
+        cases.append("final STOP")
         print(json.dumps({"dry_run": True, "device": a.device, "package": PACKAGE,
                           "initial": initial, "switch_to": second, "fixture": str(a.fixture),
                           "cases": cases}, indent=2))
@@ -386,7 +411,9 @@ def main():
     os.environ["ANDROID_SERIAL"] = a.device
     probe = Probe()
     try:
-        probe.run(initial, second, fixture(a.fixture), a.visible, a.cancel, a.injected_rpc, a.wire_cancel)
+        capacity_pcm = fixture(a.capacity_fixture, 134400, 134400) if a.capacity_fixture else None
+        probe.run(initial, second, fixture(a.fixture), a.visible, a.cancel, a.injected_rpc, a.wire_cancel,
+                  capacity_pcm)
     except (RuntimeError, OSError, ValueError, EOFError, wave.Error, subprocess.SubprocessError) as exc:
         print(json.dumps({"pass": False, "error": str(exc), "receipts": probe.receipts}, indent=2))
         return 1
