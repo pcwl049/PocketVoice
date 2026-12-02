@@ -1,0 +1,385 @@
+[
+  {
+    "wav": "ascend-00002-0.wav",
+    "post_first_strict_ms": 1578.279,
+    "baseline_post_first_ms": 1033.8158,
+    "rounds": [
+      {
+        "anchor": 0,
+        "committed": 4,
+        "accepted": 4,
+        "round_ms": 562.904,
+        "native_check_ms": 356.967,
+        "baseline_ms": 367.4442,
+        "admissions": [
+          [
+            1,
+            6364,
+            6364,
+            6364
+          ],
+          [
+            2,
+            151704,
+            151704,
+            151704
+          ],
+          [
+            3,
+            3838,
+            3838,
+            3838
+          ],
+          [
+            4,
+            594,
+            594,
+            594
+          ]
+        ]
+      },
+      {
+        "anchor": 4,
+        "committed": 4,
+        "accepted": 4,
+        "round_ms": 536.532,
+        "native_check_ms": 350.48,
+        "baseline_ms": 375.7864,
+        "admissions": [
+          [
+            5,
+            697,
+            697,
+            697
+          ],
+          [
+            6,
+            3598,
+            3598,
+            3598
+          ],
+          [
+            7,
+            323,
+            323,
+            323
+          ],
+          [
+            8,
+            697,
+            697,
+            697
+          ]
+        ]
+      },
+      {
+        "anchor": 8,
+        "committed": 3,
+        "accepted": 3,
+        "round_ms": 478.843,
+        "native_check_ms": 278.387,
+        "baseline_ms": 290.5852,
+        "admissions": [
+          [
+            9,
+            63305,
+            63305,
+            63305
+          ],
+          [
+            10,
+            30,
+            30,
+            30
+          ],
+          [
+            11,
+            151645,
+            151645,
+            151645
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "wav": "ascend-00004-0.wav",
+    "post_first_strict_ms": 1140.2240000000002,
+    "baseline_post_first_ms": 829.8548000000001,
+    "rounds": [
+      {
+        "anchor": 0,
+        "committed": 4,
+        "accepted": 4,
+        "round_ms": 580.557,
+        "native_check_ms": 358.172,
+        "baseline_ms": 419.97950000000003,
+        "admissions": [
+          [
+            1,
+            6364,
+            6364,
+            6364
+          ],
+          [
+            2,
+            151704,
+            151704,
+            151704
+          ],
+          [
+            3,
+            4416,
+            4416,
+            4416
+          ],
+          [
+            4,
+            432,
+            432,
+            432
+          ]
+        ]
+      },
+      {
+        "anchor": 4,
+        "committed": 4,
+        "accepted": 4,
+        "round_ms": 559.667,
+        "native_check_ms": 355.741,
+        "baseline_ms": 409.8753,
+        "admissions": [
+          [
+            5,
+            572,
+            572,
+            572
+          ],
+          [
+            6,
+            279,
+            279,
+            279
+          ],
+          [
+            7,
+            13,
+            13,
+            13
+          ],
+          [
+            8,
+            151645,
+            151645,
+            151645
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "wav": "zh-short-alt.wav",
+    "post_first_strict_ms": 3287.284,
+    "baseline_post_first_ms": 1820.6516,
+    "rounds": [
+      {
+        "anchor": 0,
+        "committed": 4,
+        "accepted": 3,
+        "round_ms": 535.99,
+        "native_check_ms": 333.58,
+        "baseline_ms": 409.7822,
+        "admissions": [
+          [
+            1,
+            8453,
+            8453,
+            8453
+          ],
+          [
+            2,
+            151704,
+            151704,
+            151704
+          ],
+          [
+            3,
+            100346,
+            100346,
+            100346
+          ],
+          [
+            4,
+            107304,
+            99363,
+            99363
+          ]
+        ]
+      },
+      {
+        "anchor": 4,
+        "committed": 2,
+        "accepted": 1,
+        "round_ms": 338.192,
+        "native_check_ms": 169.548,
+        "baseline_ms": 213.149,
+        "admissions": [
+          [
+            5,
+            86402,
+            86402,
+            86402
+          ],
+          [
+            6,
+            1773,
+            3837,
+            3837
+          ]
+        ]
+      },
+      {
+        "anchor": 6,
+        "committed": 4,
+        "accepted": 4,
+        "round_ms": 564.956,
+        "native_check_ms": 365.305,
+        "baseline_ms": 403.3712,
+        "admissions": [
+          [
+            7,
+            116856,
+            116856,
+            116856
+          ],
+          [
+            8,
+            99882,
+            99882,
+            99882
+          ],
+          [
+            9,
+            119108,
+            119108,
+            119108
+          ],
+          [
+            10,
+            3837,
+            3837,
+            3837
+          ]
+        ]
+      },
+      {
+        "anchor": 10,
+        "committed": 1,
+        "accepted": 0,
+        "round_ms": 256.33,
+        "native_check_ms": 86.3042,
+        "baseline_ms": 97.3658,
+        "admissions": [
+          [
+            11,
+            34204,
+            57218,
+            57218
+          ]
+        ]
+      },
+      {
+        "anchor": 11,
+        "committed": 1,
+        "accepted": 0,
+        "round_ms": 282.167,
+        "native_check_ms": 100.866,
+        "baseline_ms": 94.2472,
+        "admissions": [
+          [
+            12,
+            23240,
+            32122,
+            32122
+          ]
+        ]
+      },
+      {
+        "anchor": 12,
+        "committed": 2,
+        "accepted": 1,
+        "round_ms": 389.419,
+        "native_check_ms": 185.452,
+        "baseline_ms": 193.0435,
+        "admissions": [
+          [
+            13,
+            3837,
+            3837,
+            3837
+          ],
+          [
+            14,
+            104170,
+            32122,
+            32122
+          ]
+        ]
+      },
+      {
+        "anchor": 14,
+        "committed": 1,
+        "accepted": 0,
+        "round_ms": 262.583,
+        "native_check_ms": 87.3851,
+        "baseline_ms": 106.167,
+        "admissions": [
+          [
+            15,
+            99245,
+            110791,
+            110791
+          ]
+        ]
+      },
+      {
+        "anchor": 15,
+        "committed": 1,
+        "accepted": 0,
+        "round_ms": 270.608,
+        "native_check_ms": 94.0899,
+        "baseline_ms": 100.945,
+        "admissions": [
+          [
+            16,
+            11319,
+            103924,
+            103924
+          ]
+        ]
+      },
+      {
+        "anchor": 16,
+        "committed": 2,
+        "accepted": 2,
+        "round_ms": 387.039,
+        "native_check_ms": 186.601,
+        "baseline_ms": 202.5807,
+        "admissions": [
+          [
+            17,
+            11319,
+            11319,
+            11319
+          ],
+          [
+            18,
+            151645,
+            151645,
+            151645
+          ]
+        ]
+      }
+    ]
+  }
+]
