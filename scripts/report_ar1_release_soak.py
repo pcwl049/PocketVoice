@@ -16,11 +16,17 @@ from verify_ar1_release_short import (
 from verify_ar1_release_soak import PACKAGE, VOTE_MESSAGES, check_short_cases, read_json, parse_resource_sample
 
 
+THERMAL_DECISION = re.compile(
+    r"HTP decision: thermal=(-?\d+) reason=([a-z_]+) vote=([a-z_]+) polling_us=(-?\d+)"
+)
+
+
 def request_trace(log, pid):
     pattern = re.compile(r"^(\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}) +([0-9]+) +([0-9]+) [A-Z] ([^:]+): (.*)$")
     active = {}
     samples = []
     votes = []
+    decisions = []
     for line in log.splitlines():
         match = pattern.match(line)
         if not match:
@@ -39,6 +45,8 @@ def request_trace(log, pid):
                 record["head"] = stamp
             elif tag == "Qwen3Ar1" and message in VOTE_MESSAGES:
                 record.setdefault("votes", []).append((stamp, VOTE_MESSAGES[message]))
+            elif tag == "Qwen3Ar1" and message.startswith("HTP decision:"):
+                record.setdefault("decisions", []).append((stamp, THERMAL_DECISION.fullmatch(message)))
             elif tag == "STT_Native" and message.startswith(("Recognize OK ", "Recognize failed ")):
                 del active[worker]
                 if not message.startswith("Recognize OK "):
@@ -53,7 +61,41 @@ def request_trace(log, pid):
                                            for value in (record["callback"], record["start"], record["head"], stamp))
                     if cb <= start <= head <= end:
                         samples.append((record["segment"], (head-cb).total_seconds()*1000))
-    return samples, votes
+                        native = record.get("decisions", [])
+                        if len(native) == 1:
+                            when, decision = native[0]
+                            if decision and record["start"] <= when <= record["head"]:
+                                thermal, reason, vote, polling = decision.groups()
+                                legacy = {"turbo": "turbo_polling" if polling == "9999" else "turbo_no_polling",
+                                          "nominal": "nominal_accepted", "nominal_rejected": "nominal_rejected"}
+                                outcomes = [outcome for _, outcome in request_votes]
+                                expected = [legacy[vote]] if vote in legacy else []
+                                if ((vote == "none" or vote in legacy) and outcomes == expected
+                                        and all(record["start"] <= stamp <= when for stamp, _ in request_votes)):
+                                    decisions.append((record["segment"], int(thermal), reason, vote, int(polling)))
+    return samples, votes, decisions
+
+
+def natural_downshifts(segments, decisions):
+    rows = {}
+    for segment, *decision in decisions:
+        if segment in rows or segment not in segments:
+            raise ValueError("Native thermal decisions contain duplicate or unknown segments")
+        rows[segment] = decision
+    transitions = []
+    previous = None
+    for segment in segments:
+        current = rows.get(segment)
+        if previous and current:
+            earlier, before, reason, vote, polling = previous
+            after, cause, accepted, after_polling = current
+            cool_turbo = (before in (0, 1) and vote == "turbo"
+                          and (reason, polling) in (("thermal_state", 9999), ("polling_disabled", 0)))
+            if cool_turbo and 2 <= after <= 6 and (cause, accepted, after_polling) == ("thermal_state", "nominal", 0):
+                transitions.append(dict(from_segment=earlier, to_segment=segment, thermal_before=before,
+                                        thermal_after=after, turbo_polling_us=polling))
+        previous = (segment, *current) if current else None
+    return transitions
 
 
 def require_resource_endpoints(timeline, first_request, final_response, stop):
@@ -145,14 +187,14 @@ def measure(run, short, cpu_hz, require_current_evidence=False):
     traces = [(name, *request_trace((run / name).read_text(encoding="utf-8"), summary["pid"]))
               for name in ("head-trace.log", "lifecycle.log") if (run / name).is_file()]
     if traces:
-        source, head_samples, _ = max(traces, key=lambda trace: len(trace[1]))
+        source, head_samples, _, _ = max(traces, key=lambda trace: len(trace[1]))
         marks = [elapsed for _, elapsed in head_samples]
         if len(marks) > len(rows):
             raise ValueError("More completed Head samples than soak requests")
         report["audio_callback_to_first_head"] = dict(source=source, samples=len(marks), requests=len(rows),
             p50_ms=statistics.median(marks) if marks else None,
             p95_ms=statistics.quantiles(marks, n=100, method="inclusive")[94] if len(marks)>1 else None)
-        vote_source, _, votes = max(traces, key=lambda trace: len(trace[2]))
+        vote_source, _, votes, _ = max(traces, key=lambda trace: len(trace[2]))
         if len(votes) > len(rows):
             raise ValueError("More validated HTP votes than soak requests")
         report["htp_votes"] = dict(source=vote_source, samples=len(votes), requests=len(rows),
@@ -164,9 +206,14 @@ def measure(run, short, cpu_hz, require_current_evidence=False):
             paired = Counter(f"{thermal_brackets[segment]}: {outcome}"
                              for segment, outcome in observed.items() if segment in thermal_brackets)
             report["htp_votes"]["by_thermal_bracket"] = dict(paired)
+            decision_source, _, _, decisions = max(traces, key=lambda trace: len(trace[3]))
+            report["native_htp_thermal"] = dict(
+                source=decision_source, samples=len(decisions), requests=len(rows),
+                reasons=dict(Counter(reason for _, _, reason, _, _ in decisions)),
+                natural_downshifts=natural_downshifts(segments, decisions))
     if segment_base is not None:
         confirmed = set()
-        for _, heads, _ in traces:
+        for _, heads, _, _ in traces:
             logged = {segment for segment, _ in heads}
             if len(logged) != len(heads) or not logged <= set(segments):
                 raise ValueError("The Head trace has duplicate or unknown request segments")
