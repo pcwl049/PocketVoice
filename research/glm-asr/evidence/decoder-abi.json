@@ -512,5 +512,9 @@
       0.0006768974708393216,
       -27122
     ]
+  },
+  "kv_encoding_pairs": {
+    "transitions": 672,
+    "distinct": 272
   }
 }

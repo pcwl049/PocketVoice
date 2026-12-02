@@ -99,6 +99,8 @@ def audit(args, manifest, output):
             raise ValueError(f"Shared Context changed the standalone port ABI: {block}")
 
     report = {}
+    pairs = {}
+    total_pairs = 0
     for width in WIDTHS:
         mismatches = dict(past_from_native=[], new_to_native_past=[], new_to_same_width_past=[])
         for block in BLOCKS:
@@ -107,22 +109,33 @@ def audit(args, manifest, output):
             for key in KV:
                 past, new = "past_" + key, "new_" + key
                 label = f"{block}/{key}"
-                if graph[past][:2] != native[past][:2]:
-                    mismatches["past_from_native"].append(label)
-                if graph[new][:2] != native[past][:2]:
-                    mismatches["new_to_native_past"].append(label)
-                if graph[new][:2] != graph[past][:2]:
-                    mismatches["new_to_same_width_past"].append(label)
+                for direction, source, destination in (
+                    ("past_from_native", native[past], graph[past]),
+                    ("new_to_native_past", graph[new], native[past]),
+                    ("new_to_same_width_past", graph[new], graph[past]),
+                ):
+                    pair = (*source[:2], *destination[:2])
+                    pairs.setdefault(pair, f"ar{width}/{direction}/{label}")
+                    total_pairs += 1
+                    if source[:2] != destination[:2]:
+                        mismatches[direction].append(label)
         report[f"ar{width}"] = mismatches
-    return dict(separate_contexts=32, shared_contexts=8, graphs=48, kv_ports_per_comparison=len(BLOCKS)*len(KV),
+    result = dict(separate_contexts=32, shared_contexts=8, graphs=48, kv_ports_per_comparison=len(BLOCKS)*len(KV),
                 affine_differences=report,
                 head_logits_scale_offset={f"ar{width}": encoded["head"][width]["logits"][:2] for width in WIDTHS})
+    if args.kv_encoding_pairs:
+        with args.kv_encoding_pairs.open("x", encoding="utf-8") as stream:
+            for pair, label in pairs.items():
+                stream.write("\t".join(map(str, (label, *pair))) + "\n")
+        result["kv_encoding_pairs"] = dict(transitions=total_pairs, distinct=len(pairs))
+    return result
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("manifest", "bundle", "shared", "verifier-receipts", "utility", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--kv-encoding-pairs", type=Path, help="export distinct affine pairs for the NEON test")
     args = parser.parse_args()
     raw_manifest = args.manifest.read_bytes()
     manifest = json.loads(raw_manifest)

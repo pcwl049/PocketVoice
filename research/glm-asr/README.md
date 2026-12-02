@@ -47,7 +47,9 @@ GLM AR1 与 Qwen 128/256 槽 runner 共用 `kv_writeback.hpp` 的按 head KV 前
 
 按公开 affine 编码比较，新 KV 写回 AR1 历史在四档也均需转码。相同编码只说明对应的量化码能直接解释；数值一致性和写入边界仍以独立 AR1 对拍及 KV 事务回执为准。复算用 `audit_glm_decoder_abi.py`，传入冻结清单、原生图包、共享矩阵、三档转换回执及 QAIRT 的 `qnn-context-binary-utility`。[逐端口差异](evidence/decoder-abi.json)
 
-用第 0 个 Decoder Context 的实际 AR1/AR2 编码做 AArch64 指令级离线对照。24 对包括 AR1 历史传入 AR2、AR2 新 KV 写回 AR1、AR1 新 KV 写回 AR1 三个方向，各 8 对；其中 7 对同编码、17 对异编码。NDK 29 以 `--target=aarch64-linux-android28 -std=c++20 -O2 -ffp-contract=off -static -static-libstdc++ -I<QAIRT>/include/QNN` 编译 `tests/mobile/glm_kv_requantization_test.cpp`，Debian 用 QEMU user 7.2.22 运行并传入编码表。每对遍历全部 65,536 个 U16 码，NEON 和标量路径逐码一致，非整向量尾部也一致。使用 GLM 的四头、128 槽布局，测试在容量边界只写入接受的 0、1 或 2 行，其余历史保持不变。本对照验证 CPU 指令计算和写入边界；HTP 生成的真实 KV 仍以设备事务回执验证。[冻结编码表](evidence/kv-requantization-pairs.tsv)
+第 0 个 Decoder Context 的 AR1/AR2 编码先通过了 AArch64 指令级对照。随后从冻结图中提取所有七块、四档宽度的 672 个转码关系，覆盖 AR1 历史传入目标宽度、新 KV 写回 AR1 和新 KV 写回同宽度三个方向。数值去重后为 272 对。每对遍历全部 65,536 个 U16 码，比较实际 NEON 路径与标量，也检查了非整向量尾部。用四头、128 槽布局，分别以 1、2、4、8 行为来源测试容量边界写回，确认只更新接受的行。
+
+用 NDK 29 以 `--target=aarch64-linux-android28 -std=c++20 -O2 -ffp-contract=off -static -static-libstdc++ -I<QAIRT>/include/QNN` 编译 `tests/mobile/glm_kv_requantization_test.cpp`。在 Debian 上以 `qemu-aarch64-static <测试程序> <编码表> 272` 运行，首块原夹具用 `24`。编码表可由 ABI 审计加 `--kv-encoding-pairs <新编码表.tsv>` 生成。QEMU 对照确认 CPU 转码和写入边界，HTP 生成的真实 KV 与运行速度仍以设备事务回执为准。[全量编码表](evidence/kv-requantization-all-pairs.tsv)
 
 
 首版整链三条均只输出 EOS。Head 单独接官方 BF16 的 18 个留出 hidden 向量时，argmax 18/18 一致。混合语音把 HTP 全音频路径替换为 BF16 的 projected audio，仍输出 EOS。第一组四层 Decoder 在最后一个 prefill 位置已出现约 102% 的 hidden 相对 L2 差异。
