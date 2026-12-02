@@ -112,14 +112,13 @@ def measure(run, short, cpu_hz, require_current_evidence=False):
                 or "Recognizer backend: qwen3_asr_ar1_qnn" not in (run / "startup.log").read_text(encoding="utf-8")):
             raise ValueError("Invalid APK startup timing evidence")
         report["launch_to_ready_ms"] = launch
-    trace = run / "head-trace.log"
-    if not trace.is_file():
-        trace = run / "lifecycle.log"
-    if trace.is_file():
-        marks = first_head_samples(trace.read_text(encoding="utf-8"), summary["pid"])
+    traces = [(name, first_head_samples((run / name).read_text(encoding="utf-8"), summary["pid"]))
+              for name in ("head-trace.log", "lifecycle.log") if (run / name).is_file()]
+    if traces:
+        source, marks = max(traces, key=lambda trace: len(trace[1]))
         if len(marks) > len(rows):
             raise ValueError("More completed Head samples than soak requests")
-        report["audio_callback_to_first_head"] = dict(source=trace.name, samples=len(marks), requests=len(rows),
+        report["audio_callback_to_first_head"] = dict(source=source, samples=len(marks), requests=len(rows),
             p50_ms=statistics.median(marks) if marks else None,
             p95_ms=statistics.quantiles(marks, n=100, method="inclusive")[94] if len(marks)>1 else None)
     if summary.get("head_trace_errors"):

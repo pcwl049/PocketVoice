@@ -22,7 +22,8 @@ PORT = 27000
 
 def new_head_trace_lines(raw, seen):
     for line in raw.splitlines():
-        if (line not in seen and any(marker in line for marker in (
+        if (line not in seen and re.match(r"^\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} ", line)
+                and any(marker in line for marker in (
                 "STT_Native: Audio cb:", "STT_Native: Recognize OK ", "STT_Native: Recognize failed ",
                 "Qwen3Ar1: AR1 trace: request start", "Qwen3Ar1: AR1 trace: first head complete"))):
             seen.add(line)
@@ -235,7 +236,7 @@ def run(args, artifact, inventory, packet, expected, segment):
         with (args.output / "head-trace.log").open("a", encoding="utf-8") as stream:
             for line in new_head_trace_lines(raw, head_trace_seen):
                 stream.write(line + "\n")
-                head_trace_since = line[:18]
+                head_trace_since = line[:14] + ".000"
 
     def record_pauses():
         events = shell(f"logcat -d -b events -T {shlex.quote(anchor)} -s wm_pause_activity")
@@ -392,6 +393,8 @@ def run(args, artifact, inventory, packet, expected, segment):
         if "failure" in summary and installed:
             cleanup.extend((("foreground_events", record_pauses), ("stop_after_failure", stop_after_failure)))
         if pid and re.fullmatch(r"\d+", pid):
+            if "failure" in summary:
+                cleanup.append(("head_trace", checkpoint_head_trace))
             cleanup.append(("logs", lambda: (args.output / "lifecycle.log").write_text(logs(anchor), encoding="utf-8")))
         if forward is not None:
             cleanup.append(("forward", lambda: command(*adb, "forward", "--remove", f"tcp:{forward}")))
