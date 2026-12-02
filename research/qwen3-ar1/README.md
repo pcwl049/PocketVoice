@@ -767,6 +767,8 @@ Debian 用相同边界编码导出对应 U16 投影码。W8 精确点积对照�
 
 固定原 AR4 末块和全部非 hidden 输入，用 U16 replayer 在同机重放。两例原输入的各九个输出均逐码匹配。将从窗首至误接受行的 hidden 全部替换为同槽原生行并转到 AR4 输入网格，保留后续行。对目标行作固定双词 FP64 重排，正确词减错词的分差在 00040 从 −1.02558 变为 −0.95874，在 00764 从 −0.81728 变为 −0.70503。上游 hidden 替换不足以纠正这两例。仍需区分末块内部运算、KV 的图内转换和窗内注意力的影响。采集、bindings、重放原码位于 `build/m2-strict-window-capture/tail-grid/phone-20261202-evening/`。用 `compare_tail_window.py <窗口清单...>` 重算对照，`prepare_tail_hidden_swap.py <新输出目录> <窗口清单...>` 生成替换实验输入。[同机干预分差](strict-tail-hidden-swap.json)
 
+末块配对已有可解包复算的归档 `build/m2-strict-window-capture/tail-grid/phone-20261202-evening/PocketVoice-M2-tail-replay.zip`。归档含窗口捕获、探针日志、重放输入与输出、冻结图包清单及复算工具。解包后用 `python tools/audit_tail_hidden_swap.py . <冻结bundle> tools/baseline-manifest.json` 复算分差；模型的 embedding 和 norm 由调用方提供，按冻结清单核对指纹。已验证两个样本的重放输入逐字节重建、原生对照各九个输出逐码匹配以及两组分差复现。改动一个原始输出字节的反向测试被拒绝。
+
 复现材料在 `build/m2-strict-window-capture/`。依次使用 `pocketvoice-qwen17-strict-window-source.py`、`pocketvoice-qwen17-strict-window-device.py`、`pocketvoice-qwen17-block0-rmsnorm-probe.sh`、`pocketvoice-qwen17-block0-u16-device.py` 和 `pocketvoice-qwen17-first-rmsnorm-compare.py`。保留两份 `phone/*.window.json` 及原码、`replay/report.json` 和 `replay/comparison.json`。AgentIO 请求 `b5b0736a-2377-4494-9d0d-fc65d28c7638` 复核了同窗槽位与 KV 保存顺序。
 
 在相同两窗追加首层 Q/K/V 的 FC 输出。AR1 O=3 与 AR4 O=2 探针各自逐码复现六条原生行、两个批量窗的全部 72 个原端点。两条目标行 Q/K/V 的跨宽相对 L2 分别为 0.04545% / 0.03069% / 0.06320% 和 0.04094% / 0.02602% / 0.05993%。从冻结 DLC 读取相同的逐输出通道 W8 权重和真实 RMSNorm U16 输入，用 CPU 做整数乘加，再按各自的输出编码重编码。36 组投影的全部坐标最多相差两个码，只有 7 个坐标超过一码。该实验覆盖首层投影，不证明后续注意力或其他层的执行相同。
