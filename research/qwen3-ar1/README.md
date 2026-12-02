@@ -156,7 +156,7 @@ ARM64 QNN 的隔离 Release 已串行构建并通过 APK v2 验签，安装包�
 
 同包真机容量用例需要另起一轮，先在隔离应用的 1.7B AR1 图包旁暂存 `qwen3-asr-0.6b` CPU 模型，再启动 1.7B。普通输入先确认走 AR1。容量音频应完成四次 Head、触发 `AR1 token budget exhausted before EOS`，随后记录 `qwen3_asr_cpu` 初始化和 `Qwen3 AR1 utterance retried on CPU`，并在原连接收到非空响应。下一条普通输入继续与同轮 1.7B AR1 基准对齐。原短测仍单独保留无 CPU 资产时的拒绝及恢复结果。
 
-使用 `verify_ar1_release_short.ps1 -CpuFallbackModel <CPU模型目录>` 启用独立用例，APK、冻结模型清单、暂存器和容量 WAV 参数沿用原短测，使用新的回执目录。只安装测试用 1.7B/128 和 CPU 资产，按 Debian 回执核对六个 CPU 文件的摘要。用同一连接发送 401（AR1）、411（容量触发 CPU）和 412（AR1 恢复），并按同一进程、段号、返回文本和日志核对顺序。该模式的回执用于 CPU 回退，连续前台长测仍使用标准短测回执。
+使用 `verify_ar1_release_short.ps1 -CpuFallbackModel <CPU模型目录>` 启用独立用例，APK、冻结模型清单、暂存器和容量 WAV 参数沿用原短测，使用新的回执目录。主机预检先按 Debian 回执核对六个 CPU 文件的摘要。实际运行只安装测试用 1.7B/128 和 CPU 资产，暂存后再核对设备上的文件。用同一连接发送 401（AR1）、411（容量触发 CPU）和 412（AR1 恢复），并按同一进程、段号、返回文本和日志核对顺序。该模式的回执用于 CPU 回退，连续前台长测仍使用标准短测回执。
 
 ### 0.6B 覆盖版 Head 验收候选
 

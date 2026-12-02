@@ -62,8 +62,12 @@ if ($CpuFallbackModel) {
     $pvCpuReference = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../research/qwen3-ar1/cpu-fallback-reference.json') `
                                   -Raw | ConvertFrom-Json -AsHashtable).model_sha256
     foreach ($file in $pvCpuFiles) {
-        if (!(Test-Path -LiteralPath (Join-Path $CpuFallbackModel $file) -PathType Leaf) -or
+        $localFile = Join-Path $CpuFallbackModel $file
+        if (!(Test-Path -LiteralPath $localFile -PathType Leaf) -or
             $pvCpuReference[$file] -cnotmatch '^[a-f0-9]{64}$') { throw "Missing CPU fallback asset or digest: $file" }
+        if ((Get-FileHash -LiteralPath $localFile -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pvCpuReference[$file]) {
+            throw "Local CPU fallback asset differs from reference: $file"
+        }
     }
     $pvCaseArgs = @('--switch-to', 'ar1-17', '--visible', '--cpu-fallback', '--device', $Device,
                     '--capacity-fixture', (Resolve-Path -LiteralPath $CapacityFixture).Path)
