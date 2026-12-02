@@ -14,11 +14,17 @@ PERFORMANCE = ("first_token_wall_ms", "warm_wall_ms", "real_time_factor")
 
 def indexed_logs(directory):
     by_wav = {}
+    setup_by_log = {}
     for path in sorted(directory.glob("batch-*.log")):
         active = None
+        setup = {}
         for line in path.read_text(encoding="utf-8-sig").splitlines():
             fields = line.split(",")
-            if fields[0] == "wav":
+            if fields[0] in ("encoder_init_ms", "init_ms") and active is None:
+                if fields[0] in setup:
+                    raise ValueError(f"Ambiguous runner setup in {path}")
+                setup[fields[0]] = float(fields[1])
+            elif fields[0] == "wav":
                 active = {"log": path.name, "tokens": [], "token_ms": []}
                 by_wav.setdefault(fields[1], []).append(active)
             elif active is not None and fields[0] == "token":
@@ -30,10 +36,11 @@ def indexed_logs(directory):
                 active["stop"] = fields[1]
             elif active is not None and fields[0] in STAGES:
                 active[fields[0]] = float(fields[1])
-    return by_wav
+        setup_by_log[path.name] = setup
+    return by_wav, setup_by_log
 
 
-def summarize(rows, fields):
+def percentiles(rows, fields):
     measures = {}
     for key in fields:
         values = [row[key] for row in rows if row[key] is not None]
@@ -44,6 +51,11 @@ def summarize(rows, fields):
             p95 = p99 = values[0] if values else None
         measures[key] = dict(coverage=len(values), p50=statistics.median(values) if values else None,
                              p95=p95, p99=p99)
+    return measures
+
+
+def summarize(rows, fields):
+    measures = percentiles(rows, fields)
     if "real_time_factor" in measures:
         timed = [row for row in rows if row["real_time_factor"] is not None]
         audio_ms = sum(row["audio_seconds"] * 1000 for row in timed)
@@ -72,7 +84,7 @@ def summarize(rows, fields):
 
 
 def export(archive, requests, summary_file):
-    logs = indexed_logs(archive)
+    logs, setup_by_log = indexed_logs(archive)
     rows = []
     seen = set()
     for line in (archive / "results.jsonl").read_text(encoding="utf-8-sig").splitlines():
@@ -105,6 +117,15 @@ def export(archive, requests, summary_file):
     if not rows:
         raise ValueError("No accepted requests")
     summary = summarize(rows, (*STAGES, *PROFILE, *UNAVAILABLE, "real_time_factor"))
+    setup_rows = []
+    for log in sorted({row["log"] for row in rows}):
+        values = setup_by_log[log]
+        total = sum(values.values()) if len(values) == 2 else None
+        setup_rows.append(dict(log=log, encoder_init_ms=values.get("encoder_init_ms"),
+                               decoder_head_init_ms=values.get("init_ms"), summed_init_ms=total))
+    summary["runner_setup"] = dict(
+        scope="Once per selected batch process; encoder and decoder/head initialization, excluding OS launch",
+        batches=setup_rows, measures=percentiles(setup_rows, ("encoder_init_ms", "decoder_head_init_ms", "summed_init_ms")))
     summary["percentile_method"] = "inclusive linear interpolation"
     summary["by_language"] = {
         language: summarize([row for row in rows if row["language"] == language], PERFORMANCE)

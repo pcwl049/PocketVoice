@@ -114,7 +114,7 @@ def write_archive(root, output, work):
         for file in sorted(files):
             z.write(file, file.relative_to(root).as_posix())
         here = Path(__file__).resolve().parent
-        for filename in ("baseline-manifest.json", "score_ascend.py", "export_baseline_timings.py",
+        for filename in ("baseline-manifest.json", "replay_frozen.py", "score_ascend.py", "export_baseline_timings.py",
                          "merge_baseline_resources.py", "bundle_baseline_evidence.py"):
             z.write(here / filename, "tools/" + filename)
         z.writestr("requests.jsonl", "".join(json.dumps(row, ensure_ascii=False)+"\n" for row in index))
@@ -140,6 +140,11 @@ def write_archive(root, output, work):
             "baseline-timings-{model}.json gives segment P50/P95/P99, first token, and real-time factors.\n"
             "portable-score-{model}.json gives accuracy by language and coverage; resource summaries are in followup-*/.\n"
             "ascend-htp-06-head-cover-formal/ is a separate changed Head. Its timings/resources are not pooled.\n"
+            "Offline, in the extracted directory, rebuild the archive with:\n"
+            "  python tools/bundle_baseline_evidence.py . rebuilt.zip\n"
+            "For hardware replay supply the matching assets and WAVs; use tools/replay_frozen.py --help.\n"
+            "Original per-batch device invocations are in the runner_command lines of the frozen logs.\n"
+            "runner_setup in the timing summary counts encoder and decoder/head initialization once per batch.\n"
             "This local evidence package excludes audio, model binaries and SDK payloads.\n"))
     with ZipFile(built) as z:
         if z.testzip() is not None:

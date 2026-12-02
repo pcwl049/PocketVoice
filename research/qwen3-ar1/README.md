@@ -408,6 +408,8 @@ U16 Gather 表。单测索引和完整接线两路都通过 Dequantize 验证，
 
 打包时用原始语料时长逐条核对分段首尾和相邻边界。1,315 句共 52,847,779 个 16 kHz PCM 帧，95 句分段，其中原长超过 8 秒的 35 句均完整覆盖。现在打包器同时从原始日志重建两份耗时汇总。按请求分段统计，0.6B / 1.7B 的热耗时 P95 分别为 1,119.39 / 1,701.17 ms，首 token P95 为 220.24 / 270.80 ms，实时率 P95 为 0.857 / 1.281。分段之间的拼接等待不在此计时范围内。
 
+两种冻结 runner 的源码依次计时 Encoder 初始化和 Decoder/Head 初始化。按选中的成功批次各计一次，两段耗时之和在 0.6B 的 84 个进程中 P50/P95 为 1.153/1.530 秒，在 1.7B 的 94 个进程中为 2.343/3.535 秒。`baseline-timings-{06,17}.json` 的 `runner_setup` 保留每次初始化对应的日志名。这一测量仅覆盖两个初始化区间，手机应用拉起及系统文件缓存状态另行评估。
+
 在空目录解包，使用包内 `tools/score_ascend.py` 和 `tools/merge_baseline_resources.py` 分别复算三份配对全量 MER 和两份逐段资源 JSONL，冻结结果逐项一致。计分分母为 1,315 条录音、11,614 个参考单位；不按 1,410 个分段重复计整句文本。该包支持复核已记录观测，DSP 运行中堆峰值仍缺测。
 
 用 `export_baseline_timings.py <archive> <requests.jsonl> <summary.json>` 从 `ascend-htp-06` 和 `ascend-htp-17` 分别重建 1,315 条、1,410 个请求。每行通过 WAV、完整 token 序列、终止原因和阶段计时与原始批次日志配对。0.6B / 1.7B 的首 token P50 为 123.21 / 153.47 ms，热整段 P50 为 572.20 / 864.90 ms。结果在 `$EVIDENCE/pocketvoice-htp-m0-rerun-20261130/baseline-timings-{06,17}.{jsonl,json}`。历史日志没有逐请求的图调用次数、CPU、PSS/RSS、DSP 内存或温度，输出将缺项保留为空值。
