@@ -123,12 +123,42 @@ def run(args, artifact, inventory, packet, expected, segment):
     stage = f"/data/local/tmp/pv-ar1-release-soak-{time.time_ns()}"
     artifact["device"] = args.device
     artifact["boot_id"] = shell("cat /proc/sys/kernel/random/boot_id")
-    pid = forward = None
+    pid = started = forward = None
+    stop_requested = None
     installed = stage_created = False
     summary = dict(requests=0, graceful_stop=False)
 
     def logs(since):
         return shell(f"logcat -d -T {shlex.quote(since)} --pid={pid}")
+
+    def record_pauses():
+        events = shell(f"logcat -d -b events -T {shlex.quote(anchor)} -s wm_pause_activity")
+        pauses = [line for line in events.splitlines() if ACTIVITY in line]
+        if pauses:
+            (args.output / "foreground-events.log").write_text("\n".join(pauses) + "\n",
+                                                               encoding="utf-8")
+        return pauses
+
+    def stop_service(timeout, receipt):
+        nonlocal stop_requested
+        stop_anchor = shell("date '+%m-%d %H:%M:%S'") + ".000"
+        stop_requested = time.monotonic()
+        root(f"am startservice -n {SERVICE} -a com.stt.mobile.STOP")
+        while time.monotonic() - stop_requested < timeout:
+            stop_log = logs(stop_anchor)
+            services = shell(f"dumpsys activity services {PACKAGE}")
+            if (not listening() and "Engine thread stopped" in stop_log
+                    and "PocketVoice foreground service stopped" in stop_log
+                    and not any("ServiceRecord{" in line and SERVICE in line for line in services.splitlines())):
+                (args.output / receipt).write_text(stop_log + "\n", encoding="utf-8")
+                return (time.monotonic() - stop_requested) * 1000
+            time.sleep(0.5)
+        raise RuntimeError("Service STOP did not verify resource release")
+
+    def stop_after_failure():
+        if (stop_requested is None and started is not None
+                and process() == pid and process_start(pid) == started and listening()):
+            summary["failure_stop_confirmation_ms"] = stop_service(10, "failure-stop.log")
 
     try:
         shell(f"mkdir {stage}")
@@ -190,36 +220,23 @@ def run(args, artifact, inventory, packet, expected, segment):
                     break
                 time.sleep(max(0, min(args.interval, args.seconds - elapsed)))
         require_visible(pid, started)
-        events = shell(f"logcat -d -b events -T {shlex.quote(anchor)} -s wm_pause_activity")
-        if any(ACTIVITY in line for line in events.splitlines()):
-            (args.output / "foreground-events.log").write_text(events + "\n", encoding="utf-8")
+        if record_pauses():
             raise RuntimeError("Validation Activity was paused during the measurement")
         if shell("cat /proc/sys/kernel/random/boot_id") != artifact["boot_id"]:
             raise RuntimeError("Phone rebooted during the soak")
 
-        stop_anchor = shell("date '+%m-%d %H:%M:%S'") + ".000"
-        stop_requested = time.monotonic()
-        root(f"am startservice -n {SERVICE} -a com.stt.mobile.STOP")
-        while time.monotonic() - stop_requested < 30:
-            stop_log = logs(stop_anchor)
-            services = shell(f"dumpsys activity services {PACKAGE}")
-            if (not listening() and "Engine thread stopped" in stop_log
-                    and "PocketVoice foreground service stopped" in stop_log
-                    and not any("ServiceRecord{" in line and SERVICE in line for line in services.splitlines())):
-                summary.update(graceful_stop=True, stop_request_at_s=stop_requested-start,
-                               stop_confirmation_ms=(time.monotonic()-stop_requested)*1000)
-                (args.output / "stop.log").write_text(stop_log + "\n", encoding="utf-8")
-                (args.output / "memory-after-stop.txt").write_text(shell(f"dumpsys meminfo {PACKAGE}") + "\n",
-                                                                   encoding="utf-8")
-                break
-            time.sleep(0.5)
-        if not summary["graceful_stop"]:
-            raise RuntimeError("Long run did not verify graceful resource release")
-    except Exception as error:
+        confirmation_ms = stop_service(30, "stop.log")
+        summary.update(graceful_stop=True, stop_request_at_s=stop_requested-start,
+                       stop_confirmation_ms=confirmation_ms)
+        (args.output / "memory-after-stop.txt").write_text(shell(f"dumpsys meminfo {PACKAGE}") + "\n",
+                                                           encoding="utf-8")
+    except (Exception, KeyboardInterrupt) as error:
         summary["failure"] = repr(error)
         raise
     finally:
         cleanup = []
+        if "failure" in summary and installed:
+            cleanup.extend((("foreground_events", record_pauses), ("stop_after_failure", stop_after_failure)))
         if pid and re.fullmatch(r"\d+", pid):
             cleanup.append(("logs", lambda: (args.output / "lifecycle.log").write_text(logs(anchor), encoding="utf-8")))
         if forward is not None:
