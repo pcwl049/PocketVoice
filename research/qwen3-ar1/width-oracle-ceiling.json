@@ -1,0 +1,231 @@
+{
+  "archived": {
+    "validation-00136.wav": {
+      "raw_logs": {
+        "2": "validation-00136.wav.log",
+        "4": "validation-00136.wav.log",
+        "8": "validation-00136.wav.log"
+      },
+      "native_ms": 2597.217,
+      "rejected_windows": 0,
+      "schedules": {
+        "2": {
+          "decode_ms": 1776.625,
+          "windows_by_width": {
+            "2": 17
+          }
+        },
+        "4": {
+          "decode_ms": 836.305,
+          "windows_by_width": {
+            "4": 9
+          }
+        },
+        "8": {
+          "decode_ms": 630.1,
+          "windows_by_width": {
+            "8": 5
+          }
+        }
+      },
+      "dynamic": {
+        "decode_ms": 610.707,
+        "windows_by_width": {
+          "4": 1,
+          "8": 4
+        }
+      }
+    },
+    "validation-00364.wav": {
+      "raw_logs": {
+        "2": "validation-00364.wav.log",
+        "4": "validation-00364.wav.log",
+        "8": "validation-00364.wav.log"
+      },
+      "native_ms": 3339.524,
+      "rejected_windows": 6,
+      "schedules": {
+        "2": {
+          "decode_ms": 2442.924,
+          "windows_by_width": {
+            "1": 5,
+            "2": 19
+          }
+        },
+        "4": {
+          "decode_ms": 1659.268,
+          "windows_by_width": {
+            "1": 8,
+            "4": 9
+          }
+        },
+        "8": {
+          "decode_ms": 1685.846,
+          "windows_by_width": {
+            "1": 16,
+            "8": 4
+          }
+        }
+      },
+      "dynamic": {
+        "decode_ms": 1205.375,
+        "windows_by_width": {
+          "1": 4,
+          "2": 2,
+          "4": 3,
+          "8": 3
+        }
+      }
+    },
+    "validation-00950.wav": {
+      "raw_logs": {
+        "2": "validation-00950.wav.log",
+        "4": "validation-00950.wav.log",
+        "8": "validation-00950.wav.log"
+      },
+      "native_ms": 2296.037,
+      "rejected_windows": 0,
+      "schedules": {
+        "2": {
+          "decode_ms": 1589.945,
+          "windows_by_width": {
+            "2": 15
+          }
+        },
+        "4": {
+          "decode_ms": 886.264,
+          "windows_by_width": {
+            "4": 8
+          }
+        },
+        "8": {
+          "decode_ms": 418.111,
+          "windows_by_width": {
+            "8": 4
+          }
+        }
+      },
+      "dynamic": {
+        "decode_ms": 418.111,
+        "windows_by_width": {
+          "8": 4
+        }
+      }
+    },
+    "validation-zh-short-alt.wav": {
+      "raw_logs": {
+        "2": "validation-zh-short-alt.wav.log",
+        "4": "validation-zh-short-alt.wav.log",
+        "8": "validation-zh-short-alt.wav.log"
+      },
+      "native_ms": 1384.171,
+      "rejected_windows": 3,
+      "schedules": {
+        "2": {
+          "decode_ms": 973.063,
+          "windows_by_width": {
+            "1": 2,
+            "2": 8
+          }
+        },
+        "4": {
+          "decode_ms": 703.275,
+          "windows_by_width": {
+            "1": 4,
+            "4": 4
+          }
+        },
+        "8": {
+          "decode_ms": 788.847,
+          "windows_by_width": {
+            "1": 8,
+            "8": 2
+          }
+        }
+      },
+      "dynamic": {
+        "decode_ms": 546.013,
+        "windows_by_width": {
+          "1": 2,
+          "2": 1,
+          "4": 1,
+          "8": 2
+        }
+      }
+    }
+  },
+  "short": {
+    "ascend-00002-0.wav": {
+      "raw_logs": {
+        "2": "ascend-00002-0.wav.log",
+        "4": "ascend-00002-0.wav.log",
+        "8": "ascend-00002-0.wav.log"
+      },
+      "native_ms": 825.764,
+      "rejected_windows": 1,
+      "schedules": {
+        "2": {
+          "decode_ms": 584.85,
+          "windows_by_width": {
+            "1": 3,
+            "2": 4
+          }
+        },
+        "4": {
+          "decode_ms": 240.084,
+          "windows_by_width": {
+            "4": 3
+          }
+        },
+        "8": {
+          "decode_ms": 155.482,
+          "windows_by_width": {
+            "8": 2
+          }
+        }
+      },
+      "dynamic": {
+        "decode_ms": 155.482,
+        "windows_by_width": {
+          "8": 2
+        }
+      }
+    },
+    "ascend-00004-0.wav": {
+      "raw_logs": {
+        "2": "ascend-00004-0.wav.log",
+        "4": "ascend-00004-0.wav.log",
+        "8": "ascend-00004-0.wav.log"
+      },
+      "native_ms": 542.796,
+      "rejected_windows": 0,
+      "schedules": {
+        "2": {
+          "decode_ms": 352.059,
+          "windows_by_width": {
+            "1": 1,
+            "2": 3
+          }
+        },
+        "4": {
+          "decode_ms": 169.087,
+          "windows_by_width": {
+            "4": 2
+          }
+        },
+        "8": {
+          "decode_ms": 84.49,
+          "windows_by_width": {
+            "8": 1
+          }
+        }
+      },
+      "dynamic": {
+        "decode_ms": 84.49,
+        "windows_by_width": {
+          "8": 1
+        }
+      }
+    }
+  }
+}
