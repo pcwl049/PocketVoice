@@ -5,6 +5,8 @@ from pathlib import Path
 import time
 import wave
 
+from compare_glm_tokens import basename
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -13,10 +15,12 @@ def main():
     parser.add_argument("--bundle", type=Path, help="export static embedding, norm and RoPE tensors to this path")
     parser.add_argument("--bf16", action="store_true", help="also generate official BF16 token tapes")
     parser.add_argument("--max-new-tokens", type=int, default=32)
+    parser.add_argument("--slots", type=int, default=128, help="context budget for reference and RoPE export")
+    parser.add_argument("--frozen-fixtures", type=Path, help="use the saved prompt and Mel from an existing fixture set")
     parser.add_argument("wav", nargs="+", type=Path)
     args = parser.parse_args()
-    if args.max_new_tokens < 1:
-        parser.error("max-new-tokens must be positive")
+    if args.max_new_tokens < 1 or args.slots < 1:
+        parser.error("max-new-tokens and slots must be positive")
 
     import numpy as np
     import torch
@@ -30,8 +34,14 @@ def main():
             args.checkpoint, local_files_only=True, dtype=torch.bfloat16, attn_implementation="eager"
         ).eval()
 
-    slots = 128
+    slots = args.slots
     audio_token = processor.audio_token_id
+    frozen = {}
+    if args.frozen_fixtures:
+        stored = json.loads((args.frozen_fixtures / "manifest.json").read_text(encoding="utf-8"))
+        frozen = {basename(row["wav"]): row for row in stored}
+        if len(frozen) != len(stored):
+            raise ValueError("Repeated WAV in frozen fixture manifest")
     if args.bundle:
         args.bundle.mkdir(parents=True, exist_ok=True)
         language = model.model.language_model
@@ -62,6 +72,16 @@ def main():
             raise ValueError(f"Audio feature or placeholder mismatch: {path}")
         if ids.size >= slots:
             raise ValueError(f"Prompt requires {ids.size} of {slots} context slots: {path}")
+        if args.frozen_fixtures:
+            archived = frozen[path.name]
+            folder = args.frozen_fixtures / archived["name"]
+            if (ids.tobytes() != (folder / "prompt.i32").read_bytes()
+                    or archived["tokens"] != ids.size or archived["audio_tokens"] != audio_slots):
+                raise ValueError(f"Frozen prompt differs from the WAV: {path}")
+            mel = np.fromfile(folder / "input_features.f32", dtype="<f4").reshape(1, 128, 3000)
+            if not np.isfinite(mel).all():
+                raise ValueError(f"Non-finite frozen Mel: {path}")
+            request["input_features"] = torch.from_numpy(mel)
 
         fixture = args.output / f"{index:02d}"
         fixture.mkdir(exist_ok=True)

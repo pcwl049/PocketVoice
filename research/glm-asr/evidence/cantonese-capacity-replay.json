@@ -1,0 +1,92 @@
+{
+  "source": {
+    "wav": "10006915745726529860.wav",
+    "id": "1702",
+    "revision": "b4971260d3bde4000939827aa02801896b37d430",
+    "sha256": "9ec63b806bebced157f72556381ba293c4f8f5f717856df941d76a8bedb8d689"
+  },
+  "model": {
+    "revision": "d17ac1a44329454bbb989fe0c1a4ef88eb028689",
+    "sha256": "b8af83ccf6b34dfc7921cedcc46d4a6dc6aaffa661b8f71b44e3a2ff60a90a91"
+  },
+  "inputs": {
+    "prompt.i32": "c1f0860d959e71906ae553fab6204382338f2d10fd4b975936ce84341cdbd670",
+    "input_features.f32": "c4cffe535e57601f40103f29b79fffff90c090cdae0ae9abcc5ad4bd7f6abe95"
+  },
+  "prompt_tokens": 105,
+  "audio_tokens": 90,
+  "max_new_tokens": 32,
+  "reference": "\u5728\u77ed\u77ed\u5169\u9031\u5167\uff0c\u7f8e\u8ecd\u548c\u81ea\u7531\u6cd5\u570b\u8ecd\u5c31\u89e3\u653e\u4e86\u5357\u6cd5\uff0c\u4e26\u8f49\u5411\u5fb7\u570b\u3002",
+  "cer_units": 25,
+  "archived_bf16_128": {
+    "tokens": [
+      411,
+      41329,
+      323,
+      169,
+      465,
+      177,
+      323,
+      167,
+      44009,
+      53588,
+      490,
+      6575,
+      729,
+      22236,
+      53588,
+      702,
+      13739,
+      438,
+      1751,
+      729,
+      45816,
+      699,
+      137
+    ],
+    "stop": "capacity",
+    "text": "\u5728\u77ed\u77ed\u5169\u9031\u5167\uff0c\u7f8e\u8ecd\u548c\u81ea\u7531\u6cd5\u570b\u8ecd\u5c31\u89e3\u653e\u4e86\u5357\u6cd5\u4e26\u8f49",
+    "edits": 3
+  },
+  "archived_htp_128_same_tokens_and_stop": true,
+  "replay_bf16_256": {
+    "tokens": [
+      411,
+      41329,
+      323,
+      169,
+      465,
+      177,
+      323,
+      167,
+      44009,
+      53588,
+      490,
+      6575,
+      729,
+      22236,
+      53588,
+      702,
+      13739,
+      438,
+      1751,
+      729,
+      45816,
+      699,
+      137,
+      1292,
+      2345,
+      22236,
+      326,
+      59253
+    ],
+    "stop": "eos",
+    "text": "\u5728\u77ed\u77ed\u5169\u9031\u5167\uff0c\u7f8e\u8ecd\u548c\u81ea\u7531\u6cd5\u570b\u8ecd\u5c31\u89e3\u653e\u4e86\u5357\u6cd5\u4e26\u8f49\u5411\u5fb7\u570b\u3002",
+    "edits": 0,
+    "elapsed_ms": 317430.088,
+    "torch": "2.6.0+cpu",
+    "transformers": "5.20.2"
+  },
+  "replay_prefix_tokens": 23,
+  "reference_runner_slots_at_first_eos": 133
+}

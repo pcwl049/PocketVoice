@@ -72,6 +72,10 @@ Debian 用冻结 tokenizer 重新解码和计分，累计核对 **37 次观测�
 
 干净普通话对照是 HTP/BF16 各 2/32 个编辑，衰减 18 dB 后均为 3/32。混说干净对照两端各 3/6，衰减后 HTP 为 5/6 和 6/6，BF16 均为 3/6。粤语按上述全量计分仍为 9/133 对 12/133；单列五条两端均 EOS 的录音后为 6/108 对 9/108。容量终止样本解释了两端各 3 个编辑，未解释两端的差距。复算时先运行 `score_glm_ascend.py --bf16`，再给 `audit_glm_scenario_coverage.py` 传入场景归档、BF16 夹具、ASCEND 来源清单和计分结果、冻结 tokenizer。[分组与逐录音数据](evidence/scenario-coverage.json)
 
+粤语录音 `10006915745726529860.wav` 占用 105 个 prompt 槽，其中 90 个是音频占位。128 槽时原 BF16 和 HTP 都生成同样的 23 个 token，以容量终止，人工计分均为 3/25。Debian 用同一官方 checkpoint 和逐字节核对过的归档 prompt、Mel，以 256 槽预算重跑 BF16 greedy。前 23 个 token 完全相同，第 28 个 token 为 EOS，人工计分为 0/25。这条参考轨迹需要 105 + 28 = 133 个逻辑槽，含 EOS 的生成预算。扩大 HTP 容量的精度和性能仍需匹配的图包及真机测量。
+
+复跑用 `prepare_glm_ar1.py --checkpoint <冻结 checkpoint> --output <新目录> --bf16 --slots 256 --max-new-tokens 32 --frozen-fixtures <粤语夹具目录> <原 WAV>`。夹具模式核对原 prompt 后复用归档 Mel，掩码仍由同一个 WAV 生成。Debian 成功回执使用 Torch 2.6.0+cpu 和 Transformers 5.20.2，归档在 `build/glm-ascend-stratified/scenario-audit/capacity-reference/bf16-256-frozen-520/`。另外用真实 WAV 核对默认与显式 128 槽的 manifest、prompt 和 Mel 文件完全一致。[逐 token、计分及输入指纹](evidence/cantonese-capacity-replay.json)
+
 首块 AR2/4/8 使用实际官方权重，在 CPU 上与同权重逐行 AR1 对比 9 组。AR2 hidden/KV 最大绝对差 3.05e−5/2.86e−6，AR4/8 为 1.07e−4/1.10e−5。受遮挡的未来候选和无效历史槽被污染时，首行仍保持一致。进一步在 Debian 将 AR2 首块按完整 prompt 位置打包校准。46 个校准窗口和 6 个留出窗口通过浮点对照，QAIRT 生成 194,609,152 B 的 W8A16 v73 Context。
 
 onyx 上先用三组真实状态完成 AR2 与两次顺序 AR1 的首块对照。第一行使用相同逻辑 past，第二次 AR1 显式提交第一行的 AR1 K/V 后继续。首行 hidden 最大绝对差分别为 0.02297、0.06573、0.04570，第二行为 0.01861、0.02140、0.02444，全部 8 个新 K/V 张量也逐项记录。图包和对照位于 `build/glm-hpt/glm-ar2-linux/` 下各 `validation-*/device-comparison.json`。
