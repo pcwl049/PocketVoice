@@ -151,3 +151,9 @@ ARM64 QNN 的隔离 Release 已串行构建并通过 APK v2 验签，安装包�
 0.6B 的短测和长测固定使用 `baseline-manifest.json` 原版 Head（SHA-256 `b4b539ed3047591ec9687ed4d118b2e6dbf38d8742a127715d8c1138b408a38d`）。研究侧 ASCEND 全量对照为 1,315 条、1,410 段，原版 Head 相对 BF16 增加 60/11,614 个编辑，即 **+0.517 个百分点**，高于路线的 +0.5 研究目标。独立覆盖版 Head（`72815aefb913a3318a122f1b074b10a3a6b62b337fca434bcf3461a855c5e20d`）的 **+0.362 个百分点**来自另一套图包。该图包改变了部分 token 序列，若用于 APK 应生成与该图包绑定的短测和长测夹具。
 
 短测的真机图中断 6031 用例属于取消路径，验收取消段无输出、轮询归零和同连接恢复。stager 只部署 AR1 图包，签名包的实际 CPU 模型回退仍缺真机验证。三条显式 CPU 路由目前由宿主后端工厂回归覆盖。
+
+### 0.6B 覆盖版 Head 验收候选
+
+`prepare_ar1_covered_head_fixture.py <冻结清单> <M0 ZIP> <覆盖版实验目录> <原配对回执目录> <FINAL 音频帧> <新夹具目录>` 生成独立的 `manifest.json`、暂存资产清单和预期响应。它比对覆盖版 `covered.bin` 与全量 ASCEND 回执的摘要，核对短测 WAV、真机 runner WAV 和长测协议帧的 PCM，并重读原版、覆盖版 runner 日志。实际 81,600 帧对应的 17 个 token（含 EOS）逐项相同，因此沿用原 APK 的预期文本。派生夹具仍须由同一签名 APK 的短测和长测实证。
+
+用 `prepare_ar1_release_stager.py --model-06-head <设备上已校验的覆盖版 Head>` 生成候选 stager，其余参数沿用冻结配置。然后给 `verify_ar1_release_acceptance.ps1` 传入该 stager、候选 `-ModelManifest` 和 `-FixtureReceipt`，APK、1.7B 容量夹具及音频帧沿用原版验收配置。覆盖版 Head 只暂存到隔离测试路径，结束后清理。原版 Head 保留为默认配置。
