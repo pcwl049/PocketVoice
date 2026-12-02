@@ -4,7 +4,7 @@ import json
 import math
 from pathlib import Path, PurePosixPath
 import shlex
-from subprocess import CalledProcessError
+import subprocess
 
 from profile_glm_ascend import PROFILE, read_log
 from score_glm_ascend import read, validate_tape
@@ -24,6 +24,7 @@ def plan(args):
     cases = (
         ("cantonese-128", 128, cantonese["prompt_tokens"], 32, args.cantonese, cantonese["archived_bf16_128"]),
         ("cantonese-256", 256, cantonese["prompt_tokens"], 32, args.cantonese, cantonese["replay_bf16_256"]),
+        ("upper-rejected-128", 128, upper["prompt_tokens"], 4, args.upper, None),
         ("upper-capacity", 256, upper["prompt_tokens"], 4, args.upper, upper["bf16"]),
         ("upper-limit", 256, upper["prompt_tokens"], 1, args.upper, {**upper["bf16"], "stop": "limit"}),
     )
@@ -32,13 +33,17 @@ def plan(args):
               "QWEN_HTP_SHARED_IO=1", "QWEN_HTP_PERFORMANCE=nominal", "PV_GLM_PROFILE=1"]
     rows = []
     for name, slots, prompt, requested, fixture, reference in cases:
-        validate_tape(name, "frozen BF16", reference["tokens"], reference["stop"], prompt,
-                      slots=slots, max_new_tokens=requested)
         override = [f"PV_GLM_DECODER_OVERRIDE={bundles[128]}/prompt-calibration"] if slots == 128 else []
         command = [*prefix, *override, "timeout", "95", runners[slots], args.runtime, bundles[slots], fixture,
                    str(prompt), str(requested)]
-        rows.append(dict(name=name, slots=slots, prompt_tokens=prompt, requested=requested, command=command,
-                         reference_tokens=reference["tokens"], reference_stop=reference["stop"]))
+        row = dict(name=name, slots=slots, prompt_tokens=prompt, requested=requested, command=command)
+        if reference is None:
+            row["expected_error"] = "GLM prompt exceeds 128-slot context"
+        else:
+            validate_tape(name, "frozen BF16", reference["tokens"], reference["stop"], prompt,
+                          slots=slots, max_new_tokens=requested)
+            row.update(reference_tokens=reference["tokens"], reference_stop=reference["stop"])
+        rows.append(row)
     checks = [(args.runtime, asset_groups(manifests[128], False)["runtime"])]
     if manifests[128]["runtime"] != manifests[256]["runtime"]:
         raise ValueError("The capacity candidates use different frozen runtimes")
@@ -75,6 +80,33 @@ def audit_case(case, log):
                 timings=timing)
 
 
+def run_case(adb, case, log):
+    invocation = shlex.join(case["command"])
+    log.write_text(invocation+"\n", encoding="utf-8")
+    try:
+        result = subprocess.run([*adb, "shell", invocation], capture_output=True, timeout=105)
+    except subprocess.TimeoutExpired as error:
+        with log.open("ab") as stream:
+            stream.write((error.stdout or b"")+b"\n"+(error.stderr or b""))
+        return dict(error="ADB command timed out")
+    stdout, stderr = (output.decode("utf-8", errors="replace") for output in (result.stdout, result.stderr))
+    with log.open("a", encoding="utf-8") as stream:
+        stream.write(stdout)
+    if stderr:
+        log.with_suffix(".stderr.log").write_text(stderr, encoding="utf-8")
+    outcome = dict(exit_code=result.returncode)
+    if "expected_error" in case:
+        if result.returncode == 1 and (stdout+stderr).strip() == case["expected_error"]:
+            return dict(**outcome, exact_reference=True)
+        return dict(**outcome, error="128-slot runner did not reject the oversized prompt as expected")
+    if result.returncode:
+        return dict(**outcome, error="Runner exited unsuccessfully")
+    try:
+        return dict(**outcome, **audit_case(case, log))
+    except ValueError as error:
+        return dict(**outcome, error=str(error))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     fields = ("runtime", "bundle-128", "bundle-256", "runner-128", "runner-256", "cantonese", "upper")
@@ -101,30 +133,32 @@ def main():
         verify_files(adb, directory, expected)
     thermal = "dumpsys thermalservice | grep -m1 'Thermal Status:'; cmd battery get -f temp"
     results = {}
+    receipt = dict(android_build_fingerprint=firmware, cases=results)
+    receipt_path = args.output / "results.json"
     for case in cases:
         before, _ = run_shell(adb, ["sh", "-c", thermal])
         log = args.output / (case["name"] + ".log")
-        try:
-            text, invocation = run_shell(adb, case["command"], timeout=105)
-        except CalledProcessError as error:
-            log.write_text(shlex.join(case["command"])+"\n"+(error.stdout or "")+"\n"+(error.stderr or ""),
-                           encoding="utf-8")
-            raise
-        log.write_text(invocation+"\n"+text, encoding="utf-8")
+        outcome = run_case(adb, case, log)
+        results[case["name"]] = dict(**outcome, thermal_before=before.strip())
+        receipt_path.write_text(json.dumps(receipt, indent=2)+"\n", encoding="utf-8")
         after, _ = run_shell(adb, ["sh", "-c", thermal])
-        results[case["name"]] = dict(**audit_case(case, log), thermal_before=before.strip(), thermal_after=after.strip())
+        results[case["name"]]["thermal_after"] = after.strip()
+        receipt_path.write_text(json.dumps(receipt, indent=2)+"\n", encoding="utf-8")
     full = results["cantonese-256"]
     old = results["cantonese-128"]
     upper_cap, upper_limit = (results[name] for name in ("upper-capacity", "upper-limit"))
-    comparison = dict(cantonese_128_reproduced=old["exact_reference"],
-                      cantonese_256_preserved_128_prefix=full["tokens"][:len(old["tokens"])] == old["tokens"],
-                      cantonese_256_finished_with_eos=full["stop"] == "eos",
-                      upper_distinct_stop_same_token=(upper_cap["stop"], upper_limit["stop"]) == ("capacity", "limit")
-                      and upper_cap["tokens"] == upper_limit["tokens"])
-    receipt = dict(android_build_fingerprint=firmware, cases=results, comparison=comparison)
-    (args.output / "results.json").write_text(json.dumps(receipt, indent=2)+"\n", encoding="utf-8")
+    comparison = dict(cantonese_128_reproduced=old.get("exact_reference", False),
+                      cantonese_256_preserved_128_prefix="tokens" in old and "tokens" in full
+                      and full["tokens"][:len(old["tokens"])] == old["tokens"],
+                      cantonese_256_finished_with_eos=full.get("stop") == "eos",
+                      upper_distinct_stop_same_token=(upper_cap.get("stop"), upper_limit.get("stop")) == ("capacity", "limit")
+                      and upper_cap["tokens"] == upper_limit["tokens"],
+                      all_cases_match=all(row.get("exact_reference", False) for row in results.values()))
+    receipt["comparison"] = comparison
+    receipt_path.write_text(json.dumps(receipt, indent=2)+"\n", encoding="utf-8")
     print(json.dumps(comparison, indent=2))
+    return 0 if comparison["all_cases_match"] else 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

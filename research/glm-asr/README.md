@@ -142,9 +142,10 @@ runner 均通过 NDK 编译，设备结果尚待采集。
 
 ### 128 / 256 槽设备对照
 
-`run_glm_capacity_pair.py` 用同一套 QAIRT 库和 Nominal 档运行四条用例。
+`run_glm_capacity_pair.py` 用同一套 QAIRT 库和 Nominal 档运行五条用例。
 粤语夹具在两个容量下均使用 105 个 prompt token，并请求 32 个新 token。
 上限夹具使用 255 个 prompt token，分别请求 4 个和 1 个新 token。
+128 槽 runner 还须在推理前明确拒绝该上限夹具。
 上限单 token 用例的 `limit` 预期由请求预算推导。
 
 下面的设备路径是示例。先将运行库、两套图包、两个 profile runner 和
@@ -157,9 +158,10 @@ python -B research/glm-asr/run_glm_capacity_pair.py --runtime /data/local/tmp/pv
 ```
 
 默认只写 `plan.json`。用新的输出目录并追加 `--run` 后，脚本通过
-EasyTier 验证设备、逐项校验预置资产并执行四条用例。原始日志与
+EasyTier 验证设备、逐项校验预置资产并执行五条用例。原始日志与
 `results.json` 记录 token、停止原因、Decoder 步数、耗时和温度，
-以及和冻结参考的逐条比对结果。
+以及和冻结参考的逐条比对结果。每条结果随运行保存。整轮出现不匹配
+或运行错误时返回非零状态。
 
 ### GLM 批量解码与候选生成
 
