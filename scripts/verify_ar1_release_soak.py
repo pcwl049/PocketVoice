@@ -20,6 +20,15 @@ BUNDLE = f"/data/user/0/{PACKAGE}/files/ar1-06"
 PORT = 27000
 
 
+def new_head_trace_lines(raw, seen):
+    for line in raw.splitlines():
+        if (line not in seen and any(marker in line for marker in (
+                "STT_Native: Audio cb:", "STT_Native: Recognize OK ", "STT_Native: Recognize failed ",
+                "Qwen3Ar1: AR1 trace: request start", "Qwen3Ar1: AR1 trace: first head complete"))):
+            seen.add(line)
+            yield line
+
+
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
@@ -191,6 +200,8 @@ def run(args, artifact, inventory, packet, expected, segment):
     stop_requested = None
     installed = stage_created = start_attempted = False
     summary = dict(requests=0, graceful_stop=False, cleanup_verified=False)
+    head_trace_since = anchor
+    head_trace_seen = set()
 
     def sample_resources(phase):
         entries = summary["resource_samples"]
@@ -212,6 +223,19 @@ def run(args, artifact, inventory, packet, expected, segment):
 
     def logs(since):
         return shell(f"logcat -d -T {shlex.quote(since)} --pid={pid}")
+
+    def checkpoint_head_trace():
+        nonlocal head_trace_since
+        try:
+            raw = command(*adb, "shell", f"logcat -d -v threadtime -T {shlex.quote(head_trace_since)} "
+                          f"--pid={pid} -s STT_Native:I Qwen3Ar1:I", timeout=10)
+        except subprocess.SubprocessError as error:
+            summary.setdefault("head_trace_errors", []).append(dict(since=head_trace_since, error=str(error)))
+            return
+        with (args.output / "head-trace.log").open("a", encoding="utf-8") as stream:
+            for line in new_head_trace_lines(raw, head_trace_seen):
+                stream.write(line + "\n")
+                head_trace_since = line[:18]
 
     def record_pauses():
         events = shell(f"logcat -d -b events -T {shlex.quote(anchor)} -s wm_pause_activity")
@@ -316,6 +340,7 @@ def run(args, artifact, inventory, packet, expected, segment):
                                                        encoding="utf-8")
         sample_resources("start")
         next_sample = 300
+        next_trace_checkpoint = 60
         with (args.output / "responses.jsonl").open("w", encoding="utf-8") as stream:
             while True:
                 now = time.monotonic()-start
@@ -342,7 +367,10 @@ def run(args, artifact, inventory, packet, expected, segment):
                     summary["final_request_started_at_s"] = request_at
                     summary["end_request_at_s"] = elapsed
                     break
-                time.sleep(max(0, min(args.interval, args.seconds - elapsed)))
+                if elapsed >= next_trace_checkpoint:
+                    checkpoint_head_trace()
+                    next_trace_checkpoint = (int(elapsed) // 60 + 1) * 60
+                time.sleep(max(0, min(args.interval, args.seconds - elapsed) - (time.monotonic() - finished)))
         sample_resources("after-final-request")
         require_visible(pid, started)
         if record_pauses():
@@ -353,6 +381,7 @@ def run(args, artifact, inventory, packet, expected, segment):
         confirmation_ms = stop_service(30, "stop.log")
         summary.update(graceful_stop=True, stop_request_at_s=stop_requested-start,
                        stop_confirmation_ms=confirmation_ms)
+        checkpoint_head_trace()
         (args.output / "memory-after-stop.txt").write_text(shell(f"dumpsys meminfo {PACKAGE}") + "\n",
                                                            encoding="utf-8")
     except (Exception, KeyboardInterrupt) as error:
