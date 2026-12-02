@@ -152,8 +152,11 @@ def run(args, artifact, inventory, packet, expected, segment):
             stop_log = logs(stop_anchor)
             stopped = "Engine thread stopped" in stop_log and "PocketVoice foreground service stopped" in stop_log
             if not listening() and not service_running() and (stopped or not require_stop_logs):
+                confirmation_ms = (time.monotonic() - stop_requested) * 1000
                 (args.output / receipt).write_text(stop_log + "\n", encoding="utf-8")
-                return (time.monotonic() - stop_requested) * 1000
+                if confirmation_ms > timeout * 1000:
+                    break
+                return confirmation_ms
             time.sleep(0.5)
         raise RuntimeError("Service STOP did not verify resource release")
 
@@ -222,15 +225,18 @@ def run(args, artifact, inventory, packet, expected, segment):
                 response = recognize(forward, packet, segment)
                 if response != expected:
                     raise RuntimeError("Recognition differs from the frozen reference")
-                elapsed = time.monotonic() - start
-                latency = (time.monotonic() - before) * 1000
+                finished = time.monotonic()
+                elapsed = finished - start
+                request_at = before - start
+                latency = (finished - before) * 1000
                 thermal = shell("dumpsys thermalservice | grep 'Thermal Status:'; cmd battery get -f temp")
-                stream.write(json.dumps(dict(elapsed_s=elapsed, response_ms=latency, segment=segment,
+                stream.write(json.dumps(dict(request_at_s=request_at, elapsed_s=elapsed, response_ms=latency, segment=segment,
                                              text=response, thermal=thermal), ensure_ascii=False) + "\n")
                 stream.flush()
                 summary["requests"] += 1
                 print(f"Request {summary['requests']} accepted at {elapsed:.1f}s", flush=True)
-                if before - start >= args.seconds:
+                if request_at >= args.seconds:
+                    summary["final_request_started_at_s"] = request_at
                     summary["end_request_at_s"] = elapsed
                     break
                 time.sleep(max(0, min(args.interval, args.seconds - elapsed)))
