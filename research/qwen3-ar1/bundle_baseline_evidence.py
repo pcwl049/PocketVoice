@@ -24,6 +24,33 @@ def indexed(path, key):
     return result
 
 
+def dsp_heap_receipt(directory):
+    receipts = read(directory / "summary.json")
+    report = {}
+    for model in ("06", "17"):
+        source = receipts[model]
+        log = (directory / f"{model}.log").read_text(encoding="utf-8-sig")
+        rows = [line.split(",") for line in log.splitlines()]
+        events = []
+        for row in rows:
+            if row[0] == "dsp_profile" and row[2].startswith("DSP:"):
+                _, phase, tag, kind, unit, value = row
+                events.append(dict(phase=phase, tag=tag, type=int(kind), unit=int(unit), value=int(value)))
+        labels = [(e["phase"], e["tag"], e["type"], e["unit"]) for e in events]
+        expected = [("load", "DSP:before_context_created", 100, 2),
+                    ("free", "DSP:after_context_freed", 500, 2)]
+        freed = [int(r[1]) for r in rows if r[0] == "dsp_heap_context_free"]
+        exits = [int(r[1]) for r in rows if r[0] == "runner_exit_code"]
+        wavs = [r[1] for r in rows if r[0] == "wav"]
+        if (labels != expected or events != source["events"] or freed != source["free_statuses"]
+                or freed != [0] * 10 or exits != [0] or source["returncode"] != 0 or wavs != [source["wav"]]):
+            raise ValueError(f"Invalid DSP heap endpoint receipt for model {model}")
+        report[model] = dict(wav=wavs[0], before_first_context_bytes=events[0]["value"],
+                             after_final_context_bytes=events[1]["value"], contexts_freed=len(freed),
+                             inference_private_heap_peak_bytes=None)
+    return report
+
+
 def build(root, output):
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as tmp:
@@ -44,6 +71,9 @@ def write_archive(root, output, work):
     if (len(clips), len(ids), len(wavs), sum(len(c["segments"]) for c in clips)) != (1315, 1315, 1410, 1410):
         raise ValueError("Unexpected official split or segmentation")
     files = {manifest, resources / "run-spec.json", root / "phone-asset-sha256.json", root / "ascend-paired-summary.json"}
+    heap = replay / "dsp-heap-profile"
+    heap_report = dsp_heap_receipt(heap)
+    files.update(heap / name for name in ("06.log", "17.log", "summary.json"))
     inventory_file = root / "ascend-test-inventory.jsonl"
     inventory_summary = root / "ascend-test-inventory.json"
     inventory = indexed(inventory_file, "id")
@@ -129,12 +159,14 @@ def write_archive(root, output, work):
                 process_lifetime_rss=sum(r["request_usage"].get("process_lifetime_peak_rss_kib") is not None
                                          for r in runs),
                 nearby_thermal=sum(r["nearest_device_thermal_sample"] is not None for r in runs))
+        z.writestr("dsp-heap-endpoints.json", json.dumps(heap_report, indent=2)+"\n")
         z.writestr("coverage.json", json.dumps(coverage, indent=2)+"\n")
         z.writestr("README.txt", (
             "SM8735 HTP v73 / QAIRT 2.52.1 / ASCEND test / 128 slots / Nominal\n"
             "requests.jsonl: 1410 segments per model. reference is the full utterance transcript.\n"
             "ascend-test-inventory.jsonl supplies original clip durations; coverage.json counts covered PCM frames.\n"
             "bf16, frozen_htp and resource_replay are three separate runs. Frozen timing nulls are unmeasured.\n"
+            "dsp-heap-endpoints.json reports DSP total heap before creation and after release; inference peak is unmeasured.\n"
             "Resource RSS is the process lifetime high-water mark; thermal samples are nearby in time.\n"
             "Original and replay logs live in ascend-htp-{model}/ and resource-full-20261201/.\n"
             "baseline-timings-{model}.json gives segment P50/P95/P99, first token, and real-time factors.\n"
