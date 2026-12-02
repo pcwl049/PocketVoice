@@ -1,0 +1,44 @@
+{
+  "wav": "ascend-01088-0.wav",
+  "reference": "the main for engine system",
+  "intervention": {
+    "index": 3,
+    "original": 43754,
+    "replacement": 7760
+  },
+  "stock": {
+    "tokens": [
+      73,
+      4788,
+      412,
+      43754,
+      4368,
+      46,
+      59253
+    ],
+    "text": "I mean for Angel System.",
+    "word_edits": 3,
+    "stop": "eos"
+  },
+  "swap": {
+    "tokens": [
+      73,
+      4788,
+      412,
+      7760,
+      6143,
+      1106,
+      2186,
+      46,
+      59253
+    ],
+    "text": "I mean for Angela's system.",
+    "word_edits": 4,
+    "stop": "eos"
+  },
+  "words": 5,
+  "identical_pre_intervention_head_sha256": {
+    "head-input.f32": "048ec78690de1f6c3bedfb6375f27c40eba38064c676e594c9fe961a463ac35a",
+    "head-logits.f32": "afa7ae414f3daeabc7231604ec553da1ea13e3c19d07cdd87948abff67b45594"
+  }
+}
