@@ -1053,6 +1053,9 @@ printf 'dflash_sha256,%s\n' "${digest%% *}"
 
 - 配对试验使用同一新版隔离 APK、0.6B AR1/128 图包与 5.1 秒固定音频，以 Turbo 下启用或关闭 RPC 延迟与轮询组合做 AB/BA。每臂 66 秒、12 次手机本地协议回环请求；48/48 逐字节文本一致，四臂均正常 STOP 并释放监听。全程放电，亮度 1,541、系统热档 0，电池温度 41.1–41.7 °C，电量 55%→54%。启用轮询时热整句 P50/P95 由 970/1,000 ms 降至 800/810 ms，首 token P50/P95 由 194.5/205 ms 降至 158.5/162 ms，RTF 中位数约由 0.190 降至 0.157。四次服务就绪为 4.54–4.59 秒，采样最高 PSS/RSS 为 187,898/324,400 KiB。关闭和开启轮询的整机能耗均值为 3.432、3.651 J/音频秒，两组分别增加 0.400、0.037 J/音频秒。能耗包含亮屏和请求间隙，结果覆盖这一段音频和所测放电窗口。脚本校验每条文本、实际投票、轮询复位和 STOP。数据与版本指纹见 `$EVIDENCE/pocketvoice-apk-policy/paired-20261201-193401/summary.json`，复现入口为 `$EXPERIMENT_SCRIPTS/pocketvoice-run-apk-paired.py --run`。
 
+  从两组原始电流和电压日志重算。同一测试窗口分别按前样本保持、线性插值、后样本保持积分。开轮询减关轮询的整机能耗增量在 AB 为 +0.396 至 +0.407 J/音频秒，在 BA 为 +0.027 至 +0.045 J/音频秒，方向对三种积分约定一致，但两组幅度相差明显。两组内开轮询的热请求中位数分别快 170 和 155 ms，窗口两端的进程 CPU 时间差分别多 11.51 和 6.99 秒。电流/电压约每 1.04–1.12 秒采集，不能由这些读数推断硬件电量计误差或单次推理能耗。此对照支持将轮询保留为有延迟收益、需承担整机能耗的实验设置；自然热降档仍缺同版本实测。原始日志、审计脚本与预期结果在 `build/h05-power-evidence/PocketVoice-H05-release-power-pairs.zip`，可从解包目录调用 `python tools/audit_h05_power_interpolation.py . tools/pocketvoice-report-apk-paired.py`。[两组及三种积分口径](h05-power-interpolation.json)
+
+
 - 宿主机用当前隔离分支的原始投票代码和 QAIRT 头文件检查 10 种热档与错误路径。模拟正常、轻度、中度、读取错误、温度恢复与热服务不可用，以及强制 Nominal、Turbo/RPC 配置失败和轮询复位重试。调用顺序、投票 ID 和析构清理全部符合预期。此处模拟的是 Android 热档返回值与 QNN 回执，自然升温降档仍须实机观测。生成入口为 `$EXPERIMENT_SCRIPTS/pocketvoice-apk-thermal-policy-test.py`，构建命令与结果见 `$EVIDENCE/pocketvoice-apk-policy/thermal-host-20261201/`。
 
 - 给隔离包补做锁屏恢复探针时，手机安装文件与本地 Debug APK 的 SHA-256 一致，锁屏前本机回环逐字节匹配固定文本。90 秒内未同时捕获锁屏和熄屏状态，因而没有执行锁屏期间及解锁首条识别。隔离包已卸载，监听已关闭。证据见 `$EVIDENCE/pocketvoice-apk-policy/lock-20261201-174145/`。

@@ -1,0 +1,113 @@
+{
+  "apk_sha256": "b070c8d7899dd986fe6cb22e384783ac8295eb9711cf8dfeb3f4b0ec7f1c41d4",
+  "legs": [
+    {
+      "mode": "poll",
+      "energy_J_per_audio_second": {
+        "left_hold": 3.8061431522875826,
+        "linear": 3.7949626410481296,
+        "right_hold": 3.785981397058824
+      },
+      "samples": 67,
+      "current_values": 57,
+      "gap_ms": [
+        1050,
+        1090
+      ],
+      "cpu_s": 42.92,
+      "temp_tenths_c": [
+        411,
+        415
+      ],
+      "request_median_ms": 800.0
+    },
+    {
+      "mode": "no-poll",
+      "energy_J_per_audio_second": {
+        "left_hold": 3.3993037732026137,
+        "linear": 3.394811954621849,
+        "right_hold": 3.3899108830065354
+      },
+      "samples": 66,
+      "current_values": 61,
+      "gap_ms": [
+        1040,
+        1120
+      ],
+      "cpu_s": 31.41,
+      "temp_tenths_c": [
+        415,
+        415
+      ],
+      "request_median_ms": 970.0
+    },
+    {
+      "mode": "no-poll",
+      "energy_J_per_audio_second": {
+        "left_hold": 3.4676429697712425,
+        "linear": 3.470173183339269,
+        "right_hold": 3.4734892406862756
+      },
+      "samples": 66,
+      "current_values": 58,
+      "gap_ms": [
+        1050,
+        1090
+      ],
+      "cpu_s": 30.9,
+      "temp_tenths_c": [
+        417,
+        415
+      ],
+      "request_median_ms": 965.0
+    },
+    {
+      "mode": "poll",
+      "energy_J_per_audio_second": {
+        "left_hold": 3.51303433251634,
+        "linear": 3.5067664833905634,
+        "right_hold": 3.500543973692811
+      },
+      "samples": 66,
+      "current_values": 58,
+      "gap_ms": [
+        1050,
+        1090
+      ],
+      "cpu_s": 37.89,
+      "temp_tenths_c": [
+        417,
+        417
+      ],
+      "request_median_ms": 810.0
+    }
+  ],
+  "pairs": [
+    {
+      "order": [
+        "poll",
+        "no-poll"
+      ],
+      "poll_minus_no_poll_J_per_audio_second": {
+        "left_hold": 0.4068393790849689,
+        "linear": 0.4001506864262807,
+        "right_hold": 0.39607051405228866
+      },
+      "poll_minus_no_poll_CPU_s": 11.510000000000002,
+      "poll_minus_no_poll_request_median_ms": -170.0
+    },
+    {
+      "order": [
+        "no-poll",
+        "poll"
+      ],
+      "poll_minus_no_poll_J_per_audio_second": {
+        "left_hold": 0.045391362745097474,
+        "linear": 0.03659330005129435,
+        "right_hold": 0.02705473300653516
+      },
+      "poll_minus_no_poll_CPU_s": 6.990000000000002,
+      "poll_minus_no_poll_request_median_ms": -155.0
+    }
+  ]
+}
