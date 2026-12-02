@@ -6,6 +6,11 @@ import math
 from pathlib import Path
 import wave
 
+from audit_strict_verifier import EOS_IDS
+
+
+VOCABULARY_SIZE = 151936
+
 
 def groups(path):
     rows = {}
@@ -22,12 +27,27 @@ def groups(path):
     return rows
 
 
-def take_row(wav, data, path, width, seconds, older):
+def take_row(wav, data, path, width, slots, seconds, older):
     windows = data["oracle_round"]
     expected = [tuple(map(int, x[:2])) for x in data["token"]]
     compared = [tuple(map(int, x)) for x in data["oracle_token"]]
-    if not windows or [row[:2] for row in compared] != expected[1:]:
+    if not expected or not windows or [row[:2] for row in compared] != expected[1:]:
         raise ValueError(f"{path}/{wav}: oracle not aligned to native AR1")
+    (stop,), = data["stop"]
+    tokens = [token for _, token in expected]
+    prompt_rows = data.get("prompt_rows", [])
+    prompt = None
+    if prompt_rows:
+        (value,), = prompt_rows
+        prompt = int(value)
+    if (expected != list(enumerate(tokens)) or not len(tokens) <= slots
+            or (prompt is not None and not 0 < prompt <= slots - len(tokens))
+            or any(not 0 <= token < VOCABULARY_SIZE for token in tokens)
+            or any(not 0 <= row[2] < VOCABULARY_SIZE for row in compared)):
+        raise ValueError(f"{path}/{wav}: invalid token positions, vocabulary or context budget")
+    if (stop != "eos" or tokens[-1] not in EOS_IDS or EOS_IDS.intersection(tokens[:-1])
+            or data.get("limit_reason")):
+        raise ValueError(f"{path}/{wav}: invalid native EOS trace in the natural-stop matrix")
     position = 1
     prefix = 0
     late_name = "decoder_and_head_wall_ms" if older else "rerank_ms"
@@ -51,7 +71,6 @@ def take_row(wav, data, path, width, seconds, older):
             raise ValueError(f"{path}/{wav}: invalid stage times")
         for name, value in zip(totals, values, strict=True):
             totals[name] += value
-    stop, = data["stop"]
     compared_count, exact_count, accepted_count = position-1, position-1-len(mismatches), prefix
     summary = data["oracle_summary"]
     if (not older or summary) and summary != [[str(compared_count), str(exact_count), str(accepted_count)]]:
@@ -59,15 +78,19 @@ def take_row(wav, data, path, width, seconds, older):
     if len(expected) != position:
         raise ValueError(f"{path}/{wav}: final native token missing")
     blocks = [tuple(map(int, x)) for x in data["rollback"]]
-    return dict(wav=wav, source=path.name, seconds=seconds, stop=stop[0], windows=len(windows),
+    return dict(wav=wav, source=path.name, seconds=seconds, stop=stop, prompt_rows=prompt, windows=len(windows),
                 compared=compared_count, exact=exact_count, accepted=prefix, mismatches=mismatches,
+                premature_eos=sum(before not in EOS_IDS and after in EOS_IDS for _, before, after in mismatches),
+                wrong_eos_id=sum(before in EOS_IDS and after in EOS_IDS for _, before, after in mismatches),
+                missing_eos=sum(before in EOS_IDS and after not in EOS_IDS for _, before, after in mismatches),
                 injection_cases=len(blocks), injection_passed=sum(bool(row[-1] and row[-2]) for row in blocks), **totals)
 
 
 def aggregate(rows):
-    fields = ("windows", "compared", "exact", "accepted", "injection_cases", "injection_passed", "snapshot_ms",
+    fields = ("windows", "compared", "exact", "accepted", "premature_eos", "wrong_eos_id", "missing_eos",
+              "injection_cases", "injection_passed", "snapshot_ms",
               "decoder_graph_ms", "head_ms", "decoder_and_head_wall_ms", "rerank_ms", "verifier_ms")
-    result = {"requests": len(rows)}
+    result = {"requests": len(rows), "requests_with_prompt_rows": sum(row["prompt_rows"] is not None for row in rows)}
     for field in fields:
         result[field] = sum(r[field] for r in rows) if rows and all(field in r for r in rows) else None
     result["ms_per_candidate"] = result["verifier_ms"] / result["compared"] if result["compared"] else None
@@ -120,7 +143,7 @@ def main():
         ("17",256,4,args.ar4_256,"oracle-?.log",6),
         ("17",256,8,f/"qwen17-ar8-slots256-native-tail-20261201-220827","*.wav.log",3),
     ]:
-        rows = [take_row(wav, fields, path, width, duration(wav), model == "06" and slots == 128)
+        rows = [take_row(wav, fields, path, width, slots, duration(wav), model == "06" and slots == 128)
                 for path in sorted(directory.glob(pattern))
                 for wav, fields in groups(path).items()]
         if (len(rows) != clips or len({row["wav"] for row in rows}) != clips
@@ -144,7 +167,7 @@ def main():
                 seconds = duration(wav)
                 if seconds is None or not 0 < seconds < 4:
                     raise ValueError(f"Unverified short WAV duration: {wav}")
-                rows.append(take_row(wav, data, path, width, seconds, False))
+                rows.append(take_row(wav, data, path, width, 256, seconds, False))
             if len(rows) != 2:
                 raise ValueError(f"Missing supplemental short cases for AR{width}")
             report[f"06/256/AR{width}"]["supplemental_short"] = dict(all=aggregate(rows), rows=rows)
