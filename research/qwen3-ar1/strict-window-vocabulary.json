@@ -1,0 +1,172 @@
+{
+  "ascend-00040-0.wav.window.json": {
+    "index": 4,
+    "correct": 11,
+    "wrong": 498,
+    "arms": {
+      "shadow": {
+        "native": {
+          "correct_minus_wrong": -1.0255966186523438,
+          "clipped": 0
+        },
+        "shadow": {
+          "correct_minus_wrong": -1.0255470275878906,
+          "clipped": 0
+        }
+      },
+      "native": {
+        "native": {
+          "correct_minus_wrong": 0.075286865234375,
+          "clipped": 0
+        },
+        "shadow": {
+          "correct_minus_wrong": 0.07715606689453125,
+          "clipped": 0
+        }
+      }
+    },
+    "disjoint_cells": 2039,
+    "max_cell_gap": 12.38801673611032,
+    "full_vocab_fp64": {
+      "shadow": {
+        "top5": [
+          {
+            "token": 498,
+            "score": 43.170600384227924
+          },
+          {
+            "token": 11,
+            "score": 42.14502210196585
+          },
+          {
+            "token": 421,
+            "score": 32.92622661633581
+          },
+          {
+            "token": 13,
+            "score": 28.31581148559448
+          },
+          {
+            "token": 614,
+            "score": 27.679430345881144
+          }
+        ],
+        "correct_rank": 2,
+        "wrong_rank": 1,
+        "correct_minus_wrong": -1.0255782822620745
+      },
+      "native": {
+        "top5": [
+          {
+            "token": 11,
+            "score": 42.36237406045668
+          },
+          {
+            "token": 498,
+            "score": 42.28709046878267
+          },
+          {
+            "token": 421,
+            "score": 32.218452470467305
+          },
+          {
+            "token": 614,
+            "score": 28.29225563492296
+          },
+          {
+            "token": 13,
+            "score": 28.234529267243488
+          }
+        ],
+        "correct_rank": 1,
+        "wrong_rank": 2,
+        "correct_minus_wrong": 0.07528359167400822
+      }
+    }
+  },
+  "ascend-00764-0.wav.window.json": {
+    "index": 14,
+    "correct": 3837,
+    "wrong": 57553,
+    "arms": {
+      "shadow": {
+        "native": {
+          "correct_minus_wrong": -0.8419342041015625,
+          "clipped": 3
+        },
+        "shadow": {
+          "correct_minus_wrong": -0.8172607421875,
+          "clipped": 0
+        }
+      },
+      "native": {
+        "native": {
+          "correct_minus_wrong": 0.30658721923828125,
+          "clipped": 0
+        },
+        "shadow": {
+          "correct_minus_wrong": 0.3064155578613281,
+          "clipped": 0
+        }
+      }
+    },
+    "disjoint_cells": 2036,
+    "max_cell_gap": 88.5106402075404,
+    "full_vocab_fp64": {
+      "shadow": {
+        "top5": [
+          {
+            "token": 57553,
+            "score": 33.651020200750914
+          },
+          {
+            "token": 3837,
+            "score": 32.83374213607394
+          },
+          {
+            "token": 13,
+            "score": 30.023656347332697
+          },
+          {
+            "token": 1773,
+            "score": 29.23740240706022
+          },
+          {
+            "token": 111606,
+            "score": 26.97304640804203
+          }
+        ],
+        "correct_rank": 2,
+        "wrong_rank": 1,
+        "correct_minus_wrong": -0.8172780646769766
+      },
+      "native": {
+        "top5": [
+          {
+            "token": 3837,
+            "score": 33.642926175080824
+          },
+          {
+            "token": 57553,
+            "score": 33.336356934929626
+          },
+          {
+            "token": 13,
+            "score": 32.1662405978323
+          },
+          {
+            "token": 1773,
+            "score": 29.87224298413316
+          },
+          {
+            "token": 11319,
+            "score": 27.051420875802844
+          }
+        ],
+        "correct_rank": 1,
+        "wrong_rank": 2,
+        "correct_minus_wrong": 0.30656924015119813
+      }
+    }
+  }
+}
