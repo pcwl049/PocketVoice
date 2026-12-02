@@ -896,6 +896,18 @@ DFlash 的 1.7B 公开权重依赖 Decoder 第 2、8、14、20、26 层的中间
 
 另用 `verify_dflash_bf16.py <目标目录> <草稿目录> <新输出目录> <一个或多个WAV> --width 4` 在 Debian 执行实时 BF16 验证。真实目标模型完成多模态 prefill，每轮输入 anchor 和最多三个候选，按目标 logits 判定；同时只保留已消费输入行对应的 KV 和五层特征。独立 greedy 序列仅用于生成后的比较。中文/英文/混说各经过 9/3/3 轮，完整生成 19/12/9 个 token，三句均与独立目标逐 token 匹配且 EOS。15 轮中有 10 轮裁短 KV，共丢弃 23 个暂算行，最终接受 27 个草稿候选。逐轮实际 target argmax、纠正和游标可由[配对记录](dflash-bf16-ar4.json)复核。该组是 CPU 正确性对照，尚未测量 HTP 端到端时延或功耗。
 
+**CPU 配对计时与草稿 Head 裁行。** Debian Xeon E5-2686 v4，PyTorch 2.6.0+cpu，3 线程，BF16 eager。每句先让两条路径各预热一次，再按 greedy、DFlash、DFlash、greedy 顺序运行。每次新建 KV，从同一份 processor 输出计到生成 token 返回，包含音频 Encoder、prefill、草稿、验证和回滚。模型加载、读 WAV、processor 与网络均在计时外。每个配置都是三句六对。
+
+| AR4 验证时的草稿词表投影 | greedy / DFlash P50（秒） | greedy / DFlash P95（秒） | 同句配对耗时变化中位数 |
+| --- | ---: | ---: | ---: |
+| 完整 15 行 | 12.58 / 13.76 | 21.25 / 28.78 | +18.82% |
+| 只投影所需 4 行 | 11.78 / 12.61 | 21.00 / 26.76 | +11.93% |
+
+DFlash 仍执行完整 16 槽双向 attention。只在草稿最终 norm 之后截取所需行，再乘完整目标词表矩阵。固定三句对应的 15 个窗口，逐窗口同一 hidden 上交错测量两种投影。60 行共 9,116,160 个 BF16 logits 全部相同，包括存在并列最高分的行。含 argmax 的投影 P50 从 280.79 ms 降至 79.85 ms。实际生成时的所有窗口候选、目标判定、KV 裁剪、最终 token 与 EOS 也逐项相同。两个整句配置的 24 次计时输出均匹配独立 greedy；四行版本六对均慢于同组 greedy。CPU 的局部节省尚未转化为整句收益，维持实验选项。P95 为六次观测的线性插值，样本集中于三条录音。
+
+复现整句计时用上述命令加 `--paired`，四行版本另加 `--narrow-head`，分别写入不同目录。复现投影用 `profile_dflash_head.py <草稿目录> <目标model.safetensors> --case <特征.safetensors> <对应的宽度回放.json>`，可重复传入 `--case`。同一[配对记录](dflash-bf16-ar4.json)内保留逐次毫秒数与逐窗投影回执。
+
+
 
 
 

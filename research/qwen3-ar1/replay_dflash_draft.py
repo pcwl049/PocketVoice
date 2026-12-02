@@ -10,13 +10,18 @@ from safetensors.torch import load_file
 from model.release import load_release  # From jimburtoft/qwen3-asr-dflash on PYTHONPATH.
 
 
-def propose(draft, embedding, features, anchor):
+def draft_states(draft, embedding, features, anchor):
     pos = features.shape[1]
     block = torch.full((1, draft.cfg.block_size), draft.cfg.mask_token_id)
     block[0, 0] = anchor
-    state = draft(embedding[block], features, torch.arange(pos, pos+draft.cfg.block_size)[None],
-                  torch.arange(pos)[None], None)
-    return (state[:, 1:] @ embedding.T).argmax(-1)[0].tolist()
+    return draft(embedding[block], features, torch.arange(pos, pos+draft.cfg.block_size)[None],
+                 torch.arange(pos)[None], None)
+
+
+def propose(draft, embedding, features, anchor, head_rows=None):
+    state = draft_states(draft, embedding, features, anchor)
+    output_rows = state[:, 1:] if head_rows is None else state[:, 1:1+head_rows]
+    return (output_rows @ embedding.T).argmax(-1)[0].tolist()
 
 
 @torch.inference_mode()

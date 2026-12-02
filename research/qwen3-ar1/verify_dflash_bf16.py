@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+from time import perf_counter
 import wave
 
 import numpy as np
@@ -12,11 +13,10 @@ from replay_dflash_draft import load_release, propose
 
 
 @torch.inference_mode()
-def verify(target, draft, request, width):
+def generate_draft(target, draft, request, width, narrow_head=False):
     limit = 64
     eos = target.generation_config.eos_token_id
     prompt = request["input_ids"].shape[1]
-    reference = target.generate(**request, do_sample=False, max_new_tokens=limit)[0, prompt:].tolist()
     states = {}
     def observe(i):
         def hook(_layer, _inputs, hidden):
@@ -34,8 +34,9 @@ def verify(target, draft, request, width):
             pos = prompt + len(published) - 1
             if cache.get_seq_length() != pos or context.shape[1] != pos:
                 raise ValueError("Target KV and DFlash context disagree with the publication cursor")
-            proposed = propose(draft, target.get_input_embeddings().weight, context, published[-1])
-            proposed = proposed[:min(width, limit-len(published))]
+            needed = min(width, limit-len(published))
+            proposed = propose(draft, target.get_input_embeddings().weight, context, published[-1],
+                               needed if narrow_head else None)[:needed]
             block = torch.tensor([[published[-1], *proposed[:-1]]])
             batch = target(input_ids=block, use_cache=True, past_key_values=cache)
             cache = batch.past_key_values
@@ -57,14 +58,39 @@ def verify(target, draft, request, width):
             context = torch.cat((context, rows), dim=1)
             rounds.append(dict(anchor_index=start-1, proposed=proposed, target=decisions,
                                accepted=accepted, published=used, discarded_kv_rows=len(proposed)-used))
-        diff = next((i for i, (a, b) in enumerate(zip(reference, published)) if a != b), None)
-        if diff is None and len(reference) != len(published):
-            diff = min(len(reference), len(published))
-        return dict(width=width, prompt_rows=prompt, reference=reference, generated=published, first_difference=diff,
+        return dict(width=width, prompt_rows=prompt, generated=published,
                     stop="eos" if published[-1] in eos else "limit", rounds=rounds)
     finally:
         for hook in hooks:
             hook.remove()
+
+
+@torch.inference_mode()
+def verify(target, draft, request, width, paired=False, narrow_head=False):
+    prompt = request["input_ids"].shape[1]
+    def greedy():
+        return target.generate(**request, do_sample=False, max_new_tokens=64)[0, prompt:].tolist()
+
+    reference = greedy()
+    result = generate_draft(target, draft, request, width, narrow_head)
+    published = result["generated"]
+    diff = next((i for i, (a, b) in enumerate(zip(reference, published)) if a != b), None)
+    if diff is None and len(reference) != len(published):
+        diff = min(len(reference), len(published))
+    result.update(reference=reference, first_difference=diff)
+    if paired:
+        # Both warm-ups above run on this recording. Each measured call starts a fresh cache.
+        trials = []
+        for arm in ("greedy", "dflash", "dflash", "greedy"):
+            start = perf_counter()
+            if arm == "greedy":
+                tokens = greedy()
+            else:
+                tokens = generate_draft(target, draft, request, width, narrow_head)["generated"]
+            elapsed = (perf_counter() - start) * 1000
+            trials.append(dict(arm=arm, elapsed_ms=elapsed, exact=tokens == reference))
+        result["paired_trials"] = trials
+    return result
 
 
 if __name__ == "__main__":
@@ -74,6 +100,8 @@ if __name__ == "__main__":
     cli.add_argument("output", type=Path)
     cli.add_argument("wavs", nargs="+", type=Path)
     cli.add_argument("--width", type=int, choices=(1, 2, 4, 8), default=4)
+    cli.add_argument("--paired", action="store_true", help="Time two warm, order-reversed greedy/DFlash pairs")
+    cli.add_argument("--narrow-head", action="store_true", help="Project only the needed rows to vocabulary logits")
     args = cli.parse_args()
     torch.set_num_threads(3)
     target = AutoModelForMultimodalLM.from_pretrained(args.checkpoint, local_files_only=True,
@@ -87,6 +115,8 @@ if __name__ == "__main__":
                 raise ValueError("Expected mono 16 kHz PCM16")
             samples = np.frombuffer(stream.readframes(stream.getnframes()), "<i2").astype(np.float32)/32768
         request = processor.apply_transcription_request(samples).to(target.device, target.dtype)
-        result = verify(target, draft, request, args.width)
+        result = verify(target, draft, request, args.width, args.paired, args.narrow_head)
+        if args.narrow_head:
+            result["narrow_head"] = True
         (args.output / f"{wav.stem}-ar{args.width}.json").write_text(json.dumps(result, indent=2)+"\n")
         print(wav.name, "first_difference", result["first_difference"], "rounds", len(result["rounds"]), flush=True)
