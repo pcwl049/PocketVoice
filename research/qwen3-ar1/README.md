@@ -913,6 +913,13 @@ DFlash 仍执行完整 16 槽双向 attention。只在草稿最终 norm 之后�
 
 复现缓存/greedy 对照用 `verify_dflash_bf16.py` 加 `--paired --narrow-head --cache-context`，直接缓存/重算对照把 `--paired` 换为 `--pair-caches`。冻结 anchor 的逐层比较用 `audit_dflash_context_cache.py <草稿目录> <目标model.safetensors> --case <特征.safetensors> <宽度4回放.json>`。[逐窗数值与配对耗时](dflash-bf16-context-cache.json)
 
+**九条独立留出。** 在运行本轮模型前，从 ASCEND 官方 test 的单段录音中排除前次的 `00002/00004`，按中文、英文、混说以及 <2 秒、2 至不足 4 秒、≥4 秒交叉分为九组。每组选 `SHA256("dflash-ar4-holdout-v1/"+五位录音ID)` 最小的一条。项目中文样例不属于该划分。使用独立 greedy 和实时 BF16 AR4（草稿 KV 缓存、四行 Head）对同一输入各生成一次。九句共 102 个 token、9 次 EOS，每句均与同机 greedy 完全一致。首 token 之后的 93 个位置中草稿命中 75 个，目标纠正 18 个；34 轮共裁去 43 个暂算 KV 行。逐轮数和连续接受数（中文/英文/混说）分别为 11/10/13 轮、25/26/24 个 token。
+
+同机 greedy 与之前冻结的 BF16 基线有 7/9 句一致。`00466` 在索引 3 的两候选于本次 BF16 均为 44.5，当前选 785，旧参照为 17949；`00317` 在索引 8 的当前 token 99901 为 43.75，旧参照 99190 为 43.5，排名第二。分数通过同机独立 greedy 的实际输出重新取得。与冻结 HTP AR1 比较，有 6/9 句逐 token 相同；额外一处为 `00995`。这些差异均已保留，未将不同后端的参考序列混作同机正确性结论。
+
+另以原本生成 18 个 token 的 `00702`，将共同生成预算设为 6，实际用窄尾窗完成，greedy 和 DFlash 均逐 token 匹配完整对照的前六项，停因为 LIMIT。可用 `verify_dflash_bf16.py` 加 `--cache-context --narrow-head` 复算；预算控制另传 `--max-new 6`。本组只测正确性，三个语言层各三条不构成全量精度或耗时评估。[选择规则、逐句输出、窗口与预算回执](dflash-bf16-heldout.json)
+
+
 
 **HTP v73 的五层特征端口。** 在 1.7B/256 槽冻结图中，第 2、14、26 层（按一基计数）对应起始层 0、12、24 三个块各自的第二层残差和。用 QAIRT DLC reader 在 AR1、AR64 两个图上逐项核对：`/Add_9` 的输入来自 attention 残差和 MLP down-projection，它的输出 `/input_layernorm_2/Cast_output_0` 是下一层 RMSNorm 的输入。保留原配对 DLC、SoC 85、v73、共享权重、O=3 的配置，在原 `qnn-context-binary-generator` 命令增加：
 

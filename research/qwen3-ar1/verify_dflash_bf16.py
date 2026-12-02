@@ -14,8 +14,7 @@ from dflash_context_cache import DraftContextCache
 
 
 @torch.inference_mode()
-def generate_draft(target, draft, request, width, narrow_head=False, cache_context=False):
-    limit = 64
+def generate_draft(target, draft, request, width, narrow_head=False, cache_context=False, limit=64):
     eos = target.generation_config.eos_token_id
     prompt = request["input_ids"].shape[1]
     states = {}
@@ -72,13 +71,14 @@ def generate_draft(target, draft, request, width, narrow_head=False, cache_conte
 
 
 @torch.inference_mode()
-def verify(target, draft, request, width, paired=False, narrow_head=False, cache_context=False, pair_caches=False):
+def verify(target, draft, request, width, paired=False, narrow_head=False, cache_context=False, pair_caches=False,
+           limit=64):
     prompt = request["input_ids"].shape[1]
     def greedy():
-        return target.generate(**request, do_sample=False, max_new_tokens=64)[0, prompt:].tolist()
+        return target.generate(**request, do_sample=False, max_new_tokens=limit)[0, prompt:].tolist()
 
     reference = greedy()
-    result = generate_draft(target, draft, request, width, narrow_head, cache_context)
+    result = generate_draft(target, draft, request, width, narrow_head, cache_context, limit)
     published = result["generated"]
     diff = next((i for i, (a, b) in enumerate(zip(reference, published)) if a != b), None)
     if diff is None and len(reference) != len(published):
@@ -87,7 +87,7 @@ def verify(target, draft, request, width, paired=False, narrow_head=False, cache
     if paired or pair_caches:
         control = "uncached" if pair_caches else "greedy"
         if pair_caches:
-            generate_draft(target, draft, request, width, narrow_head)
+            generate_draft(target, draft, request, width, narrow_head, limit=limit)
         # Both arms are warm on this recording. Each measured call starts a fresh cache.
         trials = []
         for arm in (control, "dflash", "dflash", control):
@@ -96,7 +96,7 @@ def verify(target, draft, request, width, paired=False, narrow_head=False, cache
                 tokens = greedy()
             else:
                 tokens = generate_draft(target, draft, request, width, narrow_head,
-                                        cache_context and arm != "uncached")["generated"]
+                                        cache_context and arm != "uncached", limit)["generated"]
             elapsed = (perf_counter() - start) * 1000
             trials.append(dict(arm=arm, elapsed_ms=elapsed, exact=tokens == reference))
         result["paired_trials"] = trials
@@ -110,12 +110,15 @@ if __name__ == "__main__":
     cli.add_argument("output", type=Path)
     cli.add_argument("wavs", nargs="+", type=Path)
     cli.add_argument("--width", type=int, choices=(1, 2, 4, 8), default=4)
+    cli.add_argument("--max-new", type=int, default=64, help="Generation budget including the target's first token")
     timings = cli.add_mutually_exclusive_group()
     timings.add_argument("--paired", action="store_true", help="Time two warm, order-reversed greedy/DFlash pairs")
     timings.add_argument("--pair-caches", action="store_true", help="Time order-reversed uncached/cached DFlash pairs")
     cli.add_argument("--narrow-head", action="store_true", help="Project only the needed rows to vocabulary logits")
     cli.add_argument("--cache-context", action="store_true", help="Reuse draft context projections after target verification")
     args = cli.parse_args()
+    if args.max_new < 1:
+        cli.error("--max-new must be positive")
     if args.pair_caches and not args.cache_context:
         cli.error("--pair-caches requires --cache-context")
     torch.set_num_threads(3)
@@ -131,7 +134,8 @@ if __name__ == "__main__":
             samples = np.frombuffer(stream.readframes(stream.getnframes()), "<i2").astype(np.float32)/32768
         request = processor.apply_transcription_request(samples).to(target.device, target.dtype)
         result = verify(target, draft, request, args.width, args.paired, args.narrow_head, args.cache_context,
-                        args.pair_caches)
+                        args.pair_caches, args.max_new)
+        result["max_new"] = args.max_new
         if args.cache_context:
             result["cache_context"] = True
         if args.narrow_head:

@@ -1,0 +1,1112 @@
+{
+  "selection": "ASCEND single segment, exclude 00002/00004; one minimum SHA256('dflash-ar4-holdout-v1/' + id) per language and duration stratum",
+  "duration_bounds_frames": [
+    32000,
+    64000
+  ],
+  "dtype": "BF16",
+  "width": 4,
+  "cache_context": true,
+  "narrow_head": true,
+  "cases": [
+    {
+      "id": "00601",
+      "wav": "ascend-00601-0.wav",
+      "language": "en",
+      "duration_bucket": 0,
+      "frames": 28480,
+      "eligible": 157,
+      "prompt": 38,
+      "reference": [
+        11528,
+        6364,
+        151704,
+        26155,
+        1012,
+        429,
+        13,
+        151645
+      ],
+      "generated": [
+        11528,
+        6364,
+        151704,
+        26155,
+        1012,
+        429,
+        13,
+        151645
+      ],
+      "stop": "eos",
+      "first_difference": null,
+      "frozen_bf16_matches": true,
+      "frozen_htp_matches": true,
+      "accepted": 6,
+      "discarded_kv_rows": 5,
+      "rounds": [
+        {
+          "anchor_index": 0,
+          "proposed": [
+            6364,
+            151704,
+            26155,
+            1012
+          ],
+          "target": [
+            6364,
+            151704,
+            26155,
+            1012
+          ],
+          "accepted": 4,
+          "published": 4,
+          "discarded_kv_rows": 0
+        },
+        {
+          "anchor_index": 4,
+          "proposed": [
+            429,
+            8664,
+            13,
+            151645
+          ],
+          "target": [
+            429,
+            13,
+            13,
+            151645
+          ],
+          "accepted": 1,
+          "published": 2,
+          "discarded_kv_rows": 2
+        },
+        {
+          "anchor_index": 6,
+          "proposed": [
+            151645,
+            13,
+            151645,
+            151645
+          ],
+          "target": [
+            151645,
+            198,
+            151645,
+            198
+          ],
+          "accepted": 1,
+          "published": 1,
+          "discarded_kv_rows": 3
+        }
+      ]
+    },
+    {
+      "id": "00466",
+      "wav": "ascend-00466-0.wav",
+      "language": "en",
+      "duration_bucket": 1,
+      "frames": 50305,
+      "eligible": 64,
+      "prompt": 56,
+      "reference": [
+        11528,
+        6364,
+        151704,
+        785,
+        1850,
+        1576,
+        358,
+        2167,
+        1513,
+        944,
+        1075,
+        10552,
+        13,
+        151645
+      ],
+      "generated": [
+        11528,
+        6364,
+        151704,
+        785,
+        1850,
+        1576,
+        358,
+        2167,
+        1513,
+        944,
+        1075,
+        10552,
+        13,
+        151645
+      ],
+      "stop": "eos",
+      "first_difference": null,
+      "frozen_bf16_matches": false,
+      "frozen_htp_matches": false,
+      "accepted": 13,
+      "discarded_kv_rows": 3,
+      "rounds": [
+        {
+          "anchor_index": 0,
+          "proposed": [
+            6364,
+            151704,
+            785,
+            1850
+          ],
+          "target": [
+            6364,
+            151704,
+            785,
+            1850
+          ],
+          "accepted": 4,
+          "published": 4,
+          "discarded_kv_rows": 0
+        },
+        {
+          "anchor_index": 4,
+          "proposed": [
+            1576,
+            358,
+            2167,
+            1513
+          ],
+          "target": [
+            1576,
+            358,
+            2167,
+            1513
+          ],
+          "accepted": 4,
+          "published": 4,
+          "discarded_kv_rows": 0
+        },
+        {
+          "anchor_index": 8,
+          "proposed": [
+            944,
+            1075,
+            10552,
+            13
+          ],
+          "target": [
+            944,
+            1075,
+            10552,
+            13
+          ],
+          "accepted": 4,
+          "published": 4,
+          "discarded_kv_rows": 0
+        },
+        {
+          "anchor_index": 12,
+          "proposed": [
+            151645,
+            151645,
+            151645,
+            151645
+          ],
+          "target": [
+            151645,
+            198,
+            198,
+            198
+          ],
+          "accepted": 1,
+          "published": 1,
+          "discarded_kv_rows": 3
+        }
+      ]
+    },
+    {
+      "id": "00708",
+      "wav": "ascend-00708-0.wav",
+      "language": "en",
+      "duration_bucket": 2,
+      "frames": 68480,
+      "eligible": 27,
+      "prompt": 71,
+      "reference": [
+        11528,
+        6364,
+        151704,
+        26040,
+        11,
+        2041,
+        21061,
+        2348,
+        13,
+        151645
+      ],
+      "generated": [
+        11528,
+        6364,
+        151704,
+        26040,
+        11,
+        2041,
+        21061,
+        2348,
+        13,
+        151645
+      ],
+      "stop": "eos",
+      "first_difference": null,
+      "frozen_bf16_matches": true,
+      "frozen_htp_matches": true,
+      "accepted": 7,
+      "discarded_kv_rows": 3,
+      "rounds": [
+        {
+          "anchor_index": 0,
+          "proposed": [
+            6364,
+            151704,
+            26040,
+            2041
+          ],
+          "target": [
+            6364,
+            151704,
+            26040,
+            11
+          ],
+          "accepted": 3,
+          "published": 4,
+          "discarded_kv_rows": 0
+        },
+        {
+          "anchor_index": 4,
+          "proposed": [
+            2041,
+            21061,
+            2487,
+            2487
+          ],
+          "target": [
+            2041,
+            21061,
+            2348,
+            2348
+          ],
+          "accepted": 2,
+          "published": 3,
+          "discarded_kv_rows": 1
+        },
+        {
+          "anchor_index": 7,
+          "proposed": [
+            13,
+            151645,
+            151645,
+            151645
+          ],
+          "target": [
+            13,
+            151645,
+            198,
+            198
+          ],
+          "accepted": 2,
+          "published": 2,
+          "discarded_kv_rows": 2
+        }
+      ]
+    },
+    {
+      "id": "00320",
+      "wav": "ascend-00320-0.wav",
+      "language": "mixed",
+      "duration_bucket": 0,
+      "frames": 30080,
+      "eligible": 66,
+      "prompt": 39,
+      "reference": [
+        11528,
+        6364,
+        151704,
+        23657,
+        1045,
+        3139,
+        13,
+        151645
+      ],
+      "generated": [
+        11528,
+        6364,
+        151704,
+        23657,
+        1045,
+        3139,
+        13,
+        151645
+      ],
+      "stop": "eos",
+      "first_difference": null,
+      "frozen_bf16_matches": true,
+      "frozen_htp_matches": true,
+      "accepted": 5,
+      "discarded_kv_rows": 5,
+      "rounds": [
+        {
+          "anchor_index": 0,
+          "proposed": [
+            6364,
+            151704,
+            109634,
+            773
+          ],
+          "target": [
+            6364,
+            151704,
+            23657,
+            3139
+          ],
+          "accepted": 2,
+          "published": 3,
+          "discarded_kv_rows": 1
+        },
+        {
+          "anchor_index": 3,
+          "proposed": [
+            264,
+            3139,
+            13,
+            151645
+          ],
+          "target": [
+            1045,
+            3139,
+            13,
+            151645
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 4,
+          "proposed": [
+            3139,
+            13,
+            151645,
+            151645
+          ],
+          "target": [
+            3139,
+            13,
+            151645,
+            198
+          ],
+          "accepted": 3,
+          "published": 3,
+          "discarded_kv_rows": 1
+        }
+      ]
+    },
+    {
+      "id": "00317",
+      "wav": "ascend-00317-0.wav",
+      "language": "mixed",
+      "duration_bucket": 1,
+      "frames": 58240,
+      "eligible": 153,
+      "prompt": 62,
+      "reference": [
+        11528,
+        8453,
+        151704,
+        36407,
+        85709,
+        18211,
+        103920,
+        20412,
+        99901,
+        101095,
+        1773,
+        151645
+      ],
+      "generated": [
+        11528,
+        8453,
+        151704,
+        36407,
+        85709,
+        18211,
+        103920,
+        20412,
+        99901,
+        101095,
+        1773,
+        151645
+      ],
+      "stop": "eos",
+      "first_difference": null,
+      "frozen_bf16_matches": false,
+      "frozen_htp_matches": false,
+      "accepted": 7,
+      "discarded_kv_rows": 9,
+      "rounds": [
+        {
+          "anchor_index": 0,
+          "proposed": [
+            8453,
+            151704,
+            99498,
+            102027
+          ],
+          "target": [
+            8453,
+            151704,
+            36407,
+            85709
+          ],
+          "accepted": 2,
+          "published": 3,
+          "discarded_kv_rows": 1
+        },
+        {
+          "anchor_index": 3,
+          "proposed": [
+            102027,
+            99332,
+            103920,
+            3837
+          ],
+          "target": [
+            85709,
+            99332,
+            103920,
+            20412
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 4,
+          "proposed": [
+            99332,
+            3837,
+            20412,
+            99190
+          ],
+          "target": [
+            18211,
+            103920,
+            103920,
+            99190
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 5,
+          "proposed": [
+            103920,
+            20412,
+            99190,
+            101095
+          ],
+          "target": [
+            103920,
+            20412,
+            99901,
+            101095
+          ],
+          "accepted": 2,
+          "published": 3,
+          "discarded_kv_rows": 1
+        },
+        {
+          "anchor_index": 8,
+          "proposed": [
+            101095,
+            1773,
+            151645,
+            151645
+          ],
+          "target": [
+            101095,
+            1773,
+            151645,
+            198
+          ],
+          "accepted": 3,
+          "published": 3,
+          "discarded_kv_rows": 1
+        }
+      ]
+    },
+    {
+      "id": "00995",
+      "wav": "ascend-00995-0.wav",
+      "language": "mixed",
+      "duration_bucket": 2,
+      "frames": 70400,
+      "eligible": 79,
+      "prompt": 72,
+      "reference": [
+        11528,
+        8453,
+        151704,
+        104515,
+        56007,
+        3837,
+        99486,
+        104710,
+        46944,
+        5754,
+        3837,
+        99486,
+        36587,
+        73670,
+        101531,
+        1773,
+        151645
+      ],
+      "generated": [
+        11528,
+        8453,
+        151704,
+        104515,
+        56007,
+        3837,
+        99486,
+        104710,
+        46944,
+        5754,
+        3837,
+        99486,
+        36587,
+        73670,
+        101531,
+        1773,
+        151645
+      ],
+      "stop": "eos",
+      "first_difference": null,
+      "frozen_bf16_matches": true,
+      "frozen_htp_matches": false,
+      "accepted": 12,
+      "discarded_kv_rows": 4,
+      "rounds": [
+        {
+          "anchor_index": 0,
+          "proposed": [
+            8453,
+            151704,
+            104515,
+            98297
+          ],
+          "target": [
+            8453,
+            151704,
+            104515,
+            56007
+          ],
+          "accepted": 3,
+          "published": 4,
+          "discarded_kv_rows": 0
+        },
+        {
+          "anchor_index": 4,
+          "proposed": [
+            3837,
+            3837,
+            104710,
+            46944
+          ],
+          "target": [
+            3837,
+            99486,
+            99486,
+            46944
+          ],
+          "accepted": 1,
+          "published": 2,
+          "discarded_kv_rows": 2
+        },
+        {
+          "anchor_index": 6,
+          "proposed": [
+            104710,
+            46944,
+            5754,
+            11319
+          ],
+          "target": [
+            104710,
+            46944,
+            5754,
+            3837
+          ],
+          "accepted": 3,
+          "published": 4,
+          "discarded_kv_rows": 0
+        },
+        {
+          "anchor_index": 10,
+          "proposed": [
+            99486,
+            36587,
+            73670,
+            73670
+          ],
+          "target": [
+            99486,
+            36587,
+            73670,
+            101531
+          ],
+          "accepted": 3,
+          "published": 4,
+          "discarded_kv_rows": 0
+        },
+        {
+          "anchor_index": 14,
+          "proposed": [
+            1773,
+            151645,
+            151645,
+            151645
+          ],
+          "target": [
+            1773,
+            151645,
+            198,
+            198
+          ],
+          "accepted": 2,
+          "published": 2,
+          "discarded_kv_rows": 2
+        }
+      ]
+    },
+    {
+      "id": "00597",
+      "wav": "ascend-00597-0.wav",
+      "language": "zh",
+      "duration_bucket": 0,
+      "frames": 7680,
+      "eligible": 471,
+      "prompt": 22,
+      "reference": [
+        11528,
+        8453,
+        151704,
+        106287,
+        1773,
+        151645
+      ],
+      "generated": [
+        11528,
+        8453,
+        151704,
+        106287,
+        1773,
+        151645
+      ],
+      "stop": "eos",
+      "first_difference": null,
+      "frozen_bf16_matches": true,
+      "frozen_htp_matches": true,
+      "accepted": 5,
+      "discarded_kv_rows": 3,
+      "rounds": [
+        {
+          "anchor_index": 0,
+          "proposed": [
+            8453,
+            151704,
+            106287,
+            1773
+          ],
+          "target": [
+            8453,
+            151704,
+            106287,
+            1773
+          ],
+          "accepted": 4,
+          "published": 4,
+          "discarded_kv_rows": 0
+        },
+        {
+          "anchor_index": 4,
+          "proposed": [
+            151645,
+            1773,
+            151645,
+            151645
+          ],
+          "target": [
+            151645,
+            198,
+            151643,
+            198
+          ],
+          "accepted": 1,
+          "published": 1,
+          "discarded_kv_rows": 3
+        }
+      ]
+    },
+    {
+      "id": "00210",
+      "wav": "ascend-00210-0.wav",
+      "language": "zh",
+      "duration_bucket": 1,
+      "frames": 43840,
+      "eligible": 158,
+      "prompt": 51,
+      "reference": [
+        11528,
+        8453,
+        151704,
+        102788,
+        104325,
+        101174,
+        99729,
+        1773,
+        151645
+      ],
+      "generated": [
+        11528,
+        8453,
+        151704,
+        102788,
+        104325,
+        101174,
+        99729,
+        1773,
+        151645
+      ],
+      "stop": "eos",
+      "first_difference": null,
+      "frozen_bf16_matches": true,
+      "frozen_htp_matches": true,
+      "accepted": 6,
+      "discarded_kv_rows": 4,
+      "rounds": [
+        {
+          "anchor_index": 0,
+          "proposed": [
+            8453,
+            151704,
+            100163,
+            35946
+          ],
+          "target": [
+            8453,
+            151704,
+            102788,
+            3837
+          ],
+          "accepted": 2,
+          "published": 3,
+          "discarded_kv_rows": 1
+        },
+        {
+          "anchor_index": 3,
+          "proposed": [
+            3837,
+            104325,
+            49111,
+            1773
+          ],
+          "target": [
+            104325,
+            104325,
+            101174,
+            99729
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 4,
+          "proposed": [
+            101174,
+            99729,
+            1773,
+            151645
+          ],
+          "target": [
+            101174,
+            99729,
+            1773,
+            151645
+          ],
+          "accepted": 4,
+          "published": 4,
+          "discarded_kv_rows": 0
+        }
+      ]
+    },
+    {
+      "id": "00702",
+      "wav": "ascend-00702-0.wav",
+      "language": "zh",
+      "duration_bucket": 2,
+      "frames": 78080,
+      "eligible": 43,
+      "prompt": 78,
+      "reference": [
+        11528,
+        8453,
+        151704,
+        32664,
+        3837,
+        103929,
+        13072,
+        3837,
+        109304,
+        3837,
+        97639,
+        33447,
+        17340,
+        24641,
+        42411,
+        17714,
+        1773,
+        151645
+      ],
+      "generated": [
+        11528,
+        8453,
+        151704,
+        32664,
+        3837,
+        103929,
+        13072,
+        3837,
+        109304,
+        3837,
+        97639,
+        33447,
+        17340,
+        24641,
+        42411,
+        17714,
+        1773,
+        151645
+      ],
+      "stop": "eos",
+      "first_difference": null,
+      "frozen_bf16_matches": true,
+      "frozen_htp_matches": true,
+      "accepted": 14,
+      "discarded_kv_rows": 7,
+      "rounds": [
+        {
+          "anchor_index": 0,
+          "proposed": [
+            8453,
+            151704,
+            100163,
+            3837
+          ],
+          "target": [
+            8453,
+            151704,
+            32664,
+            3837
+          ],
+          "accepted": 2,
+          "published": 3,
+          "discarded_kv_rows": 1
+        },
+        {
+          "anchor_index": 3,
+          "proposed": [
+            103929,
+            13072,
+            13072,
+            3837
+          ],
+          "target": [
+            3837,
+            13072,
+            3837,
+            3837
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 4,
+          "proposed": [
+            103929,
+            13072,
+            3837,
+            109304
+          ],
+          "target": [
+            103929,
+            13072,
+            3837,
+            109304
+          ],
+          "accepted": 4,
+          "published": 4,
+          "discarded_kv_rows": 0
+        },
+        {
+          "anchor_index": 8,
+          "proposed": [
+            3837,
+            97639,
+            33447,
+            17340
+          ],
+          "target": [
+            3837,
+            97639,
+            33447,
+            17340
+          ],
+          "accepted": 4,
+          "published": 4,
+          "discarded_kv_rows": 0
+        },
+        {
+          "anchor_index": 12,
+          "proposed": [
+            24641,
+            99652,
+            1773,
+            151645
+          ],
+          "target": [
+            24641,
+            42411,
+            17714,
+            17714
+          ],
+          "accepted": 1,
+          "published": 2,
+          "discarded_kv_rows": 2
+        },
+        {
+          "anchor_index": 14,
+          "proposed": [
+            17714,
+            1773,
+            151645,
+            151645
+          ],
+          "target": [
+            17714,
+            1773,
+            151645,
+            198
+          ],
+          "accepted": 3,
+          "published": 3,
+          "discarded_kv_rows": 1
+        }
+      ]
+    }
+  ],
+  "greedy_margin_control": [
+    {
+      "wav": "ascend-00317-0.wav",
+      "index": 8,
+      "current": 99901,
+      "archived": 99190,
+      "current_score": 43.75,
+      "archived_score": 43.5,
+      "higher_than_archived": 1,
+      "equal_to_archived": 1
+    },
+    {
+      "wav": "ascend-00466-0.wav",
+      "index": 3,
+      "current": 785,
+      "archived": 17949,
+      "current_score": 44.5,
+      "archived_score": 44.5,
+      "higher_than_archived": 0,
+      "equal_to_archived": 2
+    }
+  ],
+  "budget_control": {
+    "wav": "ascend-00702-0.wav",
+    "width": 4,
+    "prompt_rows": 78,
+    "generated": [
+      11528,
+      8453,
+      151704,
+      32664,
+      3837,
+      103929
+    ],
+    "stop": "limit",
+    "rounds": [
+      {
+        "anchor_index": 0,
+        "proposed": [
+          8453,
+          151704,
+          100163,
+          3837
+        ],
+        "target": [
+          8453,
+          151704,
+          32664,
+          3837
+        ],
+        "accepted": 2,
+        "published": 3,
+        "discarded_kv_rows": 1
+      },
+      {
+        "anchor_index": 3,
+        "proposed": [
+          103929,
+          13072
+        ],
+        "target": [
+          3837,
+          13072
+        ],
+        "accepted": 0,
+        "published": 1,
+        "discarded_kv_rows": 1
+      },
+      {
+        "anchor_index": 4,
+        "proposed": [
+          103929
+        ],
+        "target": [
+          103929
+        ],
+        "accepted": 1,
+        "published": 1,
+        "discarded_kv_rows": 0
+      }
+    ],
+    "reference": [
+      11528,
+      8453,
+      151704,
+      32664,
+      3837,
+      103929
+    ],
+    "first_difference": null,
+    "max_new": 6,
+    "cache_context": true,
+    "narrow_head": true
+  }
+}
