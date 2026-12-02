@@ -94,7 +94,7 @@ W8A16 Context。校准使用 `zh-intro.wav`、0.25 秒静音和
 ONNX Runtime 独立重放位置 0、104、127、128、131，九个输出张量的
 最大绝对误差为 1.72e−5。生成的 Context 为 194,707,456 字节，
 12 个输入与 9 个输出的 U16 端口形状、方向及量化编码通过离线核对。
-本轮只覆盖第 0 块。后续六块、深位置校准和 HTP 实际输出仍待验证。
+这一轮只覆盖第 0 块。
 
 本地复现入口在 `build/glm-256-runner/`。在 Debian 用相同
 Torch/Transformers 环境运行 `export-block0.py --slots 256 --blocks 1`，
@@ -102,6 +102,23 @@ Torch/Transformers 环境运行 `export-block0.py --slots 256 --blocks 1`，
 验证日志、校准清单和 Context。浮点 ONNX 和 DLC 中间文件移至
 `H:/AgentIO/tmp/pocketvoice-glm-256-block0-intermediates/`。
 [首块回执](evidence/decoder-256-block0.json)
+
+其余六块已在 Debian 串行完成。同一次 BF16 复跑为全部七块采集了
+152 个校准位置和 132 个独立粤语留出位置，第 0 块的两份输入与
+试点逐值相同。七块各用 15 个校准位置，最深到位置 151。各块
+在位置 0、104、127、128、131 的 ORT 输出均通过原
+`assert_allclose` 容差，七块的 147 个 HTP 端口均通过离线核验。
+七个 Decoder Context 合计 1,362,944,000 字节。
+
+整包位于 `build/glm-256-runner/complete/deploy/`，复用原包的
+音频图、Head、embedding 和 norm，另用 256 行 RoPE 与七张新
+Decoder 图。离线核对了 29 件运行资产、5 件 QAIRT 库和 5 件参考
+配置的身份。用 `freeze_glm_bundle.py --slots 256 <图包> <清单>
+--decoder-dir <图包>` 可重建原生规格清单，再用 `verify_glm_bundle.py --local`
+离线验证。原 128 槽清单回归重建的图包和运行库指纹全部相同。
+256 槽图包适用于同容量 runner 的设备候选测试，当前证据覆盖独立
+粤语留出到位置 131。深位置和设备端的精度、资源及耗时仍待验证。
+[256 槽清单](model-bundle-256-manifest.json) · [七块及整包回执](evidence/decoder-256-full-bundle.json)
 
 首块 AR2/4/8 使用实际官方权重，在 CPU 上与同权重逐行 AR1 对比 9 组。AR2 hidden/KV 最大绝对差 3.05e−5/2.86e−6，AR4/8 为 1.07e−4/1.10e−5。受遮挡的未来候选和无效历史槽被污染时，首行仍保持一致。进一步在 Debian 将 AR2 首块按完整 prompt 位置打包校准。46 个校准窗口和 6 个留出窗口通过浮点对照，QAIRT 生成 194,609,152 B 的 W8A16 v73 Context。
 

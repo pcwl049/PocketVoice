@@ -1,0 +1,86 @@
+{
+  "manifest_sha256": "b67989b65c9641c4c01034af5e43cb1415a93f3066ef13ad0945afe528307282",
+  "model": "zai-org/GLM-ASR-Nano-2512",
+  "model_revision": "d17ac1a44329454bbb989fe0c1a4ef88eb028689",
+  "target": {
+    "architecture": "v73",
+    "soc": "SM8735",
+    "qairt": "2.52.1.261105"
+  },
+  "scope": "local file integrity",
+  "layout": "native",
+  "verified": {
+    "runtime": 5,
+    "bundle": 29,
+    "reference": 5
+  },
+  "decoder_blocks": [
+    {
+      "block": 0,
+      "bytes": 194707456,
+      "context_sha256": "aeebd6ad9696099d1e04ac898c1f7db73eb34225bc3e50d5ceaab8cbabe67dd2",
+      "onnx_max_absolute_error": 1.71661376953125e-05
+    },
+    {
+      "block": 1,
+      "bytes": 194707456,
+      "context_sha256": "ad22338f75fa70c9f18e95d8b8107363a75d1d3065f00829c24b265c94f16c99",
+      "onnx_max_absolute_error": 0.00067138671875
+    },
+    {
+      "block": 2,
+      "bytes": 194703360,
+      "context_sha256": "c5c251132817eb0eca32f5993e6b77544be78f676c84095ce3a729f374c71a55",
+      "onnx_max_absolute_error": 2.384185791015625e-05
+    },
+    {
+      "block": 3,
+      "bytes": 194707456,
+      "context_sha256": "9a6686548446fbf7765a4fa8592db475f137571c68360294942d4225da324373",
+      "onnx_max_absolute_error": 2.765655517578125e-05
+    },
+    {
+      "block": 4,
+      "bytes": 194707456,
+      "context_sha256": "c3ef45e3e8b4f34222806a9e6b988dcdc69d3278180bbf320c19996d670c3b27",
+      "onnx_max_absolute_error": 1.811981201171875e-05
+    },
+    {
+      "block": 5,
+      "bytes": 194703360,
+      "context_sha256": "7ab001166203cf5c358806a6791243fb4cd0c22ba0d2834f4189cc7e438c1237",
+      "onnx_max_absolute_error": 2.288818359375e-05
+    },
+    {
+      "block": 6,
+      "bytes": 194707456,
+      "context_sha256": "806edb35fed5e5ea9be7db2475d9f69f258389adf9712e95ccbb8b1e97b075d2",
+      "onnx_max_absolute_error": 0.00042724609375
+    }
+  ],
+  "calibration_positions": [
+    0,
+    1,
+    8,
+    16,
+    32,
+    48,
+    64,
+    80,
+    96,
+    112,
+    127,
+    128,
+    135,
+    143,
+    151
+  ],
+  "validation_positions": [
+    0,
+    104,
+    127,
+    128,
+    131
+  ],
+  "device_tested": false
+}

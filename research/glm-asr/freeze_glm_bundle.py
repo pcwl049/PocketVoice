@@ -54,6 +54,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--slots", type=int, choices=(128, 256), default=128)
     parser.add_argument("--decoder-dir", type=Path, required=True)
     parser.add_argument("--checkpoint", type=Path, help="pin the reference tokenizer and prompt assets")
     parser.add_argument("--verifier-receipts", type=Path, help="directory containing ar2/4/8 context receipts")
@@ -61,6 +62,8 @@ def main():
     parser.add_argument("--shared-matrix", type=Path, help="check and pin the AR1/AR4 shared Context files")
     parser.add_argument("--decoder-calibration-audit", type=Path, help="pin the native Decoder source audit")
     args = parser.parse_args()
+    if args.slots == 256 and (args.verifier_receipts or args.shared_matrix or args.decoder_calibration_audit):
+        parser.error("The existing verifier, shared Context and calibration audit formats apply to 128 slots")
     root = args.bundle.resolve(strict=True)
     decoder = args.decoder_dir.resolve(strict=True)
     graph = "layer0_w8a16.bin"
@@ -68,7 +71,7 @@ def main():
         "glm_encoder_frontend",
         *(f"glm_encoder_{i:02d}_{i+1:02d}" for i in range(0, 32, 2)),
         "glm_projector",
-        *(f"glm_decoder_{block:02d}_128" for block in range(7)),
+        *(f"glm_decoder_{block:02d}_{args.slots}" for block in range(7)),
         "glm_head_ar1",
     ]
     manifest = {
@@ -79,15 +82,18 @@ def main():
         "device": {"architecture": "v73", "soc": "SM8735", "qairt": "2.52.1.261105"},
         "inputs": {"sample_rate": 16000, "mel_bins": 128, "mel_frames": 3000},
         "llama": {"layers": 28, "hidden_width": 2048, "kv_heads": 4, "head_dim": 128,
-                  "slots": 128, "prefill_width": 1, "decode_width": 1,
+                  "slots": args.slots, "prefill_width": 1, "decode_width": 1,
                   "audio_token": 59260, "eos_ids": [59246, 59253, 59255], "vocabulary": 59264},
         "quantization": {"graph": "W8A16", "kv": "U16 tensor scale/offset",
-                         "decoder_calibration": "complete prompt and initial decode positions"},
+                         "decoder_calibration": "complete prompt and initial decode positions" if args.slots == 128
+                         else "sampled long-prompt positions including the 128-slot boundary"},
         "assets": {name: file_entry(root, root / name)
                    for name in ("embedding.fp16", "norm.f32", "rope.f32")},
         "graphs": {name: file_entry(root, (decoder if name.startswith("glm_decoder_") else root) / name / graph)
                    for name in names},
     }
+    if manifest["assets"]["rope.f32"]["bytes"] != args.slots * 2 * manifest["llama"]["head_dim"] * 4:
+        raise ValueError("RoPE table size does not match the selected context slots")
     if args.checkpoint:
         checkpoint = args.checkpoint.resolve(strict=True)
         if (checkpoint / "REVISION.txt").read_text(encoding="utf-8").strip() != REVISION:
