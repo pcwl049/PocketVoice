@@ -21,6 +21,14 @@ def port(path, group, name):
     return params["scaleOffset"]
 
 
+def reference_codes(source, target):
+    from_scale, to_scale = fp32(source["scale"]), fp32(target["scale"])
+    for code in range(65536):
+        centered = code + source["offset"]
+        converted = fp32(fp32(centered * from_scale) / to_scale)
+        yield min(65535, max(0, round(converted) - target["offset"]))
+
+
 def compare(source, target):
     from_scale, to_scale = fp32(source["scale"]), fp32(target["scale"])
     from_offset, to_offset = source["offset"], target["offset"]
@@ -33,9 +41,8 @@ def compare(source, target):
         name: {"differences": 0, "first": []}
         for name in ("identity", "binary64_ratio", "binary32_ratio")
     }
-    for code in range(65536):
+    for code, reference in enumerate(reference_codes(source, target)):
         centered = code + from_offset
-        reference = encode(fp32(fp32(centered * from_scale) / to_scale))
         for name, actual in (
             ("identity", code),
             ("binary64_ratio", encode(centered * (from_scale / to_scale))),

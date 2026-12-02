@@ -237,6 +237,29 @@ FP32 实现分别在 88 和 104 个输入上不同，例如输入 15033 的原�
 输出 `hybrid_replay_output`，依次记录槽位、块号和原始输出指纹。
 回执见 `build/m2-oracle-matrix/short-06-256/hybrid-ar2/replay-handoff/`。
 
+#### v73 图内查表的可用边界
+
+用同一 b4→b5 映射生成独立 ONNX Gather。QAIRT 2.52.1 在 Debian
+转 DLC，再生成 SoC85/v73 O=2 Context。输入索引和输出均为无量化
+的 `INT32 [1,1,1024]`。onyx 的 HTP 通过 64 组原生输入输出覆盖全部
+65,536 个索引，逐码等于原生边界映射。该图没有 Decoder 算子或原生
+固定点端口，因此这份真机结果还不能作为两块融合的正确性或性能证据。
+
+两种接线对照仍有阻碍：
+
+- 裸 UINT16 端口加 Cast 可转成 DLC，v73 Context 编译在
+  `UINT16 → INT32` 的 `Cast_0` 返回 3110。
+- 以原生两端尺度和零点构造 `DequantizeLinear → QuantizeLinear`，
+  默认转换无法折叠 Quantize。保留量化节点后，转换器在
+  `DequantizeLinear_0` 校验失败。启用 Convert 替换选项仍失败。
+
+生成入口为 `export_ar1_handoff_gather.py <layer16/context-info.json>
+<layer20/context-info.json> <output>`。默认导出 INT32 对照，
+`--u16-ports` 和 `--qdq-ports` 复现两种端口对照。使用原生输入/输出
+执行 `qnn-net-run`，依 Result 编号拼接 `codes_native.raw`，与
+`expected.raw` 比较。归档在
+`build/m2-oracle-matrix/short-06-256/hybrid-ar2/tail-handoff/gather/`。
+
 ### AR4 Decoder 与 Head 交叉对拍
 
 沿用 0.6B / 128 槽的 90 条归档音频，按相同 token 位置比较 1,168 行隐藏状态。AR1 Decoder 的输出交给四行 Head 后全部匹配。AR4 Decoder 的输出分别交给原 AR1 Head 与四行 Head，两种 Head 得到的 token 逐项相同，并复现了原始 AR4 的全部 25 个差异。整套编码覆盖版同样复现 69 个差异。这两组对照将本批样本的差异定位到 Decoder / KV 路径。
