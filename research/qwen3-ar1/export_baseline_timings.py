@@ -44,6 +44,13 @@ def summarize(rows, fields):
             p95 = p99 = values[0] if values else None
         measures[key] = dict(coverage=len(values), p50=statistics.median(values) if values else None,
                              p95=p95, p99=p99)
+    if "real_time_factor" in measures:
+        timed = [row for row in rows if row["real_time_factor"] is not None]
+        audio_ms = sum(row["audio_seconds"] * 1000 for row in timed)
+        measures["real_time_factor"].update(
+            over_one=sum(row["real_time_factor"] > 1 for row in timed),
+            duration_weighted=sum(row["warm_wall_ms"] for row in timed) / audio_ms if timed else None,
+        )
     return dict(utterances=len({row["id"] for row in rows}), requests=len(rows),
                 stop_reasons=Counter(row["stop"] for row in rows), measures=measures)
 
