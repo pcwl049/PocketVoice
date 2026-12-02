@@ -49,17 +49,8 @@ def check_short_cases(rows, version=None):
         raise ValueError("Missing model switch or shutdown evidence")
 
 
-def preflight(args):
-    short = read_json(args.short_receipt / "artifact.json")
-    receipts = read_json(args.short_receipt / "receipts.json")
+def fixture_inputs(args):
     pair = read_json(args.fixture_receipt / "artifact.json")
-    with args.apk.open("rb") as apk:
-        digest = hashlib.file_digest(apk, "sha256").hexdigest()
-    if not receipts["pass"] or digest != short["sha256"] or f"/{PACKAGE}-" not in short["device_apk"]:
-        raise ValueError("APK does not match the successful isolated Release short test")
-    if args.device and short["device"] != args.device:
-        raise ValueError("Short test used a different device")
-    check_short_cases(receipts.get("receipts", []), short.get("short_receipt_version"))
     packet = args.packet.read_bytes()
     expected = (args.fixture_receipt / "expected.txt").read_bytes()
     if (hashlib.sha256(packet).hexdigest() != pair["fixture_sha256"]
@@ -69,18 +60,34 @@ def preflight(args):
     if not text.endswith(b"\n") or len(text) - 1 != int(length):
         raise ValueError("Invalid expected response fixture")
     expected_text = text[:-1].decode("utf-8")
-    baseline, = [row for row in receipts["receipts"] if row.get("case") == "baseline"]
-    if baseline["text"] != expected_text:
-        raise ValueError("Short-test text differs from the paired soak fixture")
     if len(packet) < 12 or packet[:4] != b"ST\x01\x05" or struct.unpack_from(">I", packet, 4)[0] != len(packet) - 8:
         raise ValueError("Expected a complete segmented FINAL audio frame")
     inventory = (args.fixture_receipt / "bundle-sha256.txt").read_text(encoding="utf-8").strip()
+    if not inventory or not args.stager.is_file():
+        raise ValueError("Missing bundle inventory or stager")
+    return pair, inventory, packet, expected_text
+
+
+def preflight(args, require_current_short=False):
+    short = read_json(args.short_receipt / "artifact.json")
+    if require_current_short and (short.get("short_receipt_version"), short.get("bundle_inventory_version")) != (2, 1):
+        raise ValueError("Live soak requires the current capacity and model inventory short-test receipt")
+    receipts = read_json(args.short_receipt / "receipts.json")
+    with args.apk.open("rb") as apk:
+        digest = hashlib.file_digest(apk, "sha256").hexdigest()
+    if not receipts["pass"] or digest != short["sha256"] or f"/{PACKAGE}-" not in short["device_apk"]:
+        raise ValueError("APK does not match the successful isolated Release short test")
+    if args.device and short["device"] != args.device:
+        raise ValueError("Short test used a different device")
+    check_short_cases(receipts.get("receipts", []), short.get("short_receipt_version"))
+    pair, inventory, packet, expected_text = fixture_inputs(args)
+    baseline, = [row for row in receipts["receipts"] if row.get("case") == "baseline"]
+    if baseline["text"] != expected_text:
+        raise ValueError("Short-test text differs from the paired soak fixture")
     if short.get("bundle_inventory_version") == 1:
         staged = (args.short_receipt / "bundle-06-sha256.txt").read_text(encoding="utf-8-sig").strip()
         if staged != inventory:
             raise ValueError("Short-test model or tokenizer differs from the paired soak fixture")
-    if not inventory or not args.stager.is_file():
-        raise ValueError("Missing bundle inventory or stager")
     artifact = dict(apk_sha256=digest, fixture_sha256=pair["fixture_sha256"],
                     response_sha256=pair["response_sha256"], source_short_test=args.short_receipt.name,
                     source_fixture_receipt=args.fixture_receipt.name, model=pair["model"])
@@ -371,9 +378,12 @@ def verify_cleanup(shell, listening, command, adb, device, forward):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for filename in ("apk", "short-receipt", "fixture-receipt", "packet"):
+    for filename in ("fixture-receipt", "packet"):
         parser.add_argument(f"--{filename}", type=Path, required=True)
     parser.add_argument("--stager", type=Path, required=True, help="Device script from prepare_ar1_release_stager.py")
+    parser.add_argument("--apk", type=Path)
+    parser.add_argument("--short-receipt", type=Path)
+    parser.add_argument("--fixture-preflight", action="store_true", help="Check the paired fixtures before APK short testing")
     parser.add_argument("--preflight", action="store_true", help="verify local inputs without contacting ADB")
     parser.add_argument("--device", help="EasyTier ADB endpoint")
     parser.add_argument("--output", type=Path, help="new evidence directory")
@@ -382,7 +392,13 @@ def main():
     args = parser.parse_args()
     if args.seconds < 1800 or args.interval < 2:
         parser.error("a continuous run needs at least 1800 seconds and a minimum 2-second interval")
-    evidence = preflight(args)
+    if args.fixture_preflight:
+        fixture_inputs(args)
+        print("Paired soak fixtures verified")
+        return
+    if not args.apk or not args.short_receipt:
+        parser.error("--apk and --short-receipt are required for a soak or its preflight")
+    evidence = preflight(args, require_current_short=not args.preflight)
     if args.preflight:
         print(json.dumps(evidence[0], indent=2))
         return

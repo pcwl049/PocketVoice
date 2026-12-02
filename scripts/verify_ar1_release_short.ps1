@@ -8,7 +8,8 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [Parameter(Mandatory)][string]$CapacityFixture,
     [string]$Aapt = 'aapt',
-    [string]$Python = 'python'
+    [string]$Python = 'python',
+    [switch]$PreflightOnly
 )
 
 function Assert-StagedModel($Lines, $Bundle, $Model, $Variant) {
@@ -54,6 +55,10 @@ $pvCaseArgs = @('--switch-to', 'ar1-17', '--visible', '--cancel', '--wire-cancel
 $pvProbe = Join-Path $PSScriptRoot 'verify_ar1_release_short.py'
 & $Python -X utf8 -u $pvProbe @pvCaseArgs | Out-Null
 if ($LASTEXITCODE) { throw 'Short-test fixture preflight failed' }
+if ($PreflightOnly) {
+    Write-Output 'APK identity and short-test fixtures verified'
+    return
+}
 $pvId = & adb @pvDevice shell 'getprop ro.product.device; getprop ro.soc.model'
 if ($LASTEXITCODE -or ($pvId -join ' ') -ne 'onyx SM8735') { throw 'Unexpected test device' }
 $pvExisting = & adb @pvDevice shell "pm list packages $pvPackage"
