@@ -3,10 +3,14 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import shlex
 from tempfile import TemporaryDirectory
+import wave
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from audit_split_baseline_span import audit as audit_split
 from export_baseline_timings import export
+from replay_frozen import verify_recorded_assets
 
 
 def read(path):
@@ -57,6 +61,44 @@ def build(root, output):
         write_archive(root, output, Path(tmp))
 
 
+def check_command(log, model_id, manifest, phone):
+    command, = [line.partition(",")[2] for line in log.read_text(encoding="utf-8-sig").splitlines()
+                if line.startswith("runner_command,")]
+    model = manifest["models"][model_id]
+    words = shlex.split(command)
+    i, = [i for i, word in enumerate(words) if Path(word).name in model["runner"]]
+    runner, runtime, bundle, budget, rerank, prefill = words[i:i+6]
+    profile = model["nominal"]
+    if (not {"QWEN_HTP_PERFORMANCE=nominal", "QWEN_HTP_SHARED_IO=1",
+             f"PV_QWEN_SEED_MODE={profile['seed_mode']}", f"PV_BENCH_PAUSE_MS={profile['pause_ms']}"} <= set(words)
+            or (budget, rerank, prefill) != (str(model["max_new_tokens"]), str(int(model["rerank"])), "prefill")):
+        raise ValueError(f"Archived Nominal settings differ from the frozen baseline: {log}")
+    contexts, = [word.partition("=")[2] for word in words if word.startswith("PV_QWEN_CONTEXTS=")]
+    verify_recorded_assets(phone, manifest, model_id, runner, runtime, bundle, contexts)
+
+
+def check_wav_manifest(root, segments):
+    saved = root / "wav-sha256.json"
+    hashes = read(saved) if saved.is_file() else None
+    wav_dir = root / "ascend-test/wav"
+    if wav_dir.is_dir():
+        local = {}
+        for wav, frames in sorted(segments.items()):
+            path = wav_dir / wav
+            with wave.open(str(path), "rb") as audio:
+                if (audio.getframerate(), audio.getnchannels(), audio.getsampwidth(), audio.getnframes()) != (
+                        16000, 1, 2, frames):
+                    raise ValueError(f"WAV format or frame count differs from the frozen segment: {wav}")
+            with path.open("rb") as audio:
+                local[wav] = hashlib.file_digest(audio, "sha256").hexdigest()
+        if hashes is not None and hashes != local:
+            raise ValueError("Archived WAV hashes differ from local files")
+        hashes = local
+    if hashes is not None and set(hashes) != segments.keys():
+        raise ValueError("Incomplete WAV checksum inventory")
+    return hashes
+
+
 def write_archive(root, output, work):
     manifest = root / "ascend-test/manifest.json"
     resources = root / "resource-full-20261201"
@@ -70,6 +112,13 @@ def write_archive(root, output, work):
     wavs = {s["wav"] for c in clips for s in c["segments"]}
     if (len(clips), len(ids), len(wavs), sum(len(c["segments"]) for c in clips)) != (1315, 1315, 1410, 1410):
         raise ValueError("Unexpected official split or segmentation")
+    segments = {s["wav"]: s["end_frame"] - s["start_frame"] for c in clips for s in c["segments"]}
+    wav_hashes = check_wav_manifest(root, segments)
+    here = Path(__file__).resolve().parent
+    frozen = read(here / "baseline-manifest.json")
+    phone = read(root / "phone-asset-sha256.json")
+    if phone["device_build"] != frozen["device"]["android_build_fingerprint"]:
+        raise ValueError("Recorded Android build differs from the frozen baseline")
     files = {manifest, resources / "run-spec.json", root / "phone-asset-sha256.json", root / "ascend-paired-summary.json"}
     heap = replay / "dsp-heap-profile"
     heap_report = dsp_heap_receipt(heap)
@@ -96,6 +145,7 @@ def write_archive(root, output, work):
     files.update((inventory_file, inventory_summary))
     index = []
     generated = []
+    verified_logs = {"06": set(), "17": set()}
     for model, size in (("06", "0.6"), ("17", "1.7")):
         htp = root / f"ascend-htp-{model}/results.jsonl"
         bf16 = root / f"bf16-{size}-all-cpu.jsonl"
@@ -126,6 +176,9 @@ def write_archive(root, output, work):
                 if t["log"] != r["frozen_timing_log"]:
                     raise ValueError(f"Frozen timing log differs at {name}")
                 original_log = htp.parent / t["log"]
+                if original_log not in verified_logs[model]:
+                    check_command(original_log, model, frozen, phone)
+                    verified_logs[model].add(original_log)
                 sampled_log = resources / r["replay_raw_log"]
                 files.update((original_log, sampled_log, resources / r["replay_batch"]))
                 index.append(dict(model=model, id=key, **part, language=clip["language"],
@@ -143,9 +196,8 @@ def write_archive(root, output, work):
             z.write(file, file.name)
         for file in sorted(files):
             z.write(file, file.relative_to(root).as_posix())
-        here = Path(__file__).resolve().parent
         for filename in ("baseline-manifest.json", "replay_frozen.py", "score_ascend.py", "export_baseline_timings.py",
-                         "merge_baseline_resources.py", "bundle_baseline_evidence.py"):
+                         "merge_baseline_resources.py", "audit_split_baseline_span.py", "bundle_baseline_evidence.py"):
             z.write(here / filename, "tools/" + filename)
         z.writestr("requests.jsonl", "".join(json.dumps(row, ensure_ascii=False)+"\n" for row in index))
         coverage = {}
@@ -161,6 +213,9 @@ def write_archive(root, output, work):
                 nearby_thermal=sum(r["nearest_device_thermal_sample"] is not None for r in runs))
         z.writestr("dsp-heap-endpoints.json", json.dumps(heap_report, indent=2)+"\n")
         z.writestr("coverage.json", json.dumps(coverage, indent=2)+"\n")
+        z.writestr("frozen-command-coverage.json", json.dumps({model: len(logs) for model, logs in verified_logs.items()})+"\n")
+        if wav_hashes is not None:
+            z.writestr("wav-sha256.json", json.dumps(wav_hashes, indent=2)+"\n")
         z.writestr("README.txt", (
             "SM8735 HTP v73 / QAIRT 2.52.1 / ASCEND test / 128 slots / Nominal\n"
             "requests.jsonl: 1410 segments per model. reference is the full utterance transcript.\n"
@@ -178,10 +233,14 @@ def write_archive(root, output, work):
             "  python tools/export_baseline_timings.py ascend-htp-06 check-06.jsonl check-06.json\n"
             "  python tools/export_baseline_timings.py ascend-htp-17 check-17.jsonl check-17.json\n"
             "Compare the JSON contents against baseline-timings-06 and baseline-timings-17 respectively.\n"
+            "To reproduce split-replay-span.json: python tools/audit_split_baseline_span.py <this ZIP>.\n"
+            "wav-sha256.json, when present, identifies local archived audio for future replay.\n"
             "For hardware replay supply the matching assets and WAVs; use tools/replay_frozen.py --help.\n"
             "Original per-batch device invocations are in the runner_command lines of the frozen logs.\n"
             "runner_setup in the timing summary counts encoder and decoder/head initialization once per batch.\n"
             "This local evidence package excludes audio, model binaries and SDK payloads.\n"))
+    with ZipFile(built, "a", compression=ZIP_DEFLATED) as z:
+        z.writestr("split-replay-span.json", json.dumps(audit_split(z), indent=2)+"\n")
     with ZipFile(built) as z:
         if z.testzip() is not None:
             raise ValueError("Archive CRC check failed")

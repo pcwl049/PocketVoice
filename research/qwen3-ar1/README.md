@@ -408,6 +408,14 @@ U16 Gather 表。单测索引和完整接线两路都通过 Dequantize 验证，
 
 本地证据包 `build/m0-evidence/PocketVoice-M0-ASCEND-128.zip` 可在不连接手机的环境复核。用 `bundle_baseline_evidence.py <M0归档目录> <输出.zip>` 生成。入口 `requests.jsonl` 按模型和官方分段对齐 2,820 条记录，保留源录音 ID、帧起止、语种和整句参考。每条记录分别列出 BF16、原 HTP 计时和资源补录三次运行；温度按原采样间隔解释，RSS 为进程生命周期高水位。每模型的 1,410 段均有补录图调用、进程 CPU、RSS 和邻近热状态。`coverage.json` 给出覆盖数。压缩包另收录对应批次原始日志、计分与资源汇总、固定资产清单和独立 0.6B 覆盖版 Head 结果。
 
+打包时核对计分选用的 84 份 0.6B 和 94 份 1.7B 原始批次日志，
+逐个验证 Nominal 调用及其 runner、运行库、bundle、Context 路径与
+设备资产回执相符。包内 `wav-sha256.json` 记录 1,410 份经采样率、
+格式和帧数校验的本地分段文件，供日后用 `replay_frozen.py --wav-manifest`
+核对设备上的输入。历史设备 WAV 未逐件取摘要。
+用包内的 `python tools/audit_split_baseline_span.py <该ZIP>`
+直接读取原始日志，复算 95 条分段录音的 `split-replay-span.json`。
+
 1.7B/256 单列于 `build/m0-evidence/PocketVoice-M0-Qwen17-256-Boundary.zip`。
 用 `bundle_boundary_baseline.py <M0归档目录> <输出.zip>` 复算原始日志与设备资产清单。
 包内的 Nominal 和 Turbo 各有 24 条冻结轨迹，逐 token 与自然 EOS 一致。

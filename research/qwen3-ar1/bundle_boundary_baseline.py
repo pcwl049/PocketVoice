@@ -6,7 +6,7 @@ from pathlib import Path, PurePosixPath
 import shlex
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from replay_frozen import parse_log
+from replay_frozen import parse_log, verify_recorded_assets
 
 
 MODEL = "17-256"
@@ -53,13 +53,8 @@ def audit_run(root, family, batches, manifest, phone):
                     f"PV_RPC_CONTROL_US={profile['rpc_control_us']}", f"PV_RPC_POLL_US={profile['rpc_poll_us']}")):
                 raise ValueError(f"Incorrect turbo polling settings: {path}")
             contexts, = [word.partition("=")[2] for word in words if word.startswith("PV_QWEN_CONTEXTS=")]
-            assets = phone["models"][MODEL]
-            if family == "paired" and assets.get(runner) != model["runner"][PurePosixPath(runner).name]:
-                raise ValueError(f"Measured runner differs from the frozen executable: {path}")
-            for directory, hashes, observed in ((runtime, manifest["runtime"], phone["runtime"]),
-                                                  (bundle, model["bundle"], assets), (contexts, model["contexts"], assets)):
-                if any(observed.get(str(PurePosixPath(directory) / name)) != digest for name, digest in hashes.items()):
-                    raise ValueError(f"Recorded device assets differ in {directory}")
+            verify_recorded_assets(phone, manifest, MODEL, runner, runtime, bundle, contexts,
+                                   instrumented=family == "profile")
             rows = parse_log(log)
             if len(rows) != 8 or [row["wav"] for row in rows] != [PurePosixPath(wav).name for wav in words[i+6:]]:
                 raise ValueError(f"Unexpected boundary WAV list: {path}")

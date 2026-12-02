@@ -29,6 +29,18 @@ def verify_files(adb, directory, expected):
         raise ValueError(f"Frozen asset fingerprint mismatch: {difference}")
 
 
+def verify_recorded_assets(phone, manifest, model_id, runner, runtime, bundle, contexts, instrumented=False):
+    model = manifest["models"][model_id]
+    assets = phone["models"][model_id]
+    runner_name = PurePosixPath(runner).name
+    if not instrumented and assets.get(runner) != model["runner"][runner_name]:
+        raise ValueError(f"Recorded runner differs from the frozen executable: {runner}")
+    for directory, hashes, observed in ((runtime, manifest["runtime"], phone["runtime"]),
+                                          (bundle, model["bundle"], assets), (contexts, model["contexts"], assets)):
+        if any(observed.get(str(PurePosixPath(directory) / name)) != digest for name, digest in hashes.items()):
+            raise ValueError(f"Recorded device assets differ in {directory}")
+
+
 def parse_log(text):
     rows = []
     for line in text.splitlines():
