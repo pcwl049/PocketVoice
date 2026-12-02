@@ -208,7 +208,9 @@ EOS。再仅替换实际占位所用的 24/33 行为 BF16 投影，Decoder、Hea
 
 
 
-反向对照固定原版 BF16 Decoder 和 Head，分别送入已捕获的 BF16 与 HTP 投影有效行。保留原模型的音频占位符填充、KV 和生成流程。两条 BF16 自回灌同时复现冻结 token、EOS 和首处分差。对 `01088` 注入 HTP 的 24 行后，原版对 7760 相对 43754 的领先从 1.000 缩至 0.750，9 个输出 token 全部保持。对 `01224` 注入 33 行后，3609 相对 2968 的领先从 0.625 缩至 0.250，8 个输出 token 全部保持。结合上述手机对照，`01224` 的四个组合中只有 HTP 投影配 HTP 下游时选中 2968；`01088` 的最终选择随下游路径变化。两条均未单独区分 Decoder 和 Head 的影响。复现用 `python replay_glm_projection.py <checkpoint> <ASCEND归档> <输出.json>`。[配对 token、有效行和分差](evidence/reverse-projection-swap.json)
+反向对照固定原版 BF16 Decoder 和 Head，分别送入已捕获的 BF16 与 HTP 投影有效行。保留原模型的音频占位符填充、KV 和生成流程。两条 BF16 自回灌同时复现冻结 token、EOS 和首处分差。对 `01088` 注入 HTP 的 24 行后，原版对 7760 相对 43754 的领先从 1.000 缩至 0.750，9 个输出 token 全部保持。对 `01224` 注入 33 行后，3609 相对 2968 的领先从 0.625 缩至 0.250，8 个输出 token 全部保持。结合上述手机对照，`01224` 的四个组合中只有 HTP 投影配 HTP 下游时选中 2968；`01088` 的最终选择随下游路径变化。下面进一步对 01088 做同一 hidden 的 Head 对照。复现用 `python replay_glm_projection.py <checkpoint> <ASCEND归档> <输出.json>`。[配对 token、有效行和分差](evidence/reverse-projection-swap.json)
+
+对 `01088`，用 `PV_GLM_TRACE_TOKEN=3` 捕获同一生成位置的 RMSNorm 后 hidden 与量化 Head 的全词表输出。原生音频投影和 BF16 音频投影各跑一次，均复现 7 个 HTP token 和 EOS。Debian 对各自的同一份 hidden 用官方 BF16 权重转 FP32 做完整的 59,264 项词表投影。两次量化 Head 都选 43754，FP32 Head 都把 7760 排第一。原生投影时 7760 减 43754 的分差由 −0.31273 变为 +0.47247；BF16 投影时由 −0.07243 变为 +0.73041。说明该位置在两种输入投影下均受 Head 算术与量化路径影响。实验固定单步输入，尚未检验用 FP32 Head 自由生成的后续 token，也未区分 Head 输入口、权重或输出量化各自的影响。复算用 `audit_glm_head_divergence.py <捕获目录> <projection-swap-analysis.json> <checkpoint> --projection stock|bf16`。[全词表前五名和捕获指纹](evidence/01088-head-cross.json)
 
 材料在 `build/glm-ascend-stratified/`。已留存 `selection.json`、`mobile-fixtures/manifest.json`、`phone/results.json`、逐请求日志和 `htp-score.json`。用 `score_glm_ascend.py <实验目录> <tokenizer.json> <结果.json>` 重算；加 `--bf16` 要求两端样本和输入全部匹配，并按语种报告 HTP 减 BF16 的误差百分点及 token 和停因均匹配的条数。评分前按该试验固定的 128 槽和最多 32 个新 token 校验两端轨迹，包括词表范围、完整长度和 EOS/容量/生成上限停因。
 

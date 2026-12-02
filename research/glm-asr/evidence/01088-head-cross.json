@@ -1,0 +1,158 @@
+{
+  "cases": [
+    {
+      "wav": "ascend-01088-0.wav",
+      "token_index": 3,
+      "input_projection": "stock",
+      "reference": 7760,
+      "observed": 43754,
+      "tokens": [
+        73,
+        4788,
+        412,
+        43754,
+        4368,
+        46,
+        59253
+      ],
+      "htp_head": {
+        "top5": [
+          [
+            43754,
+            15.796756744384766
+          ],
+          [
+            7760,
+            15.484029769897461
+          ],
+          [
+            13499,
+            15.244407653808594
+          ],
+          [
+            6901,
+            14.811193466186523
+          ],
+          [
+            11135,
+            14.425361633300781
+          ]
+        ],
+        "reference_rank": 2,
+        "observed_rank": 1,
+        "reference_minus_observed": -0.3127269744873047,
+        "maxima": 1
+      },
+      "fp32_head_same_hidden": {
+        "top5": [
+          [
+            7760,
+            16.30803680419922
+          ],
+          [
+            6901,
+            15.964143753051758
+          ],
+          [
+            13499,
+            15.918554306030273
+          ],
+          [
+            43754,
+            15.835569381713867
+          ],
+          [
+            11135,
+            15.056012153625488
+          ]
+        ],
+        "reference_rank": 1,
+        "observed_rank": 4,
+        "reference_minus_observed": 0.47246742248535156,
+        "maxima": 1
+      },
+      "capture_sha256": {
+        "01088.log": "ba55300359f7fc21fdd1d53bfe8618f9b65d05f9796c5ff3f8239e22d5c6658a",
+        "head-input.f32": "048ec78690de1f6c3bedfb6375f27c40eba38064c676e594c9fe961a463ac35a",
+        "head-logits.f32": "afa7ae414f3daeabc7231604ec553da1ea13e3c19d07cdd87948abff67b45594"
+      }
+    },
+    {
+      "wav": "ascend-01088-0.wav",
+      "token_index": 3,
+      "input_projection": "bf16",
+      "reference": 7760,
+      "observed": 43754,
+      "tokens": [
+        73,
+        4788,
+        412,
+        43754,
+        4368,
+        46,
+        59253
+      ],
+      "htp_head": {
+        "top5": [
+          [
+            43754,
+            15.754788398742676
+          ],
+          [
+            13499,
+            15.745311737060547
+          ],
+          [
+            7760,
+            15.682360649108887
+          ],
+          [
+            6901,
+            14.97297191619873
+          ],
+          [
+            11135,
+            14.85789966583252
+          ]
+        ],
+        "reference_rank": 3,
+        "observed_rank": 1,
+        "reference_minus_observed": -0.07242774963378906,
+        "maxima": 1
+      },
+      "fp32_head_same_hidden": {
+        "top5": [
+          [
+            7760,
+            16.500925064086914
+          ],
+          [
+            13499,
+            16.40300750732422
+          ],
+          [
+            6901,
+            16.11809539794922
+          ],
+          [
+            43754,
+            15.770513534545898
+          ],
+          [
+            11135,
+            15.475769996643066
+          ]
+        ],
+        "reference_rank": 1,
+        "observed_rank": 4,
+        "reference_minus_observed": 0.7304115295410156,
+        "maxima": 1
+      },
+      "capture_sha256": {
+        "01088.log": "c5708e9c4e3c27b20aaccd045ddccb419931de33da13303b18bc622c2c23e743",
+        "head-input.f32": "f98fdb44f24406536bca11aa52fc95c002ad1e61a9c74cfa604701310ee23235",
+        "head-logits.f32": "88ff67c799f83390d42e00b583c3a8d69591dee26875d883c4be1466ea145e02"
+      }
+    }
+  ]
+}

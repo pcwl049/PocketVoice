@@ -162,6 +162,14 @@ int main(int argc, char** argv) try {
     const bool profile = profileMode && std::string_view(profileMode) == "1";
     const char* audioReference = std::getenv("PV_GLM_AUDIO_REFERENCE");
     const char* trace = std::getenv("PV_GLM_TRACE");
+    size_t traceIndex = 0;
+    if (const char* index = std::getenv("PV_GLM_TRACE_TOKEN")) {
+        const std::string_view value(index);
+        const auto [end, status] = std::from_chars(value.data(), value.data()+value.size(), traceIndex);
+        if (!trace || status != std::errc{} || end != value.data()+value.size() || traceIndex >= contextSlots) {
+            throw std::runtime_error("PV_GLM_TRACE_TOKEN requires a trace directory and a valid token index");
+        }
+    }
     const char* decoderOverride = std::getenv("PV_GLM_DECODER_OVERRIDE");
     const bool multipleRequests = argc > 6;
     if (multipleRequests && (trace || audioReference)) {
@@ -276,10 +284,10 @@ int main(int argc, char** argv) try {
             for (const float x : state) sum += x*x;
             const float gain = 1.f/std::sqrt(sum/width+1e-5f);
             for (size_t d = 0; d < width; ++d) state[d] = (state[d]*gain)*norm[d];
-            if (trace && i == 0) writeValues(Path(trace)/"head-input.f32",state);
+            if (trace && i == traceIndex) writeValues(Path(trace)/"head-input.f32",state);
             copyValues(state,named(head->inputs,"hidden"));
             head->execute();
-            if (trace && i == 0) writeValues(Path(trace)/"head-logits.f32",valuesOf(logits));
+            if (trace && i == traceIndex) writeValues(Path(trace)/"head-logits.f32",valuesOf(logits));
             const auto* codes = static_cast<const uint16_t*>(logits.pointer());
             const int32_t token = std::max_element(codes,codes+vocab)-codes;
             std::cout << "token," << i << ',' << token << std::endl;
