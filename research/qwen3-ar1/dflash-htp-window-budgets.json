@@ -1,0 +1,102 @@
+[
+  {
+    "wav": "ascend-00002-0.wav",
+    "windows": [
+      {
+        "anchor": 0,
+        "committed": 4,
+        "native_decode_ms": 367.4442
+      },
+      {
+        "anchor": 4,
+        "committed": 4,
+        "native_decode_ms": 375.7864
+      },
+      {
+        "anchor": 8,
+        "committed": 3,
+        "native_decode_ms": 290.5852
+      }
+    ],
+    "post_first_committed": 11,
+    "native_warm_ms": 1207.35,
+    "fixed_ms": 173.53419999999983,
+    "mean_break_even_ms": 344.6052666666667,
+    "mean_budget_for_10pct_wall_reduction_ms": 304.3602666666667
+  },
+  {
+    "wav": "ascend-00004-0.wav",
+    "windows": [
+      {
+        "anchor": 0,
+        "committed": 4,
+        "native_decode_ms": 419.97950000000003
+      },
+      {
+        "anchor": 4,
+        "committed": 4,
+        "native_decode_ms": 409.8753
+      }
+    ],
+    "post_first_committed": 8,
+    "native_warm_ms": 987.471,
+    "fixed_ms": 157.61619999999994,
+    "mean_break_even_ms": 414.92740000000003,
+    "mean_budget_for_10pct_wall_reduction_ms": 365.55385
+  },
+  {
+    "wav": "zh-short-alt.wav",
+    "windows": [
+      {
+        "anchor": 0,
+        "committed": 4,
+        "native_decode_ms": 409.7822
+      },
+      {
+        "anchor": 4,
+        "committed": 2,
+        "native_decode_ms": 213.149
+      },
+      {
+        "anchor": 6,
+        "committed": 4,
+        "native_decode_ms": 403.3712
+      },
+      {
+        "anchor": 10,
+        "committed": 1,
+        "native_decode_ms": 97.3658
+      },
+      {
+        "anchor": 11,
+        "committed": 1,
+        "native_decode_ms": 94.2472
+      },
+      {
+        "anchor": 12,
+        "committed": 2,
+        "native_decode_ms": 193.0435
+      },
+      {
+        "anchor": 14,
+        "committed": 1,
+        "native_decode_ms": 106.167
+      },
+      {
+        "anchor": 15,
+        "committed": 1,
+        "native_decode_ms": 100.945
+      },
+      {
+        "anchor": 16,
+        "committed": 2,
+        "native_decode_ms": 202.5807
+      }
+    ],
+    "post_first_committed": 18,
+    "native_warm_ms": 2102.51,
+    "fixed_ms": 281.8584000000003,
+    "mean_break_even_ms": 202.29462222222222,
+    "mean_budget_for_10pct_wall_reduction_ms": 178.9334
+  }
+]
