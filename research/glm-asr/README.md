@@ -36,6 +36,17 @@ GLM AR1 与 Qwen 128/256 槽 runner 共用 `kv_writeback.hpp` 的按 head KV 前
 
 离线校验在 Debian 逐文件比对了 **71 项**冻结资产，包括 5 个 QAIRT 库、29 个原生图包文件、8 个共享 Context、5 个参考 tokenizer/模板配置文件和 AR2/4/8 每档各 8 个验证图。三档验证图从转换回执定位原始二进制，再读取内容复算摘要，清单和实际文件必须同时匹配。复现命令为 `python -B research/glm-asr/verify_glm_bundle.py <清单> <回执> --local --runtime <QAIRT SDK根目录> --bundle <原生图包目录> --shared <共享矩阵目录> --checkpoint <参考文件目录> --verifier-receipts <三档转换回执目录>`。离线回执证明图包文件身份，实际设备加载和模型输出仍由对应运行回执证明。[冻结清单](model-bundle-manifest.json) · [离线回执](evidence/local-bundle-integrity.json)
 
+进一步用 QAIRT 2.52.1 在 Debian 解析原生、独立 AR2/4/8 及共享 AR1/AR4 的 **40 个 Context、48 张 Decoder/Head 图**。每张图的公开 U16 端口名称、读写方向、布局和形状通过校验。七个共享 Decoder 与共享 Head 的公开端口形状和编码与独立图逐项一致。四档 Head 的词表维度都是 59,264，logits 的 scale/offset 相同。
+
+| GLM 图规格 | AR1 历史传入该图时需转码的 KV 端口 | 该图新 KV 写回本档历史时需转码的端口 |
+| --- | ---: | ---: |
+| AR1 | 0/56 | 56/56 |
+| AR2 | 2/56 | 56/56 |
+| AR4 | 3/56 | 56/56 |
+| AR8 | 5/56 | 56/56 |
+
+按公开 affine 编码比较，新 KV 写回 AR1 历史在四档也均需转码。相同编码只说明对应的量化码能直接解释；数值一致性和写入边界仍以独立 AR1 对拍及 KV 事务回执为准。复算用 `audit_glm_decoder_abi.py`，传入冻结清单、原生图包、共享矩阵、三档转换回执及 QAIRT 的 `qnn-context-binary-utility`。[逐端口差异](evidence/decoder-abi.json)
+
 
 首版整链三条均只输出 EOS。Head 单独接官方 BF16 的 18 个留出 hidden 向量时，argmax 18/18 一致。混合语音把 HTP 全音频路径替换为 BF16 的 projected audio，仍输出 EOS。第一组四层 Decoder 在最后一个 prefill 位置已出现约 102% 的 hidden 相对 L2 差异。
 
