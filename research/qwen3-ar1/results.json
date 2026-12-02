@@ -757,5 +757,29 @@
         }
       }
     }
+  },
+  "dsp-heap-profile": {
+    "qairt": "2.52.1.261105",
+    "wav": "ascend-new-01151.wav",
+    "slots": 128,
+    "power": "nominal",
+    "scope": "total DSP heap at first context creation and last context release",
+    "execution_peak_bytes": null,
+    "models": {
+      "06": {
+        "matched_native_tokens": 24,
+        "stop": "eos",
+        "contexts_freed": 10,
+        "before_context_created_bytes": 735002,
+        "after_context_freed_bytes": 758630
+      },
+      "17": {
+        "matched_native_tokens": 24,
+        "stop": "eos",
+        "contexts_freed": 10,
+        "before_context_created_bytes": 735002,
+        "after_context_freed_bytes": 758630
+      }
+    }
   }
 }
