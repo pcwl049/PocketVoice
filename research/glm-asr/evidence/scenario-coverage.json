@@ -1,0 +1,667 @@
+{
+  "observations": 37,
+  "distinct_recordings": 31,
+  "whisper_speakers": 4,
+  "tokenizer_sha256": "6a3ea16b7964ccb586b8ef90b3044470c79a4a7b41968546347de3c04ed3b6eb",
+  "ascend_score_sha256": "a2dbe2bef7efa96dfdef5270ab19c03f68ea4b2209e442c6ae4cb62277ca4257",
+  "scenarios": {
+    "-18dB/en": {
+      "clips": 1,
+      "recordings": 1,
+      "units": 6,
+      "htp_edits": 0,
+      "bf16_edits": 0,
+      "exact_tokens_and_stop": 1,
+      "htp_stops": {
+        "eos": 1
+      },
+      "bf16_stops": {
+        "eos": 1
+      }
+    },
+    "-18dB/mixed": {
+      "clips": 1,
+      "recordings": 1,
+      "units": 6,
+      "htp_edits": 5,
+      "bf16_edits": 3,
+      "exact_tokens_and_stop": 0,
+      "htp_stops": {
+        "eos": 1
+      },
+      "bf16_stops": {
+        "eos": 1
+      }
+    },
+    "-18dB/zh": {
+      "clips": 1,
+      "recordings": 1,
+      "units": 32,
+      "htp_edits": 3,
+      "bf16_edits": 3,
+      "exact_tokens_and_stop": 1,
+      "htp_stops": {
+        "eos": 1
+      },
+      "bf16_stops": {
+        "eos": 1
+      }
+    },
+    "-30dB/en": {
+      "clips": 1,
+      "recordings": 1,
+      "units": 6,
+      "htp_edits": 0,
+      "bf16_edits": 0,
+      "exact_tokens_and_stop": 1,
+      "htp_stops": {
+        "eos": 1
+      },
+      "bf16_stops": {
+        "eos": 1
+      }
+    },
+    "-30dB/mixed": {
+      "clips": 1,
+      "recordings": 1,
+      "units": 6,
+      "htp_edits": 6,
+      "bf16_edits": 3,
+      "exact_tokens_and_stop": 0,
+      "htp_stops": {
+        "eos": 1
+      },
+      "bf16_stops": {
+        "eos": 1
+      }
+    },
+    "-30dB/zh": {
+      "clips": 1,
+      "recordings": 1,
+      "units": 32,
+      "htp_edits": 3,
+      "bf16_edits": 2,
+      "exact_tokens_and_stop": 0,
+      "htp_stops": {
+        "eos": 1
+      },
+      "bf16_stops": {
+        "eos": 1
+      }
+    },
+    "clean_control/en": {
+      "clips": 1,
+      "recordings": 1,
+      "units": 6,
+      "htp_edits": 0,
+      "bf16_edits": 0,
+      "exact_tokens_and_stop": 1,
+      "htp_stops": {
+        "eos": 1
+      },
+      "bf16_stops": {
+        "eos": 1
+      }
+    },
+    "clean_control/mixed": {
+      "clips": 1,
+      "recordings": 1,
+      "units": 6,
+      "htp_edits": 3,
+      "bf16_edits": 3,
+      "exact_tokens_and_stop": 1,
+      "htp_stops": {
+        "eos": 1
+      },
+      "bf16_stops": {
+        "eos": 1
+      }
+    },
+    "clean_control/zh": {
+      "clips": 1,
+      "recordings": 1,
+      "units": 32,
+      "htp_edits": 2,
+      "bf16_edits": 2,
+      "exact_tokens_and_stop": 1,
+      "htp_stops": {
+        "eos": 1
+      },
+      "bf16_stops": {
+        "eos": 1
+      }
+    },
+    "natural/en": {
+      "clips": 6,
+      "recordings": 6,
+      "units": 45,
+      "htp_edits": 11,
+      "bf16_edits": 11,
+      "exact_tokens_and_stop": 4,
+      "htp_stops": {
+        "eos": 6
+      },
+      "bf16_stops": {
+        "eos": 6
+      }
+    },
+    "natural/mixed": {
+      "clips": 6,
+      "recordings": 6,
+      "units": 72,
+      "htp_edits": 3,
+      "bf16_edits": 3,
+      "exact_tokens_and_stop": 6,
+      "htp_stops": {
+        "eos": 6
+      },
+      "bf16_stops": {
+        "eos": 6
+      }
+    },
+    "natural/yue": {
+      "clips": 6,
+      "recordings": 6,
+      "units": 133,
+      "htp_edits": 9,
+      "bf16_edits": 12,
+      "exact_tokens_and_stop": 3,
+      "htp_stops": {
+        "capacity": 1,
+        "eos": 5
+      },
+      "bf16_stops": {
+        "capacity": 1,
+        "eos": 5
+      }
+    },
+    "natural/zh": {
+      "clips": 6,
+      "recordings": 6,
+      "units": 68,
+      "htp_edits": 9,
+      "bf16_edits": 9,
+      "exact_tokens_and_stop": 6,
+      "htp_stops": {
+        "eos": 6
+      },
+      "bf16_stops": {
+        "eos": 6
+      }
+    },
+    "whisper/en": {
+      "clips": 4,
+      "recordings": 4,
+      "units": 34,
+      "htp_edits": 1,
+      "bf16_edits": 0,
+      "exact_tokens_and_stop": 3,
+      "htp_stops": {
+        "eos": 4
+      },
+      "bf16_stops": {
+        "eos": 4
+      }
+    }
+  },
+  "cantonese_eos_only": {
+    "clips": 5,
+    "recordings": 5,
+    "units": 108,
+    "htp_edits": 6,
+    "bf16_edits": 9,
+    "exact_tokens_and_stop": 2,
+    "htp_stops": {
+      "eos": 5
+    },
+    "bf16_stops": {
+      "eos": 5
+    }
+  },
+  "rows": [
+    {
+      "wav": "ex01_whisper_00079.wav",
+      "source": "Expresso/ex01_whisper_00079.wav",
+      "scenario": "whisper/en",
+      "metric": "WER",
+      "units": 6,
+      "htp_edits": 0,
+      "htp_stop": "eos",
+      "bf16_edits": 0,
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "ex02_whisper_00118.wav",
+      "source": "Expresso/ex02_whisper_00118.wav",
+      "scenario": "whisper/en",
+      "metric": "WER",
+      "units": 7,
+      "htp_edits": 1,
+      "htp_stop": "eos",
+      "bf16_edits": 0,
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": false
+    },
+    {
+      "wav": "ex03_whisper_00062.wav",
+      "source": "Expresso/ex03_whisper_00062.wav",
+      "scenario": "whisper/en",
+      "metric": "WER",
+      "units": 9,
+      "htp_edits": 0,
+      "htp_stop": "eos",
+      "bf16_edits": 0,
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "ex04_whisper_00006.wav",
+      "source": "Expresso/ex04_whisper_00006.wav",
+      "scenario": "whisper/en",
+      "metric": "WER",
+      "units": 12,
+      "htp_edits": 0,
+      "htp_stop": "eos",
+      "bf16_edits": 0,
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "10006915745726529860.wav",
+      "source": "FLEURS/yue/10006915745726529860.wav",
+      "scenario": "natural/yue",
+      "metric": "CER",
+      "units": 25,
+      "htp_edits": 3,
+      "htp_stop": "capacity",
+      "bf16_edits": 3,
+      "bf16_stop": "capacity",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "10369938180946786889.wav",
+      "source": "FLEURS/yue/10369938180946786889.wav",
+      "scenario": "natural/yue",
+      "metric": "CER",
+      "units": 16,
+      "htp_edits": 0,
+      "htp_stop": "eos",
+      "bf16_edits": 1,
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": false
+    },
+    {
+      "wav": "10769929183926218436.wav",
+      "source": "FLEURS/yue/10769929183926218436.wav",
+      "scenario": "natural/yue",
+      "metric": "CER",
+      "units": 26,
+      "htp_edits": 2,
+      "htp_stop": "eos",
+      "bf16_edits": 4,
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": false
+    },
+    {
+      "wav": "10797714833249323206.wav",
+      "source": "FLEURS/yue/10797714833249323206.wav",
+      "scenario": "natural/yue",
+      "metric": "CER",
+      "units": 25,
+      "htp_edits": 0,
+      "htp_stop": "eos",
+      "bf16_edits": 0,
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "10811609468037055791.wav",
+      "source": "FLEURS/yue/10811609468037055791.wav",
+      "scenario": "natural/yue",
+      "metric": "CER",
+      "units": 23,
+      "htp_edits": 2,
+      "htp_stop": "eos",
+      "bf16_edits": 2,
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": false
+    },
+    {
+      "wav": "10938548799968307415.wav",
+      "source": "FLEURS/yue/10938548799968307415.wav",
+      "scenario": "natural/yue",
+      "metric": "CER",
+      "units": 18,
+      "htp_edits": 2,
+      "htp_stop": "eos",
+      "bf16_edits": 2,
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "ascend-00126-minus-18db.wav",
+      "source": "ASCEND/00126",
+      "scenario": "-18dB/en",
+      "metric": "WER",
+      "units": 6,
+      "htp_edits": 0,
+      "htp_stop": "eos",
+      "bf16_edits": 0,
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "ascend-00126-minus-30db.wav",
+      "source": "ASCEND/00126",
+      "scenario": "-30dB/en",
+      "metric": "WER",
+      "units": 6,
+      "htp_edits": 0,
+      "htp_stop": "eos",
+      "bf16_edits": 0,
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "ascend-01071-minus-18db.wav",
+      "source": "ASCEND/01071",
+      "scenario": "-18dB/mixed",
+      "metric": "MER",
+      "units": 6,
+      "htp_edits": 5,
+      "htp_stop": "eos",
+      "bf16_edits": 3,
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": false
+    },
+    {
+      "wav": "ascend-01071-minus-30db.wav",
+      "source": "ASCEND/01071",
+      "scenario": "-30dB/mixed",
+      "metric": "MER",
+      "units": 6,
+      "htp_edits": 6,
+      "htp_stop": "eos",
+      "bf16_edits": 3,
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": false
+    },
+    {
+      "wav": "ascend-01151-minus-18db.wav",
+      "source": "ASCEND/01151",
+      "scenario": "-18dB/zh",
+      "metric": "CER",
+      "units": 32,
+      "htp_edits": 3,
+      "htp_stop": "eos",
+      "bf16_edits": 3,
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "ascend-01151-minus-30db.wav",
+      "source": "ASCEND/01151",
+      "scenario": "-30dB/zh",
+      "metric": "CER",
+      "units": 32,
+      "htp_edits": 3,
+      "htp_stop": "eos",
+      "bf16_edits": 2,
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": false
+    },
+    {
+      "wav": "ascend-new-01151.wav",
+      "source": "ASCEND/01151",
+      "scenario": "clean_control/zh",
+      "metric": "CER",
+      "units": 32,
+      "htp_edits": 2,
+      "htp_stop": "eos",
+      "bf16_edits": 2,
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "ascend-new-00126.wav",
+      "source": "ASCEND/00126",
+      "scenario": "clean_control/en",
+      "metric": "WER",
+      "units": 6,
+      "htp_edits": 0,
+      "htp_stop": "eos",
+      "bf16_edits": 0,
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "ascend-new-01071.wav",
+      "source": "ASCEND/01071",
+      "scenario": "clean_control/mixed",
+      "metric": "MER",
+      "units": 6,
+      "htp_edits": 3,
+      "htp_stop": "eos",
+      "bf16_edits": 3,
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "ascend-01162-0.wav",
+      "source": "ASCEND/01162",
+      "scenario": "natural/zh",
+      "metric": "CER",
+      "units": 4,
+      "htp_edits": 1,
+      "bf16_edits": 1,
+      "htp_stop": "eos",
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "ascend-00092-0.wav",
+      "source": "ASCEND/00092",
+      "scenario": "natural/zh",
+      "metric": "CER",
+      "units": 11,
+      "htp_edits": 2,
+      "bf16_edits": 2,
+      "htp_stop": "eos",
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "ascend-00800-0.wav",
+      "source": "ASCEND/00800",
+      "scenario": "natural/zh",
+      "metric": "CER",
+      "units": 14,
+      "htp_edits": 0,
+      "bf16_edits": 0,
+      "htp_stop": "eos",
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "ascend-00186-0.wav",
+      "source": "ASCEND/00186",
+      "scenario": "natural/zh",
+      "metric": "CER",
+      "units": 11,
+      "htp_edits": 0,
+      "bf16_edits": 0,
+      "htp_stop": "eos",
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "ascend-00869-0.wav",
+      "source": "ASCEND/00869",
+      "scenario": "natural/zh",
+      "metric": "CER",
+      "units": 19,
+      "htp_edits": 6,
+      "bf16_edits": 6,
+      "htp_stop": "eos",
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "ascend-00621-0.wav",
+      "source": "ASCEND/00621",
+      "scenario": "natural/zh",
+      "metric": "CER",
+      "units": 9,
+      "htp_edits": 0,
+      "bf16_edits": 0,
+      "htp_stop": "eos",
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "ascend-01088-0.wav",
+      "source": "ASCEND/01088",
+      "scenario": "natural/en",
+      "metric": "WER",
+      "units": 5,
+      "htp_edits": 3,
+      "bf16_edits": 4,
+      "htp_stop": "eos",
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": false
+    },
+    {
+      "wav": "ascend-00581-0.wav",
+      "source": "ASCEND/00581",
+      "scenario": "natural/en",
+      "metric": "WER",
+      "units": 4,
+      "htp_edits": 4,
+      "bf16_edits": 4,
+      "htp_stop": "eos",
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "ascend-00077-0.wav",
+      "source": "ASCEND/00077",
+      "scenario": "natural/en",
+      "metric": "WER",
+      "units": 7,
+      "htp_edits": 1,
+      "bf16_edits": 1,
+      "htp_stop": "eos",
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "ascend-01224-0.wav",
+      "source": "ASCEND/01224",
+      "scenario": "natural/en",
+      "metric": "WER",
+      "units": 7,
+      "htp_edits": 2,
+      "bf16_edits": 1,
+      "htp_stop": "eos",
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": false
+    },
+    {
+      "wav": "ascend-00110-0.wav",
+      "source": "ASCEND/00110",
+      "scenario": "natural/en",
+      "metric": "WER",
+      "units": 13,
+      "htp_edits": 0,
+      "bf16_edits": 0,
+      "htp_stop": "eos",
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "ascend-00878-0.wav",
+      "source": "ASCEND/00878",
+      "scenario": "natural/en",
+      "metric": "WER",
+      "units": 9,
+      "htp_edits": 1,
+      "bf16_edits": 1,
+      "htp_stop": "eos",
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "ascend-00915-0.wav",
+      "source": "ASCEND/00915",
+      "scenario": "natural/mixed",
+      "metric": "MER",
+      "units": 11,
+      "htp_edits": 0,
+      "bf16_edits": 0,
+      "htp_stop": "eos",
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "ascend-01046-0.wav",
+      "source": "ASCEND/01046",
+      "scenario": "natural/mixed",
+      "metric": "MER",
+      "units": 8,
+      "htp_edits": 0,
+      "bf16_edits": 0,
+      "htp_stop": "eos",
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "ascend-00358-0.wav",
+      "source": "ASCEND/00358",
+      "scenario": "natural/mixed",
+      "metric": "MER",
+      "units": 10,
+      "htp_edits": 0,
+      "bf16_edits": 0,
+      "htp_stop": "eos",
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "ascend-00368-0.wav",
+      "source": "ASCEND/00368",
+      "scenario": "natural/mixed",
+      "metric": "MER",
+      "units": 11,
+      "htp_edits": 1,
+      "bf16_edits": 1,
+      "htp_stop": "eos",
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "ascend-01249-0.wav",
+      "source": "ASCEND/01249",
+      "scenario": "natural/mixed",
+      "metric": "MER",
+      "units": 13,
+      "htp_edits": 1,
+      "bf16_edits": 1,
+      "htp_stop": "eos",
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    },
+    {
+      "wav": "ascend-01312-0.wav",
+      "source": "ASCEND/01312",
+      "scenario": "natural/mixed",
+      "metric": "MER",
+      "units": 19,
+      "htp_edits": 1,
+      "bf16_edits": 1,
+      "htp_stop": "eos",
+      "bf16_stop": "eos",
+      "exact_tokens_and_stop": true
+    }
+  ]
+}

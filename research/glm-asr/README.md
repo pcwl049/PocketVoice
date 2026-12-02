@@ -68,6 +68,10 @@ GLM AR1 与 Qwen 128/256 槽 runner 共用 `kv_writeback.hpp` 的按 head KV 前
 
 用 `compare_glm_tokens.py` 复核 `real-whisper`、`attenuated-three-levels` 与 `cantonese-htp` 的 `results.json` 和对应 BF16 fixture `manifest.json`。使用 `--require-complete --tokenizer <checkpoint>` 检查覆盖率并解码输出。三个目录均位于 `$EVIDENCE/pocketvoice-glm-asr/`，内有 `parity.json` 和 `score.json`。计分命令为 `python $EXPERIMENT_SCRIPTS/pocketvoice-score-glm-heldout.py`。按语种的大样本精度、资源占用和其他槽数仍待验收。
 
+Debian 用冻结 tokenizer 重新解码和计分，累计核对 **37 次观测、31 条不同原录音**。包含 18 条分层 ASCEND、4 条来自不同说话者的英语真实耳语、6 条粤语，以及 3 条 ASCEND 原音的干净对照与两档衰减。三个干净对照与 18 条分层样本无交集；干净对照的 HTP/BF16 prompt 和音频特征逐字节相同。数字衰减只增加观测次数，每种语言仍只代表一条原录音。
+
+干净普通话对照是 HTP/BF16 各 2/32 个编辑，衰减 18 dB 后均为 3/32。混说干净对照两端各 3/6，衰减后 HTP 为 5/6 和 6/6，BF16 均为 3/6。粤语按上述全量计分仍为 9/133 对 12/133；单列五条两端均 EOS 的录音后为 6/108 对 9/108。容量终止样本解释了两端各 3 个编辑，未解释两端的差距。复算时先运行 `score_glm_ascend.py --bf16`，再给 `audit_glm_scenario_coverage.py` 传入场景归档、BF16 夹具、ASCEND 来源清单和计分结果、冻结 tokenizer。[分组与逐录音数据](evidence/scenario-coverage.json)
+
 首块 AR2/4/8 使用实际官方权重，在 CPU 上与同权重逐行 AR1 对比 9 组。AR2 hidden/KV 最大绝对差 3.05e−5/2.86e−6，AR4/8 为 1.07e−4/1.10e−5。受遮挡的未来候选和无效历史槽被污染时，首行仍保持一致。进一步在 Debian 将 AR2 首块按完整 prompt 位置打包校准。46 个校准窗口和 6 个留出窗口通过浮点对照，QAIRT 生成 194,609,152 B 的 W8A16 v73 Context。
 
 onyx 上先用三组真实状态完成 AR2 与两次顺序 AR1 的首块对照。第一行使用相同逻辑 past，第二次 AR1 显式提交第一行的 AR1 K/V 后继续。首行 hidden 最大绝对差分别为 0.02297、0.06573、0.04570，第二行为 0.01861、0.02140、0.02444，全部 8 个新 K/V 张量也逐项记录。图包和对照位于 `build/glm-hpt/glm-ar2-linux/` 下各 `validation-*/device-comparison.json`。
