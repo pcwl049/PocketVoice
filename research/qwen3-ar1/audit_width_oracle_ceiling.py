@@ -31,7 +31,7 @@ def solve(native, windows, allowed):
     return dict(decode_ms=round(costs[1], 3), windows_by_width=dict(sorted(schedule.items())))
 
 
-def audit(folders, pattern):
+def aligned_requests(folders, pattern):
     arms = {}
     for width, folder in zip(WIDTHS, folders, strict=True):
         arm = {}
@@ -46,7 +46,6 @@ def audit(folders, pattern):
     if not files or any(set(arm) != files for arm in arms.values()):
         raise ValueError("Widths must cover the same recordings")
 
-    report = {}
     for wav in sorted(files):
         sources = {str(w): arms[w][wav][0].name for w in WIDTHS}
         data = [arms[w][wav][1] for w in WIDTHS]
@@ -59,15 +58,20 @@ def audit(folders, pattern):
         if any(not math.isfinite(ms) or ms <= 0 for arm in times for ms in arm):
             raise ValueError(f"Invalid native timing: {wav}")
         native = [median(ms) for ms in zip(*times, strict=True)]
-        windows = defaultdict(list)
-        rejected = 0
+        attempts = defaultdict(list)
         for width, arm in zip(WIDTHS, data, strict=True):
             for start, length, prefix, *stages in arm["oracle_round"]:
                 start, length, prefix = map(int, (start, length, prefix))
-                if prefix == length:
-                    windows[start].append((width, length, float(stages[-1])))
-                else:
-                    rejected += 1
+                attempts[start].append((width, length, float(stages[-1]), prefix == length))
+        yield wav, sources, native, attempts
+
+
+def audit(folders, pattern):
+    report = {}
+    for wav, sources, native, attempts in aligned_requests(folders, pattern):
+        windows = {start: [(width, length, cost) for width, length, cost, exact in edges if exact]
+                   for start, edges in attempts.items()}
+        rejected = sum(not edge[3] for edges in attempts.values() for edge in edges)
         report[wav] = dict(raw_logs=sources, native_ms=round(sum(native[1:]), 3), rejected_windows=rejected,
                            schedules={str(width): solve(native, windows, {width}) for width in WIDTHS},
                            dynamic=solve(native, windows, set(WIDTHS)))
