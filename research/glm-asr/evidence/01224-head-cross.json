@@ -1,0 +1,196 @@
+{
+  "cases": [
+    {
+      "wav": "ascend-01224-0.wav",
+      "token_index": 4,
+      "input_projection": "stock",
+      "reference": 3609,
+      "observed": 2968,
+      "actual_head_choice": 2968,
+      "tokens": [
+        2089,
+        1106,
+        4273,
+        320,
+        2968,
+        476,
+        46,
+        59253
+      ],
+      "htp_head": {
+        "top5": [
+          [
+            2968,
+            19.69636344909668
+          ],
+          [
+            3609,
+            19.523754119873047
+          ],
+          [
+            2558,
+            18.194326400756836
+          ],
+          [
+            5817,
+            15.285021781921387
+          ],
+          [
+            12595,
+            14.486959457397461
+          ]
+        ],
+        "reference_rank": 2,
+        "observed_rank": 1,
+        "reference_minus_observed": -0.1726093292236328,
+        "maxima": 1
+      },
+      "fp32_head_same_hidden": {
+        "top5": [
+          [
+            3609,
+            20.222671508789062
+          ],
+          [
+            2968,
+            20.1012020111084
+          ],
+          [
+            2558,
+            18.874286651611328
+          ],
+          [
+            5817,
+            15.50358772277832
+          ],
+          [
+            12595,
+            15.29666519165039
+          ]
+        ],
+        "reference_rank": 1,
+        "observed_rank": 2,
+        "reference_minus_observed": 0.12146949768066406,
+        "maxima": 1
+      },
+      "capture_sha256": {
+        "01224.log": "42b8b121f55a1f55d57d2e6f633fced8e5ba011a42665f977065a5f1a331d9b9",
+        "head-input.f32": "840f638249ae6ec0dd793a7bbe683aac192189c4dfcf01b831c96a9f0ccb917b",
+        "head-logits.f32": "2fe85fc4d4828a91e059bf64714258f9e7ff11b16fc5f82c9b9d2b6915c73f4d"
+      }
+    },
+    {
+      "wav": "ascend-01224-0.wav",
+      "token_index": 4,
+      "input_projection": "bf16",
+      "reference": 3609,
+      "observed": 2968,
+      "actual_head_choice": 3609,
+      "tokens": [
+        2089,
+        1106,
+        4273,
+        320,
+        3609,
+        476,
+        46,
+        59253
+      ],
+      "htp_head": {
+        "top5": [
+          [
+            3609,
+            19.585351943969727
+          ],
+          [
+            2968,
+            19.574520111083984
+          ],
+          [
+            2558,
+            18.324968338012695
+          ],
+          [
+            5817,
+            15.467106819152832
+          ],
+          [
+            12595,
+            14.351580619812012
+          ]
+        ],
+        "reference_rank": 1,
+        "observed_rank": 2,
+        "reference_minus_observed": 0.010831832885742188,
+        "maxima": 1
+      },
+      "fp32_head_same_hidden": {
+        "top5": [
+          [
+            3609,
+            20.27678680419922
+          ],
+          [
+            2968,
+            19.975994110107422
+          ],
+          [
+            2558,
+            18.99615478515625
+          ],
+          [
+            5817,
+            15.687542915344238
+          ],
+          [
+            12595,
+            15.152884483337402
+          ]
+        ],
+        "reference_rank": 1,
+        "observed_rank": 2,
+        "reference_minus_observed": 0.3007926940917969,
+        "maxima": 1
+      },
+      "capture_sha256": {
+        "01224.log": "c3899d6b5eab7cdd933e86d196088b83394b5d4e811db36b9fee2a420e88712e",
+        "head-input.f32": "83869d8ad8d6ad33e1148c94faf9efc88699a0fa5f1cf9269acb535d2f2ae191",
+        "head-logits.f32": "6c1b994caba55f4e0aa73f4992a48624d4a636ce0235dd8900ae7c3d5b858eb1"
+      }
+    }
+  ],
+  "single_token_intervention": {
+    "index": 4,
+    "stock": [
+      2089,
+      1106,
+      4273,
+      320,
+      2968,
+      476,
+      46,
+      59253
+    ],
+    "corrected": [
+      2089,
+      1106,
+      4273,
+      320,
+      3609,
+      476,
+      46,
+      59253
+    ],
+    "stop": "eos",
+    "human_reference": "it's hard to say that uh",
+    "words": 7,
+    "native_text": "It's hard to think that.",
+    "corrected_text": "It's hard to say that.",
+    "native_edits": 2,
+    "corrected_edits": 1,
+    "identical_head_sha256": {
+      "head-input.f32": "840f638249ae6ec0dd793a7bbe683aac192189c4dfcf01b831c96a9f0ccb917b",
+      "head-logits.f32": "2fe85fc4d4828a91e059bf64714258f9e7ff11b16fc5f82c9b9d2b6915c73f4d"
+    }
+  }
+}
