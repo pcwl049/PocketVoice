@@ -3,7 +3,7 @@ param(
     [Parameter(Mandatory)][string]$Apk,
     [Parameter(Mandatory)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ExpectedSha256,
     [Parameter(Mandatory)][string]$Device,
-    [Parameter(Mandatory)][string]$Stager,
+    [Parameter(Mandatory, HelpMessage="Device staging script produced by prepare_ar1_release_stager.py")][string]$Stager,
     [Parameter(Mandatory)][string]$ModelManifest,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$Aapt = 'aapt',

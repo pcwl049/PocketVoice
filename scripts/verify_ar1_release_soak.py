@@ -358,8 +358,9 @@ def verify_cleanup(shell, listening, command, adb, device, forward):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for filename in ("apk", "short-receipt", "fixture-receipt", "packet", "stager"):
+    for filename in ("apk", "short-receipt", "fixture-receipt", "packet"):
         parser.add_argument(f"--{filename}", type=Path, required=True)
+    parser.add_argument("--stager", type=Path, required=True, help="Device script from prepare_ar1_release_stager.py")
     parser.add_argument("--preflight", action="store_true", help="verify local inputs without contacting ADB")
     parser.add_argument("--device", help="EasyTier ADB endpoint")
     parser.add_argument("--output", type=Path, help="new evidence directory")
