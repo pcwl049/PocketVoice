@@ -978,6 +978,8 @@ DFlash 仍执行完整 16 槽双向 attention。只在草稿最终 norm 之后�
 
 合计 30/52（57.69%）。同三句原 BF16 目标特征的宽度 4 对照为 27/53，轮数和验证窗口随候选变化。带捕获的单次热耗时包含写盘，未测手机草稿推理或整句端到端收益。相同输出 token 也不能证明增加输出的 Context 对原图全部端点逐码无影响。原生及探针运行日志、五层原码、逐轮草稿归档在 `build/dflash-htp-capture/phone-20261202-224400/PocketVoice-DFlash-HTP-3clips.zip`。[每轮候选、接受数和原始摘要](dflash-htp-ar4-replay.json)
 
+**真机特征上的草稿量化对照。** 对上述三句固定相同的 14 个 anchor 和 52 个有效候选位置，在 Debian 以四行词表 Head 重算原 BF16、W8 权重解码至 BF16、W8 配 x86 动态 INT8 Linear 三种草稿。原 BF16 四行 Head 逐轮复现归档的完整 Head 前四个候选。W8 权重模式只改动 56 个原始候选中的 1 个，逐轮接受长度仍全部相同，合计 30/52。动态 INT8 全量重算接受 24/52；仅向缓存追加新上下文后降至 22/52，其中中文样本 11/33 降到 9/33。两种 BF16 算术模式在开启缓存后候选均完全一致。动态 INT8 的激活量化随调用输入而变，相同 anchor 和目标 token 下，全量与增量路径的输出仍可不同。本项对照针对固定窗口的草稿候选，未测量手机端草稿速度。复现用 `compare_dflash_htp_weights.py <草稿目录> <W8权重文件> <目标model.safetensors> <已导入的HTP特征与回放目录>`。[逐窗候选与缓存对照](dflash-htp-weights.json)
+
 **补全固定起始行。** 冻结 HTP runner 预装位置 0 的 28 层 KV，从位置 1 运行 AR1 或 AR64；DFlash 需要从位置 0 开始的目标特征。用同一 1.7B checkpoint 对 prompt 首个文本 token 151644 单独做一次 BF16 eager 前向，取五层输出保存为独立 seed。三条诊断录音的完整多模态 prefill 逐层对照均完全一致（每句 10,240 个 BF16 标量）。用此 seed 的 AR1 端口网格代替原先保留的第 0 行，保持其余行及生成逻辑相同。固定五层共 68 项裁剪、1,011 项 BF16 值变化；对照此前第 0 行未量化的同一回放，三句 15 个窗口的 60 个候选及各轮接受长度全部相同。
 
 该 seed 只提供草稿需要的 hidden。另以同一 token 的原生 HF cache 与 bundle 中 56 个 FP32 KV 资产独立对拍；BF16 / FP32 单 token 结果按实际 AR1 历史输入编码后，各有 29,128 / 28,305 个码与归档不同（各 57,344 个）。因此保持现有目标 KV，独立保存五层特征，不从这个新前向初始化目标 KV。复现先运行 `capture_dflash_seed.py <目标目录> <seed.safetensors> <一份或多份BF16特征>`，再给上述网格回放传 `--seed <seed.safetensors>`。KV 对照使用 `compare_dflash_seed_kv.py <目标目录> <冻结bundle> <seed.safetensors> --dtype bf16`，FP32 用 `--dtype fp32`。当前 seed 在 Debian 同批目录及本地 `build/dflash-seed/`；还需在真实 HTP 后续行上验证组合效果。[首行与 KV 对照](dflash-seed-row.json)

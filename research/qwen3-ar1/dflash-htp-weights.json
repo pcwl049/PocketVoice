@@ -1,0 +1,787 @@
+{
+  "width": 4,
+  "anchor_source": "BF16 draft replay on native HTP features",
+  "cpu_quantized_engine": "x86",
+  "cases": {
+    "ascend-00002-0": {
+      "bf16": [
+        {
+          "anchor": 0,
+          "candidates": [
+            6364,
+            151704,
+            3838,
+            594
+          ],
+          "eligible": 4,
+          "accepted": 4,
+          "cached_candidates": [
+            6364,
+            151704,
+            3838,
+            594
+          ],
+          "cached_accepted": 4
+        },
+        {
+          "anchor": 4,
+          "candidates": [
+            697,
+            3598,
+            323,
+            697
+          ],
+          "eligible": 4,
+          "accepted": 4,
+          "cached_candidates": [
+            697,
+            3598,
+            323,
+            697
+          ],
+          "cached_accepted": 4
+        },
+        {
+          "anchor": 8,
+          "candidates": [
+            63305,
+            30,
+            151645,
+            151645
+          ],
+          "eligible": 3,
+          "accepted": 3,
+          "cached_candidates": [
+            63305,
+            30,
+            151645,
+            151645
+          ],
+          "cached_accepted": 3
+        }
+      ],
+      "w8_bf16": [
+        {
+          "anchor": 0,
+          "candidates": [
+            6364,
+            151704,
+            3838,
+            594
+          ],
+          "eligible": 4,
+          "accepted": 4,
+          "cached_candidates": [
+            6364,
+            151704,
+            3838,
+            594
+          ],
+          "cached_accepted": 4
+        },
+        {
+          "anchor": 4,
+          "candidates": [
+            697,
+            3598,
+            323,
+            697
+          ],
+          "eligible": 4,
+          "accepted": 4,
+          "cached_candidates": [
+            697,
+            3598,
+            323,
+            697
+          ],
+          "cached_accepted": 4
+        },
+        {
+          "anchor": 8,
+          "candidates": [
+            63305,
+            30,
+            151645,
+            151645
+          ],
+          "eligible": 3,
+          "accepted": 3,
+          "cached_candidates": [
+            63305,
+            30,
+            151645,
+            151645
+          ],
+          "cached_accepted": 3
+        }
+      ],
+      "dynamic_int8": [
+        {
+          "anchor": 0,
+          "candidates": [
+            6364,
+            2367,
+            3838,
+            594
+          ],
+          "eligible": 4,
+          "accepted": 1,
+          "cached_candidates": [
+            6364,
+            2367,
+            3838,
+            594
+          ],
+          "cached_accepted": 1
+        },
+        {
+          "anchor": 4,
+          "candidates": [
+            697,
+            3598,
+            323,
+            697
+          ],
+          "eligible": 4,
+          "accepted": 4,
+          "cached_candidates": [
+            697,
+            3598,
+            323,
+            697
+          ],
+          "cached_accepted": 4
+        },
+        {
+          "anchor": 8,
+          "candidates": [
+            63305,
+            30,
+            151645,
+            30
+          ],
+          "eligible": 3,
+          "accepted": 3,
+          "cached_candidates": [
+            63305,
+            30,
+            151645,
+            30
+          ],
+          "cached_accepted": 3
+        }
+      ]
+    },
+    "ascend-00004-0": {
+      "bf16": [
+        {
+          "anchor": 0,
+          "candidates": [
+            6364,
+            151704,
+            4416,
+            432
+          ],
+          "eligible": 4,
+          "accepted": 4,
+          "cached_candidates": [
+            6364,
+            151704,
+            4416,
+            432
+          ],
+          "cached_accepted": 4
+        },
+        {
+          "anchor": 4,
+          "candidates": [
+            572,
+            279,
+            13,
+            151645
+          ],
+          "eligible": 4,
+          "accepted": 4,
+          "cached_candidates": [
+            572,
+            279,
+            13,
+            151645
+          ],
+          "cached_accepted": 4
+        }
+      ],
+      "w8_bf16": [
+        {
+          "anchor": 0,
+          "candidates": [
+            6364,
+            151704,
+            4416,
+            432
+          ],
+          "eligible": 4,
+          "accepted": 4,
+          "cached_candidates": [
+            6364,
+            151704,
+            4416,
+            432
+          ],
+          "cached_accepted": 4
+        },
+        {
+          "anchor": 4,
+          "candidates": [
+            572,
+            279,
+            13,
+            151645
+          ],
+          "eligible": 4,
+          "accepted": 4,
+          "cached_candidates": [
+            572,
+            279,
+            13,
+            151645
+          ],
+          "cached_accepted": 4
+        }
+      ],
+      "dynamic_int8": [
+        {
+          "anchor": 0,
+          "candidates": [
+            6364,
+            4792,
+            429,
+            572
+          ],
+          "eligible": 4,
+          "accepted": 1,
+          "cached_candidates": [
+            6364,
+            4792,
+            429,
+            572
+          ],
+          "cached_accepted": 1
+        },
+        {
+          "anchor": 4,
+          "candidates": [
+            572,
+            279,
+            13,
+            151645
+          ],
+          "eligible": 4,
+          "accepted": 4,
+          "cached_candidates": [
+            572,
+            279,
+            13,
+            151645
+          ],
+          "cached_accepted": 4
+        }
+      ]
+    },
+    "zh-short-alt": {
+      "bf16": [
+        {
+          "anchor": 0,
+          "candidates": [
+            8453,
+            151704,
+            100346,
+            107304
+          ],
+          "eligible": 4,
+          "accepted": 3,
+          "cached_candidates": [
+            8453,
+            151704,
+            100346,
+            107304
+          ],
+          "cached_accepted": 3
+        },
+        {
+          "anchor": 4,
+          "candidates": [
+            86402,
+            1773,
+            116856,
+            99882
+          ],
+          "eligible": 4,
+          "accepted": 1,
+          "cached_candidates": [
+            86402,
+            1773,
+            116856,
+            99882
+          ],
+          "cached_accepted": 1
+        },
+        {
+          "anchor": 6,
+          "candidates": [
+            116856,
+            99882,
+            119108,
+            3837
+          ],
+          "eligible": 4,
+          "accepted": 4,
+          "cached_candidates": [
+            116856,
+            99882,
+            119108,
+            3837
+          ],
+          "cached_accepted": 4
+        },
+        {
+          "anchor": 10,
+          "candidates": [
+            34204,
+            2677,
+            3837,
+            3837
+          ],
+          "eligible": 4,
+          "accepted": 0,
+          "cached_candidates": [
+            34204,
+            2677,
+            3837,
+            3837
+          ],
+          "cached_accepted": 0
+        },
+        {
+          "anchor": 11,
+          "candidates": [
+            23240,
+            11,
+            104170,
+            11319
+          ],
+          "eligible": 4,
+          "accepted": 0,
+          "cached_candidates": [
+            23240,
+            11,
+            104170,
+            11319
+          ],
+          "cached_accepted": 0
+        },
+        {
+          "anchor": 12,
+          "candidates": [
+            3837,
+            104170,
+            11319,
+            11319
+          ],
+          "eligible": 4,
+          "accepted": 1,
+          "cached_candidates": [
+            3837,
+            104170,
+            11319,
+            11319
+          ],
+          "cached_accepted": 1
+        },
+        {
+          "anchor": 14,
+          "candidates": [
+            99245,
+            11319,
+            11319,
+            151645
+          ],
+          "eligible": 4,
+          "accepted": 0,
+          "cached_candidates": [
+            99245,
+            11319,
+            11319,
+            151645
+          ],
+          "cached_accepted": 0
+        },
+        {
+          "anchor": 15,
+          "candidates": [
+            11319,
+            11319,
+            151645,
+            151645
+          ],
+          "eligible": 3,
+          "accepted": 0,
+          "cached_candidates": [
+            11319,
+            11319,
+            151645,
+            151645
+          ],
+          "cached_accepted": 0
+        },
+        {
+          "anchor": 16,
+          "candidates": [
+            11319,
+            151645,
+            151645,
+            151645
+          ],
+          "eligible": 2,
+          "accepted": 2,
+          "cached_candidates": [
+            11319,
+            151645,
+            151645,
+            151645
+          ],
+          "cached_accepted": 2
+        }
+      ],
+      "w8_bf16": [
+        {
+          "anchor": 0,
+          "candidates": [
+            8453,
+            151704,
+            100346,
+            107304
+          ],
+          "eligible": 4,
+          "accepted": 3,
+          "cached_candidates": [
+            8453,
+            151704,
+            100346,
+            107304
+          ],
+          "cached_accepted": 3
+        },
+        {
+          "anchor": 4,
+          "candidates": [
+            86402,
+            1773,
+            116856,
+            99882
+          ],
+          "eligible": 4,
+          "accepted": 1,
+          "cached_candidates": [
+            86402,
+            1773,
+            116856,
+            99882
+          ],
+          "cached_accepted": 1
+        },
+        {
+          "anchor": 6,
+          "candidates": [
+            116856,
+            99882,
+            119108,
+            3837
+          ],
+          "eligible": 4,
+          "accepted": 4,
+          "cached_candidates": [
+            116856,
+            99882,
+            119108,
+            3837
+          ],
+          "cached_accepted": 4
+        },
+        {
+          "anchor": 10,
+          "candidates": [
+            34204,
+            2677,
+            3837,
+            3837
+          ],
+          "eligible": 4,
+          "accepted": 0,
+          "cached_candidates": [
+            34204,
+            2677,
+            3837,
+            3837
+          ],
+          "cached_accepted": 0
+        },
+        {
+          "anchor": 11,
+          "candidates": [
+            23240,
+            11,
+            104170,
+            11319
+          ],
+          "eligible": 4,
+          "accepted": 0,
+          "cached_candidates": [
+            23240,
+            11,
+            104170,
+            11319
+          ],
+          "cached_accepted": 0
+        },
+        {
+          "anchor": 12,
+          "candidates": [
+            3837,
+            104170,
+            11319,
+            11319
+          ],
+          "eligible": 4,
+          "accepted": 1,
+          "cached_candidates": [
+            3837,
+            104170,
+            11319,
+            11319
+          ],
+          "cached_accepted": 1
+        },
+        {
+          "anchor": 14,
+          "candidates": [
+            99245,
+            11319,
+            11319,
+            11319
+          ],
+          "eligible": 4,
+          "accepted": 0,
+          "cached_candidates": [
+            99245,
+            11319,
+            11319,
+            11319
+          ],
+          "cached_accepted": 0
+        },
+        {
+          "anchor": 15,
+          "candidates": [
+            11319,
+            11319,
+            151645,
+            151645
+          ],
+          "eligible": 3,
+          "accepted": 0,
+          "cached_candidates": [
+            11319,
+            11319,
+            151645,
+            151645
+          ],
+          "cached_accepted": 0
+        },
+        {
+          "anchor": 16,
+          "candidates": [
+            11319,
+            151645,
+            151645,
+            151645
+          ],
+          "eligible": 2,
+          "accepted": 2,
+          "cached_candidates": [
+            11319,
+            151645,
+            151645,
+            151645
+          ],
+          "cached_accepted": 2
+        }
+      ],
+      "dynamic_int8": [
+        {
+          "anchor": 0,
+          "candidates": [
+            8453,
+            151704,
+            107304,
+            105792
+          ],
+          "eligible": 4,
+          "accepted": 2,
+          "cached_candidates": [
+            8453,
+            151704,
+            107304,
+            105792
+          ],
+          "cached_accepted": 2
+        },
+        {
+          "anchor": 4,
+          "candidates": [
+            86402,
+            1773,
+            116856,
+            3837
+          ],
+          "eligible": 4,
+          "accepted": 1,
+          "cached_candidates": [
+            9370,
+            1773,
+            116856,
+            3837
+          ],
+          "cached_accepted": 0
+        },
+        {
+          "anchor": 6,
+          "candidates": [
+            116856,
+            99882,
+            119108,
+            3837
+          ],
+          "eligible": 4,
+          "accepted": 4,
+          "cached_candidates": [
+            116856,
+            99882,
+            119108,
+            3837
+          ],
+          "cached_accepted": 4
+        },
+        {
+          "anchor": 10,
+          "candidates": [
+            34204,
+            23240,
+            506,
+            1773
+          ],
+          "eligible": 4,
+          "accepted": 0,
+          "cached_candidates": [
+            34204,
+            506,
+            506,
+            104170
+          ],
+          "cached_accepted": 0
+        },
+        {
+          "anchor": 11,
+          "candidates": [
+            23240,
+            104170,
+            3837,
+            104139
+          ],
+          "eligible": 4,
+          "accepted": 0,
+          "cached_candidates": [
+            23240,
+            104170,
+            3837,
+            104139
+          ],
+          "cached_accepted": 0
+        },
+        {
+          "anchor": 12,
+          "candidates": [
+            3837,
+            104170,
+            11319,
+            11319
+          ],
+          "eligible": 4,
+          "accepted": 1,
+          "cached_candidates": [
+            3837,
+            104170,
+            11319,
+            11319
+          ],
+          "cached_accepted": 1
+        },
+        {
+          "anchor": 14,
+          "candidates": [
+            110791,
+            11319,
+            11319,
+            11319
+          ],
+          "eligible": 4,
+          "accepted": 1,
+          "cached_candidates": [
+            99245,
+            99245,
+            11319,
+            11319
+          ],
+          "cached_accepted": 0
+        },
+        {
+          "anchor": 15,
+          "candidates": [
+            11319,
+            11319,
+            11319,
+            11319
+          ],
+          "eligible": 3,
+          "accepted": 0,
+          "cached_candidates": [
+            11319,
+            11319,
+            11319,
+            11319
+          ],
+          "cached_accepted": 0
+        },
+        {
+          "anchor": 16,
+          "candidates": [
+            11319,
+            151645,
+            11319,
+            11319
+          ],
+          "eligible": 2,
+          "accepted": 2,
+          "cached_candidates": [
+            11319,
+            151645,
+            11319,
+            11319
+          ],
+          "cached_accepted": 2
+        }
+      ]
+    }
+  }
+}
