@@ -736,6 +736,10 @@ Debian 用相同边界编码导出对应 U16 投影码。W8 精确点积对照�
 
 坐标检查按最近舍入反推 U16 码可能对应的输入区间，饱和端向无穷延伸，两端均外扩 FP32 容差。对照中把同一个已存 hidden 分别量化到两网格，四行共 8,192 个坐标的区间全部相交。真实两路的大部分坐标区间分离，仅将影子输出改编码到原生末端网格，两处的错词仍领先。该结果将这两例的调查范围缩到末端编码之前；没有定位到具体 Decoder 算子。复现用 `audit_tail_output_grid.py <phone捕获目录> <embedding和norm目录> <AR1末块元数据> <AR4末块元数据>`。AR4 元数据从原 `ar4-slots256-block24/decoder_ar4-w8a16-v73.bin` 用 `qnn-context-binary-utility` 读取，结果在 `build/m2-strict-window-capture/tail-grid/paired.json`。
 
+现有两份窗口保存了块 0 的全部输入输出和 Head 输入，末块的输入与 KV 尚待采集。用 `prepare_tail_window_capture.py <m2-strict-window-capture归档> <原EasyTier桥接脚本> <输出目录>` 生成 `strict-tail.cc` 和 `capture_tail_device.py`。两路只采集块 6，沿用块 0 工具的真实注错、掩码 18、逐行原生 Head 和正式 KV 提交规则。驱动从末块输出中取原生行和实际注错的批量行，按各自 U16 编码解码，要求每路 2,048 个 FP32 值与同次 Head 输入逐字节相同才写入带 `block: 6` 的清单。设备回放时沿用上述两条绝对注错命令，通过 `--runner` 指定 `strict-tail`，结果放入新的 run 目录。
+
+用 NDK r29 Android 28、C++20、O3、`-ffp-contract=off -DPV_KV_CAPACITY=256 -static-libstdc++`、QAIRT 头文件和 `-ldl` 编译。必须优先包含原版 `41485cb:research/qwen3-ar1/quant_io_256.hpp` 才能逐字节复现已测的块 0 对照二进制；当前共享写回头会改变 `updateCache` 的生成代码。两次编译仅切换抓取源文件，末块版本已构建为 AArch64。用已有两行 Head 向量构造的配对控制均通过，分别改动两路一个字节的四个负对照均被拒绝。尚无末块版本的设备执行回执。
+
 复现材料在 `build/m2-strict-window-capture/`。依次使用 `pocketvoice-qwen17-strict-window-source.py`、`pocketvoice-qwen17-strict-window-device.py`、`pocketvoice-qwen17-block0-rmsnorm-probe.sh`、`pocketvoice-qwen17-block0-u16-device.py` 和 `pocketvoice-qwen17-first-rmsnorm-compare.py`。保留两份 `phone/*.window.json` 及原码、`replay/report.json` 和 `replay/comparison.json`。AgentIO 请求 `b5b0736a-2377-4494-9d0d-fc65d28c7638` 复核了同窗槽位与 KV 保存顺序。
 
 在相同两窗追加首层 Q/K/V 的 FC 输出。AR1 O=3 与 AR4 O=2 探针各自逐码复现六条原生行、两个批量窗的全部 72 个原端点。两条目标行 Q/K/V 的跨宽相对 L2 分别为 0.04545% / 0.03069% / 0.06320% 和 0.04094% / 0.02602% / 0.05993%。从冻结 DLC 读取相同的逐输出通道 W8 权重和真实 RMSNorm U16 输入，用 CPU 做整数乘加，再按各自的输出编码重编码。36 组投影的全部坐标最多相差两个码，只有 7 个坐标超过一码。该实验覆盖首层投影，不证明后续注意力或其他层的执行相同。
