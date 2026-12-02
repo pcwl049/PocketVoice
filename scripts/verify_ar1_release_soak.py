@@ -32,6 +32,12 @@ HEAD_TRACE_MARKERS = (
 )
 
 
+def visible_foreground(snapshot):
+    keyguard, activity = snapshot.get("keyguard", ""), snapshot.get("activity", "")
+    return ("showing=false" in keyguard and "showing=true" not in keyguard
+            and ACTIVITY in activity and "mScreenState=ON" in activity)
+
+
 def new_head_trace_lines(raw, seen):
     for line in raw.splitlines():
         if (line not in seen and re.match(r"^\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} ", line)
@@ -188,15 +194,17 @@ def run(args, artifact, inventory, packet, expected, segment):
         state = shell("dumpsys window policy | grep showing= || true")
         if "showing=false" not in state or "showing=true" in state:
             raise RuntimeError("Device is locked")
+        return state
 
     def require_visible(pid, started):
         if process() != pid or process_start(pid) != started:
             raise RuntimeError("The validation process changed during the soak")
-        require_unlocked()
-        state = shell("dumpsys activity activities | grep -m1 topResumedActivity=; "
-                      "dumpsys display | grep -E '^[[:space:]]*mScreenState='")
-        if ACTIVITY not in state or "mScreenState=ON" not in state:
+        snapshot = dict(pid=int(pid), process_start_ticks=int(started), keyguard=require_unlocked(),
+                        activity=shell("dumpsys activity activities | grep -m1 topResumedActivity=; "
+                                       "dumpsys display | grep -E '^[[:space:]]*mScreenState='"))
+        if not visible_foreground(snapshot):
             raise RuntimeError("The validation Activity left the visible foreground")
+        return snapshot
 
     command("adb", "connect", args.device)
     if shell("getprop ro.product.device; getprop ro.soc.model").split() != ["onyx", "SM8735"]:
@@ -254,9 +262,7 @@ def run(args, artifact, inventory, packet, expected, segment):
     def record_pauses():
         events = shell(f"logcat -d -b events -T {shlex.quote(anchor)} -s wm_pause_activity")
         pauses = [line for line in events.splitlines() if ACTIVITY in line]
-        if pauses:
-            (args.output / "foreground-events.log").write_text("\n".join(pauses) + "\n",
-                                                               encoding="utf-8")
+        (args.output / "foreground-events.log").write_text("".join(line + "\n" for line in pauses), encoding="utf-8")
         return pauses
 
     def service_running():
@@ -362,7 +368,7 @@ def run(args, artifact, inventory, packet, expected, segment):
                 if not final_request and now >= next_sample:
                     sample_resources("periodic")
                     next_sample = (int(now) // 300 + 1) * 300
-                require_visible(pid, started)
+                foreground = require_visible(pid, started)
                 thermal_before = shell("dumpsys thermalservice | grep 'Thermal Status:' || true")
                 request_segment = (segment + summary["requests"]) % (1 << 32)
                 request_packet = packet[:-4] + struct.pack(">I", request_segment)
@@ -376,7 +382,7 @@ def run(args, artifact, inventory, packet, expected, segment):
                 latency = (finished - before) * 1000
                 thermal = shell("dumpsys thermalservice | grep 'Thermal Status:'; cmd battery get -f temp")
                 stream.write(json.dumps(dict(request_at_s=request_at, elapsed_s=elapsed, response_ms=latency, segment=request_segment,
-                                             text=response, thermal_before=thermal_before,
+                                             text=response, foreground_before=foreground, thermal_before=thermal_before,
                                              thermal=thermal), ensure_ascii=False) + "\n")
                 stream.flush()
                 summary["requests"] += 1
@@ -388,7 +394,7 @@ def run(args, artifact, inventory, packet, expected, segment):
                     break
                 time.sleep(max(0, min(args.interval, args.seconds - elapsed) - (time.monotonic() - finished)))
         sample_resources("after-final-request")
-        require_visible(pid, started)
+        summary["foreground_after_final"] = require_visible(pid, started)
         if record_pauses():
             raise RuntimeError("Validation Activity was paused during the measurement")
         if shell("cat /proc/sys/kernel/random/boot_id") != artifact["boot_id"]:

@@ -13,7 +13,7 @@ import wave
 from verify_ar1_release_short import (
     BASE, CAPACITY_FRAMES, CAPACITY_SHA256, ENGINE, FIXTURE, SERVICE, has_fallback_route,
 )
-from verify_ar1_release_soak import PACKAGE, VOTE_MESSAGES, check_short_cases, read_json, parse_resource_sample
+from verify_ar1_release_soak import PACKAGE, VOTE_MESSAGES, check_short_cases, read_json, parse_resource_sample, visible_foreground
 
 
 THERMAL_DECISION = re.compile(
@@ -169,6 +169,16 @@ def measure(run, short, cpu_hz, require_current_evidence=False):
                   latency_ms_p50=statistics.median(latencies),
                   latency_ms_p95=statistics.quantiles(latencies, n=100, method="inclusive")[94],
                   thermal_states=sorted(set(states)), battery_c_min_max=[min(temperatures)/10, max(temperatures)/10])
+    pauses = run / "foreground-events.log"
+    if pauses.is_file() and pauses.read_text(encoding="utf-8-sig").strip():
+        raise ValueError("Validation Activity was paused during the measurement")
+    if require_current_evidence or "foreground_after_final" in summary or any("foreground_before" in row for row in rows):
+        snapshots = [row.get("foreground_before", {}) for row in rows] + [summary.get("foreground_after_final", {})]
+        identity = (summary["pid"], summary["process_start_ticks"])
+        if (not pauses.is_file() or any(not visible_foreground(point)
+                or (point.get("pid"), point.get("process_start_ticks")) != identity for point in snapshots)):
+            raise ValueError("Missing or inconsistent foreground evidence for the soak")
+        report["foreground"] = dict(request_checks=len(rows), final_check=True, observed_pauses=0)
     thermal_brackets = {}
     if any("thermal_before" in row for row in rows):
         for row, after in zip(rows, states, strict=True):
