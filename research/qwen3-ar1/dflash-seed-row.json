@@ -1,0 +1,118 @@
+{
+  "token": 151644,
+  "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
+  "full_prefill_comparisons": {
+    "zh-short-alt.wav": {
+      "layer_1": {
+        "changed": 0,
+        "max_abs": 0.0
+      },
+      "layer_7": {
+        "changed": 0,
+        "max_abs": 0.0
+      },
+      "layer_13": {
+        "changed": 0,
+        "max_abs": 0.0
+      },
+      "layer_19": {
+        "changed": 0,
+        "max_abs": 0.0
+      },
+      "layer_25": {
+        "changed": 0,
+        "max_abs": 0.0
+      }
+    },
+    "ascend-00002-0.wav": {
+      "layer_1": {
+        "changed": 0,
+        "max_abs": 0.0
+      },
+      "layer_7": {
+        "changed": 0,
+        "max_abs": 0.0
+      },
+      "layer_13": {
+        "changed": 0,
+        "max_abs": 0.0
+      },
+      "layer_19": {
+        "changed": 0,
+        "max_abs": 0.0
+      },
+      "layer_25": {
+        "changed": 0,
+        "max_abs": 0.0
+      }
+    },
+    "ascend-00004-0.wav": {
+      "layer_1": {
+        "changed": 0,
+        "max_abs": 0.0
+      },
+      "layer_7": {
+        "changed": 0,
+        "max_abs": 0.0
+      },
+      "layer_13": {
+        "changed": 0,
+        "max_abs": 0.0
+      },
+      "layer_19": {
+        "changed": 0,
+        "max_abs": 0.0
+      },
+      "layer_25": {
+        "changed": 0,
+        "max_abs": 0.0
+      }
+    }
+  },
+  "draft_grid_replays": {
+    "ascend-00002-0": {
+      "seed_values": 10240,
+      "changed": 1011,
+      "clipped": 68,
+      "same_rounds": true,
+      "rounds": 3,
+      "accepted": 10
+    },
+    "ascend-00004-0": {
+      "seed_values": 10240,
+      "changed": 1011,
+      "clipped": 68,
+      "same_rounds": true,
+      "rounds": 3,
+      "accepted": 6
+    },
+    "zh-target": {
+      "seed_values": 10240,
+      "changed": 1011,
+      "clipped": 68,
+      "same_rounds": true,
+      "rounds": 9,
+      "accepted": 11
+    }
+  },
+  "kv_controls": {
+    "kv-seed-bf16": {
+      "values": 57344,
+      "float_mismatches": 57344,
+      "max_abs": 1.90606689453125,
+      "different_codes": {
+        "layer0_ar1": 29128,
+        "decoder_ar64": 29555
+      }
+    },
+    "kv-seed-fp32": {
+      "values": 57344,
+      "float_mismatches": 56878,
+      "max_abs": 0.13488805294036865,
+      "different_codes": {
+        "layer0_ar1": 28305,
+        "decoder_ar64": 28569
+      }
+    }
+  }
+}
