@@ -59,6 +59,10 @@ def preflight(args):
     length, text = expected.split(b"\n", 1)
     if not text.endswith(b"\n") or len(text) - 1 != int(length):
         raise ValueError("Invalid expected response fixture")
+    expected_text = text[:-1].decode("utf-8")
+    baseline, = [row for row in receipts["receipts"] if row.get("case") == "baseline"]
+    if baseline["text"] != expected_text:
+        raise ValueError("Short-test text differs from the paired soak fixture")
     if len(packet) < 12 or packet[:4] != b"ST\x01\x05" or struct.unpack_from(">I", packet, 4)[0] != len(packet) - 8:
         raise ValueError("Expected a complete segmented FINAL audio frame")
     inventory = (args.fixture_receipt / "bundle-sha256.txt").read_text(encoding="utf-8").strip()
@@ -71,7 +75,7 @@ def preflight(args):
     artifact = dict(apk_sha256=digest, fixture_sha256=pair["fixture_sha256"],
                     response_sha256=pair["response_sha256"], source_short_test=args.short_receipt.name,
                     source_fixture_receipt=args.fixture_receipt.name, model=pair["model"])
-    return artifact, inventory, packet, text[:-1].decode("utf-8"), struct.unpack_from(">I", packet, len(packet)-4)[0]
+    return artifact, inventory, packet, expected_text, struct.unpack_from(">I", packet, len(packet)-4)[0]
 
 
 def recognize(forward, packet, segment):
