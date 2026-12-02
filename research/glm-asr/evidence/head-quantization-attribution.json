@@ -1,0 +1,147 @@
+{
+  "context_sha256": "277a57f55a7e7c6eed712c914d78f99759b8c4d54cc41ec46c053134aa7ff591",
+  "float_dlc_sha256": "2edbaaddabba326a97c9ce320158263b326465bfdb0ec2c3f23bc6141e850edb",
+  "w8_dlc_sha256": "92b570e68f2a2eb650186422b59bfb66844290467e0eb0e90a1b23cafe84f89c",
+  "input_scale_offset": [
+    0.002197299152612686,
+    -49151
+  ],
+  "weight_scale_offset": [
+    0.0017539828550070524,
+    -135
+  ],
+  "output_scale_offset": [
+    0.0006768974708393216,
+    -27122
+  ],
+  "cases": [
+    {
+      "id": "01088",
+      "projection": "stock",
+      "token_index": 3,
+      "token_pair": [
+        7760,
+        43754
+      ],
+      "capture_sha256": {
+        "01088.log": "ba55300359f7fc21fdd1d53bfe8618f9b65d05f9796c5ff3f8239e22d5c6658a",
+        "head-input.f32": "048ec78690de1f6c3bedfb6375f27c40eba38064c676e594c9fe961a463ac35a",
+        "head-logits.f32": "afa7ae414f3daeabc7231604ec553da1ea13e3c19d07cdd87948abff67b45594"
+      },
+      "margin": {
+        "float_dlc": 0.4724712371826172,
+        "a16_rounding_without_clipping": 0.4731941223144531,
+        "a16_input": -0.40131187438964844,
+        "a16_input_w8_weights": -0.31291985515425225,
+        "requantized": -0.3127269744873047,
+        "native": -0.3127269744873047
+      },
+      "native_minus_simulated_codes": [
+        0,
+        0
+      ],
+      "input_clipped_low": 0,
+      "input_clipped_high": 4,
+      "output_endpoint_counts": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "01088",
+      "projection": "bf16",
+      "token_index": 3,
+      "token_pair": [
+        7760,
+        43754
+      ],
+      "capture_sha256": {
+        "01088.log": "c5708e9c4e3c27b20aaccd045ddccb419931de33da13303b18bc622c2c23e743",
+        "head-input.f32": "f98fdb44f24406536bca11aa52fc95c002ad1e61a9c74cfa604701310ee23235",
+        "head-logits.f32": "88ff67c799f83390d42e00b583c3a8d69591dee26875d883c4be1466ea145e02"
+      },
+      "margin": {
+        "float_dlc": 0.7304134368896484,
+        "a16_rounding_without_clipping": 0.7304267883300781,
+        "a16_input": -0.15882301330566406,
+        "a16_input_w8_weights": -0.07256358347202507,
+        "requantized": -0.07242774963378906,
+        "native": -0.07242774963378906
+      },
+      "native_minus_simulated_codes": [
+        -1,
+        -1
+      ],
+      "input_clipped_low": 0,
+      "input_clipped_high": 4,
+      "output_endpoint_counts": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "01224",
+      "projection": "stock",
+      "token_index": 4,
+      "token_pair": [
+        3609,
+        2968
+      ],
+      "capture_sha256": {
+        "01224.log": "42b8b121f55a1f55d57d2e6f633fced8e5ba011a42665f977065a5f1a331d9b9",
+        "head-input.f32": "840f638249ae6ec0dd793a7bbe683aac192189c4dfcf01b831c96a9f0ccb917b",
+        "head-logits.f32": "2fe85fc4d4828a91e059bf64714258f9e7ff11b16fc5f82c9b9d2b6915c73f4d"
+      },
+      "margin": {
+        "float_dlc": 0.1214599609375,
+        "a16_rounding_without_clipping": 0.12137985229492188,
+        "a16_input": -0.10259819030761719,
+        "a16_input_w8_weights": -0.17258709536120875,
+        "requantized": -0.172607421875,
+        "native": -0.1726093292236328
+      },
+      "native_minus_simulated_codes": [
+        -1,
+        -1
+      ],
+      "input_clipped_low": 0,
+      "input_clipped_high": 2,
+      "output_endpoint_counts": [
+        1,
+        0
+      ]
+    },
+    {
+      "id": "01224",
+      "projection": "bf16",
+      "token_index": 4,
+      "token_pair": [
+        3609,
+        2968
+      ],
+      "capture_sha256": {
+        "01224.log": "c3899d6b5eab7cdd933e86d196088b83394b5d4e811db36b9fee2a420e88712e",
+        "head-input.f32": "83869d8ad8d6ad33e1148c94faf9efc88699a0fa5f1cf9269acb535d2f2ae191",
+        "head-logits.f32": "6c1b994caba55f4e0aa73f4992a48624d4a636ce0235dd8900ae7c3d5b858eb1"
+      },
+      "margin": {
+        "float_dlc": 0.3007926940917969,
+        "a16_rounding_without_clipping": 0.3004646301269531,
+        "a16_input": 0.07855606079101562,
+        "a16_input_w8_weights": 0.010864496590588857,
+        "requantized": 0.011508941650390625,
+        "native": 0.010831832885742188
+      },
+      "native_minus_simulated_codes": [
+        -2,
+        -1
+      ],
+      "input_clipped_low": 0,
+      "input_clipped_high": 2,
+      "output_endpoint_counts": [
+        2,
+        0
+      ]
+    }
+  ]
+}
