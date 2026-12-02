@@ -483,6 +483,8 @@ onyx 可枚举到 LLCC PMU 及 DDR bandwidth monitor 驱动。当前 PMU sysfs �
 
 复核同批 Context 的编译器内存字段。七块 AR1 的 `ioTensorSize` 汇总从 128 槽的 15,425,536 B 降到 64 槽的 8,085,504 B；首块 A16 / A8 从 2,203,648 B 降到 1,179,648 B。所有比较图的 `ddrTensorSize` 和 `spillFillBufferSize` 均为 0。这些字段描述编译图内存要求，流量仍需设备计数。逐图值与汇总在同目录的 `h06-compiler-metadata.json`。
 
+QAIRT 的 HTP Optrace 文档另列出可选的逐核 DRAM 读写带宽与 VTCM 分配曲线。为验证采集的准备条件，在 Debian 对 0.6B/256 的首块 AR1 冻结 DLC 重放原有 SoC 85、v73、O=2 配置，给原 `qnn-context-binary-generator` 命令增加 `--profiling_level detailed --profiling_option optrace`。生成的 64,208,896 B Context 与原 Context 逐字节一致（SHA-256 `29c43c75e77ee5612663495d212254b4d476e47aa3b298aa96e3d032885c5fc4`），两份 Context 的元数据也相同。另外生成 6,790,581 B 的 `layer0_ar1_schematic.bin`，与构建日志归档于 `build/h06-optrace-block0/`。该文件描述编译时的图结构。要判断此设备能否提供带宽轨迹，仍须用相同 Context 和已知输入执行带上述两个 profiling 参数的 `qnn-net-run`，再将执行日志和 schematic 交给带 HTP Optrace reader 的 `qnn-profile-viewer`。设备曲线的可用性、读写单位与归属均待核验。
+
 H06 以 1,410 段 WAV 的实际 PCM 帧数和冻结前后缀计算 64 槽路由。至少留 8、12、16 个生成槽时分别可选择 942、882、809 段，使用 128 槽原生参考的完整 token 长度核对，分别有 73、20、0 段仍需要回退。64 槽真机对照两轮在同三条音频上改变输出，三条分别剩余 31、24、27 个槽，原生只需 6、6、9 个 token。因此容量回退覆盖不了已观测的数值差异，64 槽分流保持实验状态。复算入口 `$EXPERIMENT_SCRIPTS/pocketvoice-audit-slot-routing.py <output.json>`，报告见 `followup-20261201-123202/h06-slot-routing-audit-20261201.json`。
 
 隔离 H04 的 24 个逐请求记录已用 `export_request_profile.py` 从原始 `*-rpc-*.log` 提取至 `$EVIDENCE/pocketvoice-ar1-host/20261201-012751/request-profile.jsonl`。每条保留实际图调用数、分图 RPC 事件、用户态和内核态 CPU、进程 RSS 高水位及缺页。该样本与前述 ASCEND 全量计时档案独立。
