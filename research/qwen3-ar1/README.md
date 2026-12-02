@@ -749,6 +749,23 @@ Android CPU 上用 SenseVoice INT8 和原生 Qwen tokenizer 跑 20 条按语种�
 
 DFlash 的 1.7B 公开权重依赖 Decoder 第 2、8、14、20、26 层的中间状态。移植前需要验证这些输出的带宽与 RPC 成本，以及目标 embedding、Head、mask token、RoPE 和提示模板。CTC 路径先采用严格 greedy 校验。若另做允许改写输出的模式，单独记录准确率。
 
+已核对 DFlash 公开修订 `95c28c51e4b4a2ce69028fc32ce2ba82b491f732`
+与本地 Qwen3-ASR-1.7B 目标修订
+`bcd2b5b7f32b480ab5790554cfa8347f246a14f3`。草稿使用 16 槽
+（1 个 anchor、15 个候选）及目标模型的 embedding/Head。mask ID
+为 151705；目标 tokenizer 最大 ID 为 151704（`<asr_text>`），
+151669 是音频起始标记。在 onyx 的 1.7B/256 包中直接读取这三行，
+各 2048 个 FP16 值均与官方 BF16 权重逐值转 FP16 的结果一致。
+
+五个目标特征的零基层号为 1/7/13/19/25，均取该层输出。现有七个
+四层块中，第 8、20 层已有块末输出，第 2、14、26 层需要块内取样。
+以 U16 原码导出时，五行有效载荷合计每 token 20 KiB，其中三个
+块内输出为 12 KiB；这只是端口字节数。新增端口能否保持原图逐码结果、
+实际 RPC 开销和这份草稿在 HTP 目标上的接受率均未实测。核查期间
+只读了公开配置与模型契约、目标权重头和对应 embedding 行。
+[固定版本的模型契约](https://huggingface.co/jburtoft/Qwen3-ASR-1.7B-DFlash/blob/95c28c51e4b4a2ce69028fc32ce2ba82b491f732/CONTRACT.md)
+
+
 在 onyx 上用 1.7B / 256 槽另测四条冻结录音。A 为原生 AR1，B 并行运行 SenseVoice INT8 CPU、重分词，在首个文本标记就绪时最多用一次混合 AR4。混合配置采用掩码 94 和逐行原生 Head。每条先运行两次预热，再做 AB/BA 配对。独立原生 AR1 轨迹仅用于发现不一致后中止和核对最终结果。24/24 次（含预热）逐 token 与 EOS 一致。8 次正式 B 中有 4 次及时就绪并实际验证，共提交 11/16 个候选、纠正 2 次。验证中位用时 263.81 ms，CTC 与重分词完成时间中位数为 331.15 ms。端到端 P50/P95 从 1,135.90/2,219.15 ms 变为 1,237.81/2,159.78 ms，首 token P50 从 175.06 升至 212.45 ms。四条诊断录音的 P50 慢 9.0%。本轮结束此配置的 S1 筛选，保留原生 AR1，DFlash、DSpark 训练及 MTP/EAGLE-3 仍无推进依据。可用 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-live-ctc94-device.py` 复跑。逐臂数据与版本记录见 `followup-20261201-123202/qwen17-live-ctc94-20261201-210251/summary.json`。
 
 ### GLM 与 APK 验收证据
