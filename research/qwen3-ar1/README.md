@@ -934,6 +934,8 @@ Android CPU 上用 SenseVoice INT8 和原生 Qwen tokenizer 跑 20 条按语种�
 
 1.7B 在低验证费假设下的中位耗时改善伴随尾延迟上升；验证费变为 100 ms 后平均也无收益。真实 Android 草稿、并行重叠、回退及严格正确性仍需独立测量，保留 AR1 默认。复算用 `python evaluate_ctc_trigger_budget.py <ctc-draft-full/segments.jsonl> <baseline-timings-06.jsonl> <baseline-timings-17.jsonl>`。[各费用场景和固定规格对照](ctc-trigger-budget.json)
 
+再用此前 Android SenseVoice 的已测草稿替换 PC 草稿输入和成本，原规则保持冻结。20 段中仅取 7 段原录音未进入 PC 拟合的记录。即使验证费为零，0.6B 和 1.7B 每段仍分别增加 73.96 和 94.79 ms；1.7B 按每次验证 50 ms 的冻结规则时，五次尝试中三次零匹配，平均每段增加 128.94 ms。这一对照把已有的两套设备阶段计时按录音对齐，仍按串行核算。复算追加 `--android-drafts <s1/native.jsonl>`。
+
 并行诊断在 1.7B HTP 音频前处理开始前启动同一 SenseVoice CPU 草稿，按先后与反序各做一轮 20 条配对。80 次控制与并行请求全部匹配冻结 token、EOS 和实际 PCM。40 次并行请求中有 38 次在首个 ASR 文本标记前备好草稿；最长实际匹配前缀中位数为 0。控制和并行组的 AR1 完成 P95 为 1,967/1,867 ms，两组始终走 AR1 发布路径。该差值包含前处理并行及设备运行状态，推测加速仍须另测。在 `followup-20261201-123202/s1-overlap/paired-analysis.json` 保留逐项时间和候选对照。
 
 用上述 40 次实际 Android CTC 候选，离线固定只在首个文本标记到达且候选足够时发起一次验证。AR2/4/8 各触发 35/27/21 次，其中 23/15/11 次没有一个正确前缀 token。用独立 AR1 的原始时间戳计算，三档每次验证可容纳的平均总开销上限分别为 39.1/78.9/101.4 ms。即便验证、回退和提交都免费，三档热整句 P50 的乐观估计也只从 1,233.3 ms 降至 1,197.1 ms（2.94%）。此结果属于 1.7B / 128 槽的一次验证策略和这批样本，保留真实批量验证成本缺项。逐条数据见 `s1-overlap/single-round-ready-budget.json`。

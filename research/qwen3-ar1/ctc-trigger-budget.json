@@ -44,6 +44,19 @@
           "mean_savings_ms": 14.643,
           "p50_ms": 523.871,
           "p95_ms": 1121.979
+        },
+        "archived_android": {
+          "rule": {
+            "width": 8,
+            "min_audio_s": 0,
+            "min_draft_tokens": 1
+          },
+          "drafted": 7,
+          "launched": 7,
+          "no_match": 3,
+          "mean_savings_ms": -73.956,
+          "p50_ms": 1075.848,
+          "p95_ms": 1370.399
         }
       },
       "50": {
@@ -72,6 +85,19 @@
           "mean_savings_ms": 0.0,
           "p50_ms": 553.496,
           "p95_ms": 1165.05
+        },
+        "archived_android": {
+          "rule": {
+            "width": 0,
+            "min_audio_s": 0,
+            "min_draft_tokens": 0
+          },
+          "drafted": 0,
+          "launched": 0,
+          "no_match": 0,
+          "mean_savings_ms": 0.0,
+          "p50_ms": 1006.3,
+          "p95_ms": 1307.572
         }
       },
       "100": {
@@ -100,6 +126,19 @@
           "mean_savings_ms": 0.0,
           "p50_ms": 553.496,
           "p95_ms": 1165.05
+        },
+        "archived_android": {
+          "rule": {
+            "width": 0,
+            "min_audio_s": 0,
+            "min_draft_tokens": 0
+          },
+          "drafted": 0,
+          "launched": 0,
+          "no_match": 0,
+          "mean_savings_ms": 0.0,
+          "p50_ms": 1006.3,
+          "p95_ms": 1307.572
         }
       },
       "200": {
@@ -128,7 +167,36 @@
           "mean_savings_ms": 0.0,
           "p50_ms": 553.496,
           "p95_ms": 1165.05
+        },
+        "archived_android": {
+          "rule": {
+            "width": 0,
+            "min_audio_s": 0,
+            "min_draft_tokens": 0
+          },
+          "drafted": 0,
+          "launched": 0,
+          "no_match": 0,
+          "mean_savings_ms": 0.0,
+          "p50_ms": 1006.3,
+          "p95_ms": 1307.572
         }
+      }
+    },
+    "archived_android": {
+      "segments": 7,
+      "native": {
+        "rule": {
+          "width": 0,
+          "min_audio_s": 0,
+          "min_draft_tokens": 0
+        },
+        "drafted": 0,
+        "launched": 0,
+        "no_match": 0,
+        "mean_savings_ms": 0.0,
+        "p50_ms": 1006.3,
+        "p95_ms": 1307.572
       }
     }
   },
@@ -177,6 +245,19 @@
           "mean_savings_ms": 60.73,
           "p50_ms": 735.499,
           "p95_ms": 1723.511
+        },
+        "archived_android": {
+          "rule": {
+            "width": 8,
+            "min_audio_s": 0,
+            "min_draft_tokens": 1
+          },
+          "drafted": 7,
+          "launched": 7,
+          "no_match": 4,
+          "mean_savings_ms": -94.791,
+          "p50_ms": 1523.964,
+          "p95_ms": 2115.333
         }
       },
       "50": {
@@ -205,6 +286,19 @@
           "mean_savings_ms": 10.897,
           "p50_ms": 785.499,
           "p95_ms": 1773.511
+        },
+        "archived_android": {
+          "rule": {
+            "width": 8,
+            "min_audio_s": 1,
+            "min_draft_tokens": 1
+          },
+          "drafted": 5,
+          "launched": 5,
+          "no_match": 3,
+          "mean_savings_ms": -128.936,
+          "p50_ms": 1573.964,
+          "p95_ms": 2165.333
         }
       },
       "100": {
@@ -233,6 +327,19 @@
           "mean_savings_ms": 0.0,
           "p50_ms": 835.151,
           "p95_ms": 1747.57
+        },
+        "archived_android": {
+          "rule": {
+            "width": 8,
+            "min_audio_s": 1.5,
+            "min_draft_tokens": 4
+          },
+          "drafted": 4,
+          "launched": 4,
+          "no_match": 2,
+          "mean_savings_ms": -141.161,
+          "p50_ms": 1623.964,
+          "p95_ms": 2215.333
         }
       },
       "200": {
@@ -261,7 +368,36 @@
           "mean_savings_ms": 0.0,
           "p50_ms": 835.151,
           "p95_ms": 1747.57
+        },
+        "archived_android": {
+          "rule": {
+            "width": 0,
+            "min_audio_s": 0,
+            "min_draft_tokens": 0
+          },
+          "drafted": 0,
+          "launched": 0,
+          "no_match": 0,
+          "mean_savings_ms": 0.0,
+          "p50_ms": 1376.05,
+          "p95_ms": 1983.909
         }
+      }
+    },
+    "archived_android": {
+      "segments": 7,
+      "native": {
+        "rule": {
+          "width": 0,
+          "min_audio_s": 0,
+          "min_draft_tokens": 0
+        },
+        "drafted": 0,
+        "launched": 0,
+        "no_match": 0,
+        "mean_savings_ms": 0.0,
+        "p50_ms": 1376.05,
+        "p95_ms": 1983.909
       }
     }
   }

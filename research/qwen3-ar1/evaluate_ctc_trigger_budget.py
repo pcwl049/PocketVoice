@@ -67,11 +67,14 @@ def summarize(rows, rule, verifier_ms):
                 p95_ms=round(quantiles(latencies, n=100, method="inclusive")[94], 3))
 
 
-def evaluate(rows):
+def is_heldout(utterance):
+    return hashlib.sha256(utterance.encode("utf-8")).digest()[0] % 5 in (0, 1)
+
+
+def evaluate(rows, android=()):
     train, holdout = [], []
     for row in rows:
-        fold = hashlib.sha256(row["id"].encode("utf-8")).digest()[0] % 5
-        (holdout if fold in (0, 1) else train).append(row)
+        (holdout if is_heldout(row["id"]) else train).append(row)
     if len(train) < 2 or len(holdout) < 2 or {r["id"] for r in train} & {r["id"] for r in holdout}:
         raise ValueError("Expected disjoint, nonempty train and held-out utterances")
     disabled = (0, 0, 0)
@@ -82,9 +85,27 @@ def evaluate(rows):
         best = max([disabled, *candidates], key=lambda rule: replay(train, rule, ms)[0])
         best_fixed = max([disabled, *fixed], key=lambda rule: replay(train, rule, ms)[0])
         runs[ms] = dict(trigger=summarize(holdout, best, ms), fixed=summarize(holdout, best_fixed, ms))
-    return dict(train_segments=len(train), train_utterances=len({r["id"] for r in train}),
-                heldout_segments=len(holdout), heldout_utterances=len({r["id"] for r in holdout}),
-                native=summarize(holdout, disabled, 0), verifier_cost_scenarios_ms=runs)
+        if android:
+            runs[ms]["archived_android"] = summarize(android, best, ms)
+    report = dict(train_segments=len(train), train_utterances=len({r["id"] for r in train}),
+                  heldout_segments=len(holdout), heldout_utterances=len({r["id"] for r in holdout}),
+                  native=summarize(holdout, disabled, 0), verifier_cost_scenarios_ms=runs)
+    if android:
+        report["archived_android"] = dict(segments=len(android), native=summarize(android, disabled, 0))
+    return report
+
+
+def load_android(path, drafts):
+    rows = {}
+    for entry in read(path):
+        if entry["kind"] != "segment":
+            continue
+        name = entry["name"]
+        if name in rows:
+            raise ValueError(f"Duplicate Android draft {name}")
+        rows[name] = dict(drafts[name], proposed=entry["proposed"], duration_s=entry["samples"]/16000,
+                          ctc_ms=entry["ctc_ms"], tokenize_ms=entry["encode_ms"]+entry["result_and_trim_ms"])
+    return rows
 
 
 if __name__ == "__main__":
@@ -92,10 +113,17 @@ if __name__ == "__main__":
     parser.add_argument("drafts", type=Path)
     parser.add_argument("ar1_06", type=Path)
     parser.add_argument("ar1_17", type=Path)
+    parser.add_argument("--android-drafts", type=Path, help="Archived Native SenseVoice segments in JSONL")
     args = parser.parse_args()
     rows = read(args.drafts)
     drafts = {row["name"]: row for row in rows}
     if len(drafts) != len(rows):
         raise ValueError("Duplicate draft segment")
-    print(json.dumps({model: evaluate(align(drafts, read(path))) for model, path in
-                      (("06", args.ar1_06), ("17", args.ar1_17))}, indent=2))
+    android = load_android(args.android_drafts, drafts) if args.android_drafts else {}
+    report = {}
+    for model, path in (("06", args.ar1_06), ("17", args.ar1_17)):
+        timings = read(path)
+        eligible = [row for row in timings if row["wav"] in android and is_heldout(row["id"])]
+        targets = {row["wav"]: android[row["wav"]] for row in eligible}
+        report[model] = evaluate(align(drafts, timings), align(targets, eligible))
+    print(json.dumps(report, indent=2))
