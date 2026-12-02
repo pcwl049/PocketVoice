@@ -1,0 +1,98 @@
+{
+  "06": {
+    "all_split": {
+      "utterances": 95,
+      "measures": {
+        "first_to_last_ms": {
+          "coverage": 95,
+          "p50": 1838,
+          "p95": 2545.4,
+          "p99": 2973.44
+        },
+        "sum_request_ms": {
+          "coverage": 95,
+          "p50": 1686,
+          "p95": 2393.7,
+          "p99": 2821.5
+        },
+        "between_requests_ms": {
+          "coverage": 95,
+          "p50": 151,
+          "p95": 153.0,
+          "p99": 153.06
+        }
+      }
+    },
+    "original_over_8s": {
+      "utterances": 35,
+      "measures": {
+        "first_to_last_ms": {
+          "coverage": 35,
+          "p50": 2169,
+          "p95": 2783.7,
+          "p99": 3197.84
+        },
+        "sum_request_ms": {
+          "coverage": 35,
+          "p50": 2017,
+          "p95": 2631.7,
+          "p99": 3046.5
+        },
+        "between_requests_ms": {
+          "coverage": 35,
+          "p50": 151,
+          "p95": 153.0,
+          "p99": 153.0
+        }
+      }
+    }
+  },
+  "17": {
+    "all_split": {
+      "utterances": 95,
+      "measures": {
+        "first_to_last_ms": {
+          "coverage": 95,
+          "p50": 2748,
+          "p95": 3906.7,
+          "p99": 4794.26
+        },
+        "sum_request_ms": {
+          "coverage": 95,
+          "p50": 2595,
+          "p95": 3756.0,
+          "p99": 4643.26
+        },
+        "between_requests_ms": {
+          "coverage": 95,
+          "p50": 151,
+          "p95": 153.3,
+          "p99": 155.0
+        }
+      }
+    },
+    "original_over_8s": {
+      "utterances": 35,
+      "measures": {
+        "first_to_last_ms": {
+          "coverage": 35,
+          "p50": 3181,
+          "p95": 4295.8,
+          "p99": 4836.86
+        },
+        "sum_request_ms": {
+          "coverage": 35,
+          "p50": 3029,
+          "p95": 4144.8,
+          "p99": 4685.86
+        },
+        "between_requests_ms": {
+          "coverage": 35,
+          "p50": 151,
+          "p95": 154.0,
+          "p99": 154.66
+        }
+      }
+    }
+  }
+}
