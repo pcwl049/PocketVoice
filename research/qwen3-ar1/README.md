@@ -566,6 +566,8 @@ onyx 使用上述实验尾块跑完 1.7B AR4/256 七块与批量 Head。六条�
 
 `greedy_verification.hpp` 的判定断言在 onyx 退出码为 0。AgentIO 的主机事务原型另跑 124 个合成 KV 场景，覆盖 AR2/4/8 各拒绝位置、EOS、容量和失败后回退。该原型用 AR1 状态作 oracle，保存在 `build/pocketvoice-m2/agentio-kv-transaction.cpp`。1.7B AR4/256 隔离真机事务随后在六条留出录音和一条 240 槽 prompt 的容量夹具上通过 38 次逐步续跑或纠正对拍、45 次逐字节恢复。记录覆盖拒绝全部、遇 EOS 和 256 槽停止。对照在每个窗口重新从已知 AR1 状态开始，窗口后恢复原 KV。仍需验证连续提交多轮的跨规格数值一致性。证据位于上段实验目录的 `commit-20261201-123545/evidence.json`。
 
+共用贪心判定另在 Debian 用独立顺序参照复核 131,200 个组合。覆盖 AR2/4/8，每一处错词组合，从零到批宽加一的剩余预算，以及 Qwen3 和 GLM 使用的五个 EOS ID。逐组合核对匹配前缀、可提交 KV 行数、下一 token 和 EOS；还覆盖首错或 EOS 后无需读取其余缺失行。使用 `g++ -std=c++20 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/mobile/greedy_verification_test.cpp -o <测试程序>` 后运行。通过的是共用判定函数，图计算、实际 KV 写入、回滚和取消仍由各自的事务测试验证。
+
 1.7B AR4/256 的连续提交对照保留已接受的 KV，拒绝后缀不写，纠正由 AR1 从当前已提交历史计算。六条录音中五条与原生 AR1 完整一致。另四组通过，包括 240 槽 prompt 加 16 个 token 的真实满槽、首位注错后续跑、最后候选注错的提前 LIMIT，以及满槽夹具内注错。失败样本 `ascend-new-00645.wav` 在已提交 11 个 AR4 行后，位置 14 的 AR1 纠正将 `101909` 变为 `101036`。同请求只改为逐行 AR1 写回后，22/22 token 和 EOS 恢复一致，解码用时 2,136 ms，独立 AR1 为 1,612 ms。这组对照确认连续历史写回会影响纠正结果，逐行重算保留为定位手段。日志在 `followup-20261201-123202/qwen17-ar4-continuous{,-canonical}/`。
 
 对 `ascend-new-00645.wav` 的位置 14，冻结原生 AR1 与混合路径的历史，在槽 119 仅重跑相同的原生 AR1 纠正。此轮在位置 12 强制拒绝，以重现错误纠正，位置 13 的接受轨迹仍与初测不同。差异只落在解码写入的槽 106–118。七块均有码值变化，单独把起始层 16 的块换成混合历史便能在其余原生历史上触发 101036。反方向用该块的原生历史也能恢复 101909。另有部分块或槽恢复能使赢家翻转，并非所有组合都只受这一块影响。回执见 `qwen17-ar4-continuous-kv-intervention/summary.json`。
