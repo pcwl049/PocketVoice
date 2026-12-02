@@ -260,6 +260,28 @@ FP32 实现分别在 88 和 104 个输入上不同，例如输入 15033 的原�
 `expected.raw` 比较。归档在
 `build/m2-oracle-matrix/short-06-256/hybrid-ar2/tail-handoff/gather/`。
 
+#### QNN 原生建图的量化对照
+
+在 onyx 使用 QAIRT 2.52.1 原生 API 直接建图，绕开 ONNX/DLC 转换器。
+三臂均通过算子校验、图 finalize 和执行。64 组原生 U16 输入覆盖
+65,536 个码，以原生宿主逐码转换作为参考。
+
+| 原生 QNN 路径 | 差异码数 | 最大码差 |
+| --- | ---: | ---: |
+| 相同编码 Convert | 0 | 0 |
+| b4→b5 不同编码 Convert | 11,763 | 1 |
+| b4→b5 Dequantize → FP32 → Quantize | 179 | 1 |
+
+显式 FP32 中间张量仍有差异，例如输入 4624 的原生宿主结果为
+4620，HTP 输出 4621。两种不同编码的原生算子路径均无法作为严格
+等价的融合边界。独立整数 Gather 的先前结果保持有效，仍需证实其
+与原生固定点端口可以逐码连接。
+
+用 Android NDK 编译 `probe_ar1_native_handoff.cpp`（C++20、QAIRT
+头文件、`-ldl`）。传入本机运行库目录、`identity|convert|qdq`、
+生产者 scale/offset、消费者 scale/offset。归档在
+`build/m2-oracle-matrix/short-06-256/hybrid-ar2/tail-handoff/native/`。
+
 ### AR4 Decoder 与 Head 交叉对拍
 
 沿用 0.6B / 128 槽的 90 条归档音频，按相同 token 位置比较 1,168 行隐藏状态。AR1 Decoder 的输出交给四行 Head 后全部匹配。AR4 Decoder 的输出分别交给原 AR1 Head 与四行 Head，两种 Head 得到的 token 逐项相同，并复现了原始 AR4 的全部 25 个差异。整套编码覆盖版同样复现 69 个差异。这两组对照将本批样本的差异定位到 Decoder / KV 路径。
