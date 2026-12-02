@@ -57,13 +57,16 @@ def check_windows(fields, admissions, prompt):
     cursor = 1
     for slot, visible, accepted, end in integer_rows(fields, "continuous_round"):
         require(slot == prompt + cursor - 1 and 0 < visible <= 4, "Invalid strict window position or width")
-        require(0 <= accepted <= visible and end - cursor in (accepted, accepted + 1),
+        consumed = end - cursor
+        require(0 <= accepted <= consumed <= visible and consumed - accepted <= 1,
                 "Invalid strict commit cursor")
         wave = admissions[cursor - 1:end - 1]
         require(len(wave) == end - cursor and wave, "Missing window admission rows")
         require(all(draft == native for _, draft, _, native in wave[:accepted]), "Accepted draft differs from AR1")
-        if end - cursor > accepted:
+        if consumed > accepted:
             require(wave[-1][1] != wave[-1][3], "Correction did not reject a candidate")
+        if consumed == accepted or wave[-1][3] in EOS_IDS:
+            require(consumed == visible, "Unexplained visible lanes after a complete window or EOS")
         cursor = end
     require(cursor == len(admissions) + 1, "Missing admission window or cursor advanced past observed rows")
     return cursor
