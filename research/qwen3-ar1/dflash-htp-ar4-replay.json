@@ -1,0 +1,259 @@
+{
+  "device": "onyx SM8735, HTP v73",
+  "target": "Qwen3-ASR 1.7B, 256 slots, native AR1, nominal",
+  "draft": "released BF16 DFlash CPU replay, AR4 proposal width",
+  "seed": "position zero: fixed BF16 feature on AR1 grid",
+  "cases": [
+    {
+      "wav": "ascend-00002-0.wav",
+      "raw_sha256": "09b0447073957eaa19b3a83db090ea76e07222c9b648302a77ddc5486f8be57a",
+      "raw_bytes": 1269760,
+      "native_warm_wall_ms": 1207.35,
+      "capture_warm_wall_ms": 1273.38,
+      "prompt_rows": 52,
+      "reference_tokens": [
+        11528,
+        6364,
+        151704,
+        3838,
+        594,
+        697,
+        3598,
+        323,
+        697,
+        63305,
+        30,
+        151645
+      ],
+      "rounds": [
+        {
+          "anchor_index": 0,
+          "candidates": [
+            6364,
+            151704,
+            3838,
+            594
+          ],
+          "eligible": 4,
+          "accepted": 4
+        },
+        {
+          "anchor_index": 4,
+          "candidates": [
+            697,
+            3598,
+            323,
+            697
+          ],
+          "eligible": 4,
+          "accepted": 4
+        },
+        {
+          "anchor_index": 8,
+          "candidates": [
+            63305,
+            30,
+            151645,
+            151645
+          ],
+          "eligible": 3,
+          "accepted": 3
+        }
+      ],
+      "accepted": 11,
+      "eligible": 11,
+      "target_tape": "untapped HTP AR1",
+      "native_log": "ascend-00002-0-native.log",
+      "bf16_tokens_match": true,
+      "verifier_width": 4
+    },
+    {
+      "wav": "ascend-00004-0.wav",
+      "raw_sha256": "5ce1a33aa7182f67e57170b735bf11cce0289341128c52cfb9707afe61cc182b",
+      "raw_bytes": 819200,
+      "native_warm_wall_ms": 987.471,
+      "capture_warm_wall_ms": 973.781,
+      "prompt_rows": 33,
+      "reference_tokens": [
+        11528,
+        6364,
+        151704,
+        4416,
+        432,
+        572,
+        279,
+        13,
+        151645
+      ],
+      "rounds": [
+        {
+          "anchor_index": 0,
+          "candidates": [
+            6364,
+            151704,
+            4416,
+            432
+          ],
+          "eligible": 4,
+          "accepted": 4
+        },
+        {
+          "anchor_index": 4,
+          "candidates": [
+            572,
+            279,
+            13,
+            151645
+          ],
+          "eligible": 4,
+          "accepted": 4
+        }
+      ],
+      "accepted": 8,
+      "eligible": 8,
+      "target_tape": "untapped HTP AR1",
+      "native_log": "ascend-00004-0-native.log",
+      "bf16_tokens_match": true,
+      "verifier_width": 4
+    },
+    {
+      "wav": "zh-short-alt.wav",
+      "raw_sha256": "ff9c4c4eb3269ccf4ee22838277b2ae220564ab1c9a48be505f8596a4f172c59",
+      "raw_bytes": 2027520,
+      "native_warm_wall_ms": 2102.51,
+      "capture_warm_wall_ms": 1999.86,
+      "prompt_rows": 82,
+      "reference_tokens": [
+        11528,
+        8453,
+        151704,
+        100346,
+        99363,
+        86402,
+        3837,
+        116856,
+        99882,
+        119108,
+        3837,
+        57218,
+        32122,
+        3837,
+        32122,
+        110791,
+        103924,
+        11319,
+        151645
+      ],
+      "rounds": [
+        {
+          "anchor_index": 0,
+          "candidates": [
+            8453,
+            151704,
+            100346,
+            107304
+          ],
+          "eligible": 4,
+          "accepted": 3
+        },
+        {
+          "anchor_index": 4,
+          "candidates": [
+            86402,
+            1773,
+            116856,
+            99882
+          ],
+          "eligible": 4,
+          "accepted": 1
+        },
+        {
+          "anchor_index": 6,
+          "candidates": [
+            116856,
+            99882,
+            119108,
+            3837
+          ],
+          "eligible": 4,
+          "accepted": 4
+        },
+        {
+          "anchor_index": 10,
+          "candidates": [
+            34204,
+            2677,
+            3837,
+            3837
+          ],
+          "eligible": 4,
+          "accepted": 0
+        },
+        {
+          "anchor_index": 11,
+          "candidates": [
+            23240,
+            11,
+            104170,
+            11319
+          ],
+          "eligible": 4,
+          "accepted": 0
+        },
+        {
+          "anchor_index": 12,
+          "candidates": [
+            3837,
+            104170,
+            11319,
+            11319
+          ],
+          "eligible": 4,
+          "accepted": 1
+        },
+        {
+          "anchor_index": 14,
+          "candidates": [
+            99245,
+            11319,
+            11319,
+            151645
+          ],
+          "eligible": 4,
+          "accepted": 0
+        },
+        {
+          "anchor_index": 15,
+          "candidates": [
+            11319,
+            11319,
+            151645,
+            151645
+          ],
+          "eligible": 3,
+          "accepted": 0
+        },
+        {
+          "anchor_index": 16,
+          "candidates": [
+            11319,
+            151645,
+            151645,
+            151645
+          ],
+          "eligible": 2,
+          "accepted": 2
+        }
+      ],
+      "accepted": 11,
+      "eligible": 33,
+      "target_tape": "untapped HTP AR1",
+      "native_log": "zh-short-alt-native.log",
+      "bf16_tokens_match": true,
+      "verifier_width": 4
+    }
+  ],
+  "accepted": 30,
+  "eligible": 52,
+  "rounds": 14
+}
