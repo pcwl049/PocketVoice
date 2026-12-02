@@ -63,6 +63,10 @@ def main():
     widths = {str(k): summarize([w for w in windows if w["width"] == k]) for k in (1, 2)}
     native = sum(c["native_ms"] for c in cases.values())
     hybrid = sum(c["hybrid_ms"] for c in cases.values())
+    for case in cases.values():
+        # Give the router perfect foresight and charge nothing for drafting or switching.
+        saved = sum(max(0, w["draft_budget_ms"]) for w in case["windows"])
+        case["hindsight_decode_saving_pct"] = 100 * saved / case["native_ms"]
     capacity_tail_budget = sum(c["windows"][-1]["draft_budget_ms"] for c in cases.values()
                                if c["stop"] == "context_capacity" and c["windows"][-1]["width"] == 1)
     report = dict(capacity_tail_fallback_estimated_budget_ms=native-hybrid-capacity_tail_budget,
