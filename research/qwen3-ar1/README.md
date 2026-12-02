@@ -420,6 +420,12 @@ U16 Gather 表。单测索引和完整接线两路都通过 Dequantize 验证，
 用 `bundle_boundary_baseline.py <M0归档目录> <输出.zip>` 复算原始日志与设备资产清单。
 包内的 Nominal 和 Turbo 各有 24 条冻结轨迹，逐 token 与自然 EOS 一致。
 另收录两档各 8 条逐块诊断记录，保留独立的仪器化调用参数。
+`summary.json` 将常规和逐块诊断分开汇总。常规 Nominal 与 Turbo 长轮询
+的首 token P50/P95 分别为 304.34/474.26 ms 和 250.53/399.72 ms，
+热请求 P50/P95 分别为 2,165.07/3,366.05 ms 和 1,835.17/2,865.90 ms。
+八段一批的 `time -p` 用户态与系统态 CPU 时间合计分别为 3.08–3.74 秒
+和 11.30–21.94 秒。两档批前电池温度分别为 37.7–39.1 °C 和
+38.0–39.3 °C。汇总中的可用内存是批前的设备读数，CPU 时间覆盖整条批命令。
 解包后可用包内工具离线复算，或把 `replay-tape.jsonl` 交给
 `replay_frozen.py --model 17-256 --wav-manifest wav-sha256.json` 在匹配设备和资产上复跑。
 生成包时可重复指定 `--wav-dir`，将本地归档的 24 份 WAV 冻结为
