@@ -892,6 +892,11 @@ DFlash 的 1.7B 公开权重依赖 Decoder 第 2、8、14、20、26 层的中间
 
 复现先运行 `capture_dflash_target.py <1.7B-hf目录> <16k单声道PCM16 WAV> <特征.safetensors>`，再将上游参考代码根目录加入 `PYTHONPATH` 并运行 `replay_dflash_draft.py <公开草稿目录> <目标model.safetensors> <特征.safetensors>`。第二步调用上游严格加载器，在 CPU 上执行 BF16 前向。[固定版本的参考实现](https://github.com/jimburtoft/qwen3-asr-dflash/tree/e201a295bb34401ff53c7ec52fffbc037c91ab01)
 
+**固定宽度和实际目标模型验证。** 给回放工具传 `--verifier-width 2/4/8`（每次取一个值），每轮仍运行完整 16 槽 DFlash，只将前 W 个提案交给模拟验证器。全部接受时提交 W 行，没有额外 bonus；首错提交已接受前缀和一个纠正。每个宽度从首个 token 重新调度。三句合计提交 37 个后续 token 时，宽度 2/4/8 分别需要 22/15/13 个窗口，各接受 27 个草稿 token。此处使用冻结的 BF16 序列做判定。
+
+另用 `verify_dflash_bf16.py <目标目录> <草稿目录> <新输出目录> <一个或多个WAV> --width 4` 在 Debian 执行实时 BF16 验证。真实目标模型完成多模态 prefill，每轮输入 anchor 和最多三个候选，按目标 logits 判定；同时只保留已消费输入行对应的 KV 和五层特征。独立 greedy 序列仅用于生成后的比较。中文/英文/混说各经过 9/3/3 轮，完整生成 19/12/9 个 token，三句均与独立目标逐 token 匹配且 EOS。15 轮中有 10 轮裁短 KV，共丢弃 23 个暂算行，最终接受 27 个草稿候选。逐轮实际 target argmax、纠正和游标可由[配对记录](dflash-bf16-ar4.json)复核。该组是 CPU 正确性对照，尚未测量 HTP 端到端时延或功耗。
+
+
 
 
 在 onyx 上用 1.7B / 256 槽另测四条冻结录音。A 为原生 AR1，B 并行运行 SenseVoice INT8 CPU、重分词，在首个文本标记就绪时最多用一次混合 AR4。混合配置采用掩码 94 和逐行原生 Head。每条先运行两次预热，再做 AB/BA 配对。独立原生 AR1 轨迹仅用于发现不一致后中止和核对最终结果。24/24 次（含预热）逐 token 与 EOS 一致。8 次正式 B 中有 4 次及时就绪并实际验证，共提交 11/16 个候选、纠正 2 次。验证中位用时 263.81 ms，CTC 与重分词完成时间中位数为 331.15 ms。端到端 P50/P95 从 1,135.90/2,219.15 ms 变为 1,237.81/2,159.78 ms，首 token P50 从 175.06 升至 212.45 ms。四条诊断录音的 P50 慢 9.0%。本轮结束此配置的 S1 筛选，保留原生 AR1，DFlash、DSpark 训练及 MTP/EAGLE-3 仍无推进依据。可用 `$EXPERIMENT_SCRIPTS/pocketvoice-qwen17-live-ctc94-device.py` 复跑。逐臂数据与版本记录见 `followup-20261201-123202/qwen17-live-ctc94-20261201-210251/summary.json`。

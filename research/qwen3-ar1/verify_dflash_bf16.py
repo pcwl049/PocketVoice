@@ -1,0 +1,92 @@
+"""Generate with real BF16 DFlash proposals, batched target verification and KV rollback."""
+import argparse
+import json
+from pathlib import Path
+import wave
+
+import numpy as np
+import torch
+from transformers import AutoModelForMultimodalLM, AutoProcessor
+
+from replay_dflash_draft import load_release, propose
+
+
+@torch.inference_mode()
+def verify(target, draft, request, width):
+    limit = 64
+    eos = target.generation_config.eos_token_id
+    prompt = request["input_ids"].shape[1]
+    reference = target.generate(**request, do_sample=False, max_new_tokens=limit)[0, prompt:].tolist()
+    states = {}
+    def observe(i):
+        def hook(_layer, _inputs, hidden):
+            states[i] = hidden
+        return hook
+    hooks = [target.model.language_model.layers[i].register_forward_hook(observe(i))
+             for i in draft.cfg.target_layer_ids]
+    try:
+        first = target(**request, logits_to_keep=1, use_cache=True)
+        cache = first.past_key_values
+        published = [int(first.logits[0, -1].argmax())]
+        context = torch.cat([states[i] for i in draft.cfg.target_layer_ids], dim=-1)
+        rounds = []
+        while published[-1] not in eos and len(published) < limit:
+            pos = prompt + len(published) - 1
+            if cache.get_seq_length() != pos or context.shape[1] != pos:
+                raise ValueError("Target KV and DFlash context disagree with the publication cursor")
+            proposed = propose(draft, target.get_input_embeddings().weight, context, published[-1])
+            proposed = proposed[:min(width, limit-len(published))]
+            block = torch.tensor([[published[-1], *proposed[:-1]]])
+            batch = target(input_ids=block, use_cache=True, past_key_values=cache)
+            cache = batch.past_key_values
+            decisions = batch.logits.argmax(-1)[0].tolist()
+            accepted = 0
+            start = len(published)
+            for candidate, actual in zip(proposed, decisions, strict=True):
+                published.append(actual)
+                accepted += int(candidate == actual)
+                if candidate != actual or actual in eos:
+                    break
+            used = len(published) - start
+            discarded = len(proposed) - used
+            if discarded:
+                cache.crop(-discarded)
+            if cache.get_seq_length() != pos + used:
+                raise ValueError("Incorrect retained KV length after verification")
+            rows = torch.cat([states[i][:, :used] for i in draft.cfg.target_layer_ids], dim=-1)
+            context = torch.cat((context, rows), dim=1)
+            rounds.append(dict(anchor_index=start-1, proposed=proposed, target=decisions,
+                               accepted=accepted, published=used, discarded_kv_rows=len(proposed)-used))
+        diff = next((i for i, (a, b) in enumerate(zip(reference, published)) if a != b), None)
+        if diff is None and len(reference) != len(published):
+            diff = min(len(reference), len(published))
+        return dict(width=width, prompt_rows=prompt, reference=reference, generated=published, first_difference=diff,
+                    stop="eos" if published[-1] in eos else "limit", rounds=rounds)
+    finally:
+        for hook in hooks:
+            hook.remove()
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("checkpoint", type=Path)
+    cli.add_argument("draft", type=Path)
+    cli.add_argument("output", type=Path)
+    cli.add_argument("wavs", nargs="+", type=Path)
+    cli.add_argument("--width", type=int, choices=(1, 2, 4, 8), default=4)
+    args = cli.parse_args()
+    torch.set_num_threads(3)
+    target = AutoModelForMultimodalLM.from_pretrained(args.checkpoint, local_files_only=True,
+                 dtype=torch.bfloat16, attn_implementation="eager").eval()
+    processor = AutoProcessor.from_pretrained(args.checkpoint, local_files_only=True)
+    draft = load_release(args.draft, dtype=torch.bfloat16).eval()
+    args.output.mkdir(parents=True, exist_ok=True)
+    for wav in args.wavs:
+        with wave.open(str(wav)) as stream:
+            if (stream.getframerate(), stream.getnchannels(), stream.getsampwidth()) != (16000, 1, 2):
+                raise ValueError("Expected mono 16 kHz PCM16")
+            samples = np.frombuffer(stream.readframes(stream.getnframes()), "<i2").astype(np.float32)/32768
+        request = processor.apply_transcription_request(samples).to(target.device, target.dtype)
+        result = verify(target, draft, request, args.width)
+        (args.output / f"{wav.stem}-ar{args.width}.json").write_text(json.dumps(result, indent=2)+"\n")
+        print(wav.name, "first_difference", result["first_difference"], "rounds", len(result["rounds"]), flush=True)
