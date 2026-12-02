@@ -939,6 +939,10 @@ DFlash 仍执行完整 16 槽双向 attention。只在草稿最终 norm 之后�
 
 同一 W8 文件也在此前固定的 9 条分层留出语音上做了完整生成。每条重新运行同机目标 greedy，再用 W8 草稿提案、目标验证和 KV 回滚。两路 102 个 token 逐个相同，9 条均到 EOS；W8 与原 BF16 草稿各用 34 轮，均接受 75 个候选。复现时给 `verify_dflash_bf16.py` 传入相同 checkpoint、草稿目录和留出 WAV，加 `--w8-weights <打包文件> --narrow-head --cache-context`。[逐句输出和 W8 验证窗口](dflash-w8-heldout.json)
 
+**实际 CPU 动态 INT8 运算。** 同一个 W8 文件加载至 PyTorch 2.6.0 的 x86 动态量化 Linear，逐通道权重进内核打包前验证整数码不变。目标 1.7B、共享词表 Head 和草稿的非线性运算沿用原路径。运行 `verify_dflash_bf16.py`，在 W8 参数基础上加 `--cpu-int8 --paired --cache-context --narrow-head`。三段诊断音频、每段两组反序配对，40 个 token 与 3 个 EOS 全部保持；12 次计时输出均对齐。三段的验证轮数分别为 10、6、16，接受数分别为 2、3、3。六对热整句（处理器输入已就绪至返回 token）的耗时均高于同轮 greedy，配对增幅中位数为 30.82%。三句规模仅用于配置筛选。[实际候选、回滚与配对耗时](dflash-int8-cpu-paired.json)
+
+用 `diagnose_dflash_int8.py` 在英文 00002 首窗口逐层复用 W8/BF16 对照的相同输入。五层特征拼接后的第一处 fc 投影已产生 31.90% 相对 L2 误差，第三个草稿块的 MLP down 投影为 33.03%。首窗口四个候选均变化。另将 fc 和全部五个 down 投影恢复为 W8 解码后的 BF16 运算，在原三句 15 个固定窗口只接受 15/53 个位置（原 BF16 草稿 27/53）。当前动态 INT8 配置未达到速度门槛。该回执适用于 x86 CPU，手机 HTP 特征和实机成本待测。[同输入逐层误差及混合精度对照](dflash-int8-first-anchor.json)
+
 **补全固定起始行。** 冻结 HTP runner 预装位置 0 的 28 层 KV，从位置 1 运行 AR1 或 AR64；DFlash 需要从位置 0 开始的目标特征。用同一 1.7B checkpoint 对 prompt 首个文本 token 151644 单独做一次 BF16 eager 前向，取五层输出保存为独立 seed。三条诊断录音的完整多模态 prefill 逐层对照均完全一致（每句 10,240 个 BF16 标量）。用此 seed 的 AR1 端口网格代替原先保留的第 0 行，保持其余行及生成逻辑相同。固定五层共 68 项裁剪、1,011 项 BF16 值变化；对照此前第 0 行未量化的同一回放，三句 15 个窗口的 60 个候选及各轮接受长度全部相同。
 
 该 seed 只提供草稿需要的 hidden。另以同一 token 的原生 HF cache 与 bundle 中 56 个 FP32 KV 资产独立对拍；BF16 / FP32 单 token 结果按实际 AR1 历史输入编码后，各有 29,128 / 28,305 个码与归档不同（各 57,344 个）。因此保持现有目标 KV，独立保存五层特征，不从这个新前向初始化目标 KV。复现先运行 `capture_dflash_seed.py <目标目录> <seed.safetensors> <一份或多份BF16特征>`，再给上述网格回放传 `--seed <seed.safetensors>`。KV 对照使用 `compare_dflash_seed_kv.py <目标目录> <冻结bundle> <seed.safetensors> --dtype bf16`，FP32 用 `--dtype fp32`。当前 seed 在 Debian 同批目录及本地 `build/dflash-seed/`；还需在真实 HTP 后续行上验证组合效果。[首行与 KV 对照](dflash-seed-row.json)

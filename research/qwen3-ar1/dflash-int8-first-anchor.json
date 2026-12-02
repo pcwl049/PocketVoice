@@ -1,0 +1,764 @@
+{
+  "sample": "ascend-00002-0.safetensors",
+  "w8_bf16": [
+    6364,
+    151704,
+    3838,
+    697
+  ],
+  "dynamic_int8": [
+    11,
+    11,
+    11,
+    572
+  ],
+  "same_input_errors": [
+    {
+      "layer": "fc",
+      "shape": [
+        1,
+        52,
+        10240
+      ],
+      "input_abs_max": 10752.0,
+      "relative_l2": 0.31896576285362244
+    },
+    {
+      "layer": "layers.0.self_attn.q_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 12.375,
+      "relative_l2": 0.002904389752075076
+    },
+    {
+      "layer": "layers.0.self_attn.k_proj",
+      "shape": [
+        1,
+        52,
+        2048
+      ],
+      "input_abs_max": 18.75,
+      "relative_l2": 0.014996880665421486
+    },
+    {
+      "layer": "layers.0.self_attn.k_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 12.375,
+      "relative_l2": 0.007844110950827599
+    },
+    {
+      "layer": "layers.0.self_attn.v_proj",
+      "shape": [
+        1,
+        52,
+        2048
+      ],
+      "input_abs_max": 18.75,
+      "relative_l2": 0.020580550655722618
+    },
+    {
+      "layer": "layers.0.self_attn.v_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 12.375,
+      "relative_l2": 0.016034262254834175
+    },
+    {
+      "layer": "layers.0.self_attn.o_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 161.0,
+      "relative_l2": 0.007826577872037888
+    },
+    {
+      "layer": "layers.0.mlp.gate_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 16.625,
+      "relative_l2": 0.045782219618558884
+    },
+    {
+      "layer": "layers.0.mlp.up_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 16.625,
+      "relative_l2": 0.029865527525544167
+    },
+    {
+      "layer": "layers.0.mlp.down_proj",
+      "shape": [
+        1,
+        16,
+        6144
+      ],
+      "input_abs_max": 672.0,
+      "relative_l2": 0.19266876578330994
+    },
+    {
+      "layer": "layers.1.self_attn.q_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 16.625,
+      "relative_l2": 0.0169203020632267
+    },
+    {
+      "layer": "layers.1.self_attn.k_proj",
+      "shape": [
+        1,
+        52,
+        2048
+      ],
+      "input_abs_max": 18.75,
+      "relative_l2": 0.013914305716753006
+    },
+    {
+      "layer": "layers.1.self_attn.k_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 16.625,
+      "relative_l2": 0.028419170528650284
+    },
+    {
+      "layer": "layers.1.self_attn.v_proj",
+      "shape": [
+        1,
+        52,
+        2048
+      ],
+      "input_abs_max": 18.75,
+      "relative_l2": 0.02244030497968197
+    },
+    {
+      "layer": "layers.1.self_attn.v_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 16.625,
+      "relative_l2": 0.04038942977786064
+    },
+    {
+      "layer": "layers.1.self_attn.o_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 92.0,
+      "relative_l2": 0.011508563533425331
+    },
+    {
+      "layer": "layers.1.mlp.gate_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 30.625,
+      "relative_l2": 0.07221011817455292
+    },
+    {
+      "layer": "layers.1.mlp.up_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 30.625,
+      "relative_l2": 0.03406613692641258
+    },
+    {
+      "layer": "layers.1.mlp.down_proj",
+      "shape": [
+        1,
+        16,
+        6144
+      ],
+      "input_abs_max": 1720.0,
+      "relative_l2": 0.25217318534851074
+    },
+    {
+      "layer": "layers.2.self_attn.q_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 17.125,
+      "relative_l2": 0.017690571025013924
+    },
+    {
+      "layer": "layers.2.self_attn.k_proj",
+      "shape": [
+        1,
+        52,
+        2048
+      ],
+      "input_abs_max": 18.75,
+      "relative_l2": 0.013813159428536892
+    },
+    {
+      "layer": "layers.2.self_attn.k_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 17.125,
+      "relative_l2": 0.03535895049571991
+    },
+    {
+      "layer": "layers.2.self_attn.v_proj",
+      "shape": [
+        1,
+        52,
+        2048
+      ],
+      "input_abs_max": 18.75,
+      "relative_l2": 0.025414301082491875
+    },
+    {
+      "layer": "layers.2.self_attn.v_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 17.125,
+      "relative_l2": 0.044669121503829956
+    },
+    {
+      "layer": "layers.2.self_attn.o_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 126.0,
+      "relative_l2": 0.011679112911224365
+    },
+    {
+      "layer": "layers.2.mlp.gate_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 34.5,
+      "relative_l2": 0.0797695592045784
+    },
+    {
+      "layer": "layers.2.mlp.up_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 34.5,
+      "relative_l2": 0.022024741396307945
+    },
+    {
+      "layer": "layers.2.mlp.down_proj",
+      "shape": [
+        1,
+        16,
+        6144
+      ],
+      "input_abs_max": 920.0,
+      "relative_l2": 0.3302612900733948
+    },
+    {
+      "layer": "layers.3.self_attn.q_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 17.875,
+      "relative_l2": 0.017627352848649025
+    },
+    {
+      "layer": "layers.3.self_attn.k_proj",
+      "shape": [
+        1,
+        52,
+        2048
+      ],
+      "input_abs_max": 18.75,
+      "relative_l2": 0.014597359113395214
+    },
+    {
+      "layer": "layers.3.self_attn.k_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 17.875,
+      "relative_l2": 0.03459615260362625
+    },
+    {
+      "layer": "layers.3.self_attn.v_proj",
+      "shape": [
+        1,
+        52,
+        2048
+      ],
+      "input_abs_max": 18.75,
+      "relative_l2": 0.028797222301363945
+    },
+    {
+      "layer": "layers.3.self_attn.v_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 17.875,
+      "relative_l2": 0.05159209668636322
+    },
+    {
+      "layer": "layers.3.self_attn.o_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 138.0,
+      "relative_l2": 0.010684223845601082
+    },
+    {
+      "layer": "layers.3.mlp.gate_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 30.625,
+      "relative_l2": 0.06416378915309906
+    },
+    {
+      "layer": "layers.3.mlp.up_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 30.625,
+      "relative_l2": 0.06781943142414093
+    },
+    {
+      "layer": "layers.3.mlp.down_proj",
+      "shape": [
+        1,
+        16,
+        6144
+      ],
+      "input_abs_max": 17792.0,
+      "relative_l2": 0.08591365814208984
+    },
+    {
+      "layer": "layers.4.self_attn.q_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 19.125,
+      "relative_l2": 0.019039997830986977
+    },
+    {
+      "layer": "layers.4.self_attn.k_proj",
+      "shape": [
+        1,
+        52,
+        2048
+      ],
+      "input_abs_max": 18.75,
+      "relative_l2": 0.015574188902974129
+    },
+    {
+      "layer": "layers.4.self_attn.k_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 19.125,
+      "relative_l2": 0.030160581693053246
+    },
+    {
+      "layer": "layers.4.self_attn.v_proj",
+      "shape": [
+        1,
+        52,
+        2048
+      ],
+      "input_abs_max": 18.75,
+      "relative_l2": 0.027879463508725166
+    },
+    {
+      "layer": "layers.4.self_attn.v_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 19.125,
+      "relative_l2": 0.04484743997454643
+    },
+    {
+      "layer": "layers.4.self_attn.o_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 133.0,
+      "relative_l2": 0.008457466959953308
+    },
+    {
+      "layer": "layers.4.mlp.gate_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 55.0,
+      "relative_l2": 0.05223703011870384
+    },
+    {
+      "layer": "layers.4.mlp.up_proj",
+      "shape": [
+        1,
+        16,
+        2048
+      ],
+      "input_abs_max": 55.0,
+      "relative_l2": 0.06017736345529556
+    },
+    {
+      "layer": "layers.4.mlp.down_proj",
+      "shape": [
+        1,
+        16,
+        6144
+      ],
+      "input_abs_max": 124416.0,
+      "relative_l2": 0.16454370319843292
+    }
+  ],
+  "mixed_fc_down_cases": [
+    {
+      "capture": "zh-target.safetensors",
+      "rounds": [
+        {
+          "anchor": 0,
+          "bf16": [
+            8453,
+            151704,
+            100346,
+            107304
+          ],
+          "w8": [
+            8453,
+            8453,
+            43288,
+            107304
+          ],
+          "eligible": 4,
+          "bf16_accepted": 3,
+          "w8_accepted": 1
+        },
+        {
+          "anchor": 4,
+          "bf16": [
+            86402,
+            1773,
+            116856,
+            99882
+          ],
+          "w8": [
+            3837,
+            1773,
+            99802,
+            3837
+          ],
+          "eligible": 4,
+          "bf16_accepted": 1,
+          "w8_accepted": 0
+        },
+        {
+          "anchor": 6,
+          "bf16": [
+            116856,
+            99882,
+            119108,
+            3837
+          ],
+          "w8": [
+            116856,
+            99882,
+            3837,
+            3837
+          ],
+          "eligible": 4,
+          "bf16_accepted": 4,
+          "w8_accepted": 2
+        },
+        {
+          "anchor": 10,
+          "bf16": [
+            34204,
+            2677,
+            2677,
+            3837
+          ],
+          "w8": [
+            34204,
+            2677,
+            2677,
+            3837
+          ],
+          "eligible": 4,
+          "bf16_accepted": 0,
+          "w8_accepted": 0
+        },
+        {
+          "anchor": 11,
+          "bf16": [
+            2677,
+            23240,
+            104170,
+            11319
+          ],
+          "w8": [
+            2677,
+            23240,
+            3837,
+            11319
+          ],
+          "eligible": 4,
+          "bf16_accepted": 0,
+          "w8_accepted": 0
+        },
+        {
+          "anchor": 12,
+          "bf16": [
+            3837,
+            104170,
+            11319,
+            11319
+          ],
+          "w8": [
+            11,
+            104170,
+            11319,
+            11319
+          ],
+          "eligible": 4,
+          "bf16_accepted": 1,
+          "w8_accepted": 0
+        },
+        {
+          "anchor": 14,
+          "bf16": [
+            99245,
+            11319,
+            11319,
+            11319
+          ],
+          "w8": [
+            110791,
+            11319,
+            11319,
+            11319
+          ],
+          "eligible": 4,
+          "bf16_accepted": 0,
+          "w8_accepted": 1
+        },
+        {
+          "anchor": 15,
+          "bf16": [
+            11319,
+            11319,
+            151645,
+            151645
+          ],
+          "w8": [
+            11319,
+            11319,
+            11319,
+            151645
+          ],
+          "eligible": 3,
+          "bf16_accepted": 0,
+          "w8_accepted": 0
+        },
+        {
+          "anchor": 16,
+          "bf16": [
+            11319,
+            151645,
+            151645,
+            151645
+          ],
+          "w8": [
+            11319,
+            151645,
+            151645,
+            151645
+          ],
+          "eligible": 2,
+          "bf16_accepted": 2,
+          "w8_accepted": 2
+        }
+      ]
+    },
+    {
+      "capture": "ascend-00002-0.safetensors",
+      "rounds": [
+        {
+          "anchor": 0,
+          "bf16": [
+            6364,
+            151704,
+            3838,
+            697
+          ],
+          "w8": [
+            6364,
+            3838,
+            3838,
+            594
+          ],
+          "eligible": 4,
+          "bf16_accepted": 3,
+          "w8_accepted": 1
+        },
+        {
+          "anchor": 4,
+          "bf16": [
+            697,
+            3598,
+            323,
+            697
+          ],
+          "w8": [
+            697,
+            3598,
+            323,
+            697
+          ],
+          "eligible": 4,
+          "bf16_accepted": 4,
+          "w8_accepted": 4
+        },
+        {
+          "anchor": 8,
+          "bf16": [
+            63305,
+            30,
+            151645,
+            151645
+          ],
+          "w8": [
+            63305,
+            30,
+            30,
+            151645
+          ],
+          "eligible": 3,
+          "bf16_accepted": 3,
+          "w8_accepted": 2
+        }
+      ]
+    },
+    {
+      "capture": "ascend-00004-0.safetensors",
+      "rounds": [
+        {
+          "anchor": 0,
+          "bf16": [
+            6364,
+            151704,
+            4792,
+            432
+          ],
+          "w8": [
+            6364,
+            4792,
+            572,
+            572
+          ],
+          "eligible": 4,
+          "bf16_accepted": 2,
+          "w8_accepted": 1
+        },
+        {
+          "anchor": 3,
+          "bf16": [
+            432,
+            572,
+            279,
+            151645
+          ],
+          "w8": [
+            572,
+            572,
+            279,
+            13
+          ],
+          "eligible": 4,
+          "bf16_accepted": 3,
+          "w8_accepted": 0
+        },
+        {
+          "anchor": 7,
+          "bf16": [
+            151645,
+            151645,
+            151645,
+            151645
+          ],
+          "w8": [
+            151645,
+            151645,
+            151645,
+            151645
+          ],
+          "eligible": 1,
+          "bf16_accepted": 1,
+          "w8_accepted": 1
+        }
+      ]
+    }
+  ]
+}

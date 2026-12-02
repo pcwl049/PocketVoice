@@ -28,13 +28,32 @@ def pack_weights(source, output):
     save_file(packed, str(output))
 
 
-def load_quantized(directory, path):
+class CpuInt8Linear(torch.ao.nn.quantized.dynamic.Linear):
+    def forward(self, x):
+        return super().forward(x.float()).to(x.dtype)
+
+
+def load_quantized(directory, path, cpu_int8=False):
     draft = DFlashDraft(DraftConfig.load(directory / "config.json")).to(torch.bfloat16)
     with safe_open(path, framework="pt") as tensors:
         for name, dest in draft.state_dict().items():
             values = tensors.get_tensor(name)
             if values.dtype == torch.int8:
-                values = values.float() * tensors.get_tensor(name + ".scale")
+                scale = tensors.get_tensor(name + ".scale")
+                if cpu_int8:
+                    module_name = name.removesuffix(".weight")
+                    layer = draft.get_submodule(module_name)
+                    scale = scale.flatten()
+                    quant = torch.quantize_per_channel(values.float() * scale[:, None], scale,
+                                torch.zeros_like(scale, dtype=torch.long), 0, torch.qint8)
+                    if not torch.equal(quant.int_repr(), values):
+                        raise ValueError(f"Changed W8 codes during kernel packing: {name}")
+                    replacement = CpuInt8Linear(layer.in_features, layer.out_features, bias_=layer.bias is not None)
+                    bias = tensors.get_tensor(module_name + ".bias").float() if layer.bias is not None else None
+                    replacement.set_weight_bias(quant, bias)
+                    draft.set_submodule(module_name, replacement)
+                    continue
+                values = values.float() * scale
             dest.copy_(values)
     return draft.eval()
 

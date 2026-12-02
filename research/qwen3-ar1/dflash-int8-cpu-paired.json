@@ -1,0 +1,783 @@
+{
+  "platform": "Debian, x86 Xeon E5-2686 v4, torch 2.6.0+cpu, 3 threads",
+  "timed_region": "prepared request to generated token IDs, warm AB/BA per recording",
+  "cases": [
+    {
+      "wav": "ascend-00002-0.wav",
+      "width": 4,
+      "prompt_rows": 52,
+      "generated": [
+        11528,
+        6364,
+        151704,
+        3838,
+        594,
+        697,
+        3598,
+        323,
+        697,
+        63305,
+        30,
+        151645
+      ],
+      "stop": "eos",
+      "rounds": [
+        {
+          "anchor_index": 0,
+          "proposed": [
+            11,
+            11,
+            11,
+            572
+          ],
+          "target": [
+            6364,
+            6364,
+            22574,
+            22574
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 1,
+          "proposed": [
+            285,
+            50,
+            572,
+            11
+          ],
+          "target": [
+            151704,
+            151645,
+            697,
+            697
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 2,
+          "proposed": [
+            82,
+            572,
+            11,
+            11
+          ],
+          "target": [
+            3838,
+            697,
+            697,
+            697
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 3,
+          "proposed": [
+            594,
+            82,
+            11,
+            11
+          ],
+          "target": [
+            594,
+            697,
+            697,
+            697
+          ],
+          "accepted": 1,
+          "published": 2,
+          "discarded_kv_rows": 2
+        },
+        {
+          "anchor_index": 5,
+          "proposed": [
+            11,
+            11,
+            11,
+            11
+          ],
+          "target": [
+            3598,
+            3598,
+            3598,
+            3598
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 6,
+          "proposed": [
+            11,
+            323,
+            11,
+            11
+          ],
+          "target": [
+            323,
+            323,
+            697,
+            697
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 7,
+          "proposed": [
+            498,
+            614,
+            11,
+            151645
+          ],
+          "target": [
+            697,
+            63305,
+            63305,
+            151645
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 8,
+          "proposed": [
+            13,
+            11,
+            151645,
+            151645
+          ],
+          "target": [
+            63305,
+            151645,
+            151645,
+            198
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 9,
+          "proposed": [
+            11,
+            151645,
+            151645,
+            30
+          ],
+          "target": [
+            30,
+            151645,
+            198,
+            198
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 10,
+          "proposed": [
+            151645,
+            151645,
+            151645,
+            151645
+          ],
+          "target": [
+            151645,
+            198,
+            198,
+            198
+          ],
+          "accepted": 1,
+          "published": 1,
+          "discarded_kv_rows": 3
+        }
+      ],
+      "reference": [
+        11528,
+        6364,
+        151704,
+        3838,
+        594,
+        697,
+        3598,
+        323,
+        697,
+        63305,
+        30,
+        151645
+      ],
+      "first_difference": null,
+      "paired_trials": [
+        {
+          "arm": "greedy",
+          "elapsed_ms": 12180.700794007862,
+          "exact": true
+        },
+        {
+          "arm": "dflash",
+          "elapsed_ms": 16192.694430996198,
+          "exact": true
+        },
+        {
+          "arm": "dflash",
+          "elapsed_ms": 16218.659434001893,
+          "exact": true
+        },
+        {
+          "arm": "greedy",
+          "elapsed_ms": 12280.933645990444,
+          "exact": true
+        }
+      ],
+      "draft_weights": "W8 per output channel, dynamic INT8 linear",
+      "quantized_engine": "x86",
+      "max_new": 64,
+      "cache_context": true,
+      "narrow_head": true
+    },
+    {
+      "wav": "ascend-00004-0.wav",
+      "width": 4,
+      "prompt_rows": 33,
+      "generated": [
+        11528,
+        6364,
+        151704,
+        4416,
+        432,
+        572,
+        279,
+        13,
+        151645
+      ],
+      "stop": "eos",
+      "rounds": [
+        {
+          "anchor_index": 0,
+          "proposed": [
+            43561,
+            151645,
+            151645,
+            151645
+          ],
+          "target": [
+            6364,
+            151645,
+            198,
+            198
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 1,
+          "proposed": [
+            17784,
+            151645,
+            151645,
+            572
+          ],
+          "target": [
+            151704,
+            13,
+            198,
+            198
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 2,
+          "proposed": [
+            151645,
+            151645,
+            572,
+            151645
+          ],
+          "target": [
+            4416,
+            198,
+            198,
+            279
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 3,
+          "proposed": [
+            572,
+            151645,
+            151645,
+            13
+          ],
+          "target": [
+            432,
+            279,
+            198,
+            198
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 4,
+          "proposed": [
+            572,
+            279,
+            151645,
+            13
+          ],
+          "target": [
+            572,
+            279,
+            13,
+            198
+          ],
+          "accepted": 2,
+          "published": 3,
+          "discarded_kv_rows": 1
+        },
+        {
+          "anchor_index": 7,
+          "proposed": [
+            151645,
+            151645,
+            151645,
+            151645
+          ],
+          "target": [
+            151645,
+            198,
+            198,
+            198
+          ],
+          "accepted": 1,
+          "published": 1,
+          "discarded_kv_rows": 3
+        }
+      ],
+      "reference": [
+        11528,
+        6364,
+        151704,
+        4416,
+        432,
+        572,
+        279,
+        13,
+        151645
+      ],
+      "first_difference": null,
+      "paired_trials": [
+        {
+          "arm": "greedy",
+          "elapsed_ms": 9077.12157300557,
+          "exact": true
+        },
+        {
+          "arm": "dflash",
+          "elapsed_ms": 11347.549512021942,
+          "exact": true
+        },
+        {
+          "arm": "dflash",
+          "elapsed_ms": 11311.229532992002,
+          "exact": true
+        },
+        {
+          "arm": "greedy",
+          "elapsed_ms": 9068.350931978785,
+          "exact": true
+        }
+      ],
+      "draft_weights": "W8 per output channel, dynamic INT8 linear",
+      "quantized_engine": "x86",
+      "max_new": 64,
+      "cache_context": true,
+      "narrow_head": true
+    },
+    {
+      "wav": "zh-short-alt.wav",
+      "width": 4,
+      "prompt_rows": 82,
+      "generated": [
+        11528,
+        8453,
+        151704,
+        100346,
+        99363,
+        86402,
+        3837,
+        116856,
+        99882,
+        119108,
+        3837,
+        57218,
+        32122,
+        3837,
+        32122,
+        110791,
+        103924,
+        11319,
+        151645
+      ],
+      "stop": "eos",
+      "rounds": [
+        {
+          "anchor_index": 0,
+          "proposed": [
+            151645,
+            124223,
+            124223,
+            11319
+          ],
+          "target": [
+            8453,
+            198,
+            151645,
+            151645
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 1,
+          "proposed": [
+            2367,
+            124223,
+            11319,
+            11319
+          ],
+          "target": [
+            151704,
+            151704,
+            98719,
+            151645
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 2,
+          "proposed": [
+            99340,
+            116,
+            11319,
+            11319
+          ],
+          "target": [
+            100346,
+            3837,
+            3837,
+            100346
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 3,
+          "proposed": [
+            3837,
+            3837,
+            99295,
+            99295
+          ],
+          "target": [
+            99363,
+            99363,
+            99363,
+            99363
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 4,
+          "proposed": [
+            3837,
+            3837,
+            99295,
+            3837
+          ],
+          "target": [
+            86402,
+            86402,
+            86402,
+            116856
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 5,
+          "proposed": [
+            1773,
+            151645,
+            99295,
+            99295
+          ],
+          "target": [
+            3837,
+            116856,
+            198,
+            151645
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 6,
+          "proposed": [
+            151645,
+            3837,
+            99295,
+            99295
+          ],
+          "target": [
+            116856,
+            198,
+            198,
+            151645
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 7,
+          "proposed": [
+            11319,
+            99295,
+            99295,
+            11319
+          ],
+          "target": [
+            99882,
+            99882,
+            99882,
+            99295
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 8,
+          "proposed": [
+            1773,
+            99295,
+            99295,
+            11319
+          ],
+          "target": [
+            119108,
+            119108,
+            3837,
+            110791
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 9,
+          "proposed": [
+            1773,
+            3837,
+            99295,
+            11319
+          ],
+          "target": [
+            3837,
+            57218,
+            57218,
+            3837
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 10,
+          "proposed": [
+            40820,
+            99295,
+            99295,
+            11319
+          ],
+          "target": [
+            57218,
+            32122,
+            40820,
+            110791
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 11,
+          "proposed": [
+            13935,
+            99295,
+            11319,
+            11319
+          ],
+          "target": [
+            32122,
+            32122,
+            13935,
+            99295
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 12,
+          "proposed": [
+            3837,
+            11319,
+            11319,
+            11319
+          ],
+          "target": [
+            3837,
+            32122,
+            32122,
+            32122
+          ],
+          "accepted": 1,
+          "published": 2,
+          "discarded_kv_rows": 2
+        },
+        {
+          "anchor_index": 14,
+          "proposed": [
+            3837,
+            11319,
+            11319,
+            11319
+          ],
+          "target": [
+            110791,
+            110791,
+            110791,
+            110791
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 15,
+          "proposed": [
+            11319,
+            11319,
+            11319,
+            11319
+          ],
+          "target": [
+            103924,
+            103924,
+            151645,
+            151645
+          ],
+          "accepted": 0,
+          "published": 1,
+          "discarded_kv_rows": 3
+        },
+        {
+          "anchor_index": 16,
+          "proposed": [
+            11319,
+            151645,
+            11319,
+            11319
+          ],
+          "target": [
+            11319,
+            151645,
+            198,
+            151645
+          ],
+          "accepted": 2,
+          "published": 2,
+          "discarded_kv_rows": 2
+        }
+      ],
+      "reference": [
+        11528,
+        8453,
+        151704,
+        100346,
+        99363,
+        86402,
+        3837,
+        116856,
+        99882,
+        119108,
+        3837,
+        57218,
+        32122,
+        3837,
+        32122,
+        110791,
+        103924,
+        11319,
+        151645
+      ],
+      "first_difference": null,
+      "paired_trials": [
+        {
+          "arm": "greedy",
+          "elapsed_ms": 21338.363193004625,
+          "exact": true
+        },
+        {
+          "arm": "dflash",
+          "elapsed_ms": 27818.43286199728,
+          "exact": true
+        },
+        {
+          "arm": "dflash",
+          "elapsed_ms": 27870.525730017107,
+          "exact": true
+        },
+        {
+          "arm": "greedy",
+          "elapsed_ms": 21232.253714988474,
+          "exact": true
+        }
+      ],
+      "draft_weights": "W8 per output channel, dynamic INT8 linear",
+      "quantized_engine": "x86",
+      "max_new": 64,
+      "cache_context": true,
+      "narrow_head": true
+    }
+  ],
+  "median_paired_change_percent": 30.81660184711461
+}

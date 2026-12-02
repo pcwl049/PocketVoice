@@ -117,7 +117,10 @@ if __name__ == "__main__":
     cli.add_argument("--narrow-head", action="store_true", help="Project only the needed rows to vocabulary logits")
     cli.add_argument("--cache-context", action="store_true", help="Reuse draft context projections after target verification")
     cli.add_argument("--w8-weights", type=Path, help="Replay a packed W8 draft with BF16 arithmetic")
+    cli.add_argument("--cpu-int8", action="store_true", help="Use dynamic INT8 linear kernels for the W8 draft")
     args = cli.parse_args()
+    if args.cpu_int8 and not args.w8_weights:
+        cli.error("--cpu-int8 requires --w8-weights")
     if args.max_new < 1:
         cli.error("--max-new must be positive")
     if args.pair_caches and not args.cache_context:
@@ -128,7 +131,7 @@ if __name__ == "__main__":
     processor = AutoProcessor.from_pretrained(args.checkpoint, local_files_only=True)
     if args.w8_weights:
         from quantize_dflash_weights import load_quantized
-        draft = load_quantized(args.draft, args.w8_weights)
+        draft = load_quantized(args.draft, args.w8_weights, args.cpu_int8)
     else:
         draft = load_release(args.draft, dtype=torch.bfloat16).eval()
     args.output.mkdir(parents=True, exist_ok=True)
@@ -141,7 +144,10 @@ if __name__ == "__main__":
         result = verify(target, draft, request, args.width, args.paired, args.narrow_head, args.cache_context,
                         args.pair_caches, args.max_new)
         if args.w8_weights:
-            result["draft_weights"] = "W8 per output channel, BF16 replay"
+            result["draft_weights"] = ("W8 per output channel, dynamic INT8 linear" if args.cpu_int8
+                                       else "W8 per output channel, BF16 replay")
+            if args.cpu_int8:
+                result["quantized_engine"] = torch.backends.quantized.engine
         result["max_new"] = args.max_new
         if args.cache_context:
             result["cache_context"] = True
