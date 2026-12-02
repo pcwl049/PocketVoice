@@ -1,0 +1,138 @@
+{
+  "slots-64": {
+    "execution_log_sha256": "c9cbe7213222f14cb83538f690044f55b9081bc1e887f854e9edcb4caf8c8a04",
+    "graph": "layer0_ar1",
+    "profiled_graph_execute_us": [
+      6407,
+      6695,
+      6377,
+      6415,
+      6382,
+      6419,
+      6381,
+      6365,
+      6362,
+      6561,
+      6414,
+      6389,
+      6393,
+      6385
+    ],
+    "median_execute_us": 6391.0,
+    "core": 0,
+    "dram_counter_events": {
+      "DRAM read": 6808,
+      "DRAM write": 6808
+    },
+    "qhas": {
+      "time_us": 7493,
+      "graph_execute_us": 6407,
+      "total_dram_read": 65769472,
+      "total_dram_write": 18432,
+      "peak_vtcm_alloc": 7452672
+    },
+    "read_GB_s_over_qhas_time": 8.777455224876551
+  },
+  "slots-128": {
+    "execution_log_sha256": "93ae586479df7237a82bb8e3bf20bf49fa74a5d10e3557ab1bcd3a4d095bb219",
+    "graph": "layer0_ar1",
+    "profiled_graph_execute_us": [
+      10080,
+      10460,
+      10044,
+      10042,
+      10068,
+      10068,
+      10045,
+      10074,
+      10066,
+      10475,
+      16100,
+      10070,
+      10105,
+      10053
+    ],
+    "median_execute_us": 10069.0,
+    "core": 0,
+    "dram_counter_events": {
+      "DRAM read": 6932,
+      "DRAM write": 6932
+    },
+    "qhas": {
+      "time_us": 11140,
+      "graph_execute_us": 10080,
+      "total_dram_read": 66850816,
+      "total_dram_write": 18432,
+      "peak_vtcm_alloc": 7401472
+    },
+    "read_GB_s_over_qhas_time": 6.00097091561939
+  },
+  "ar1-tapped": {
+    "execution_log_sha256": "8c48319b10207743182dc73569fe61efa06bd5efe270375445e7db2fff7db35e",
+    "graph": "decoder_ar1",
+    "profiled_graph_execute_us": [
+      10950,
+      10966,
+      11191,
+      10968,
+      10959,
+      10986,
+      10972,
+      10901,
+      10983,
+      10958,
+      11159,
+      10981,
+      10971,
+      10999
+    ],
+    "median_execute_us": 10971.5,
+    "core": 0,
+    "dram_counter_events": {
+      "DRAM read": 3214,
+      "DRAM write": 3214
+    },
+    "qhas": {
+      "time_us": 12005,
+      "graph_execute_us": 10950,
+      "total_dram_read": 66031616,
+      "total_dram_write": 24576,
+      "peak_vtcm_alloc": 7370752
+    },
+    "read_GB_s_over_qhas_time": 5.500342857142857
+  },
+  "ar1-kv-a8": {
+    "execution_log_sha256": "2c388d779f5ba0fd4dbcb013cd5e25c59403707de9df828161f8185801d89450",
+    "graph": "decoder_ar1",
+    "profiled_graph_execute_us": [
+      11379,
+      11406,
+      11730,
+      11380,
+      11361,
+      11385,
+      11370,
+      11368,
+      11387,
+      11439,
+      11422,
+      14488,
+      11407,
+      11402
+    ],
+    "median_execute_us": 11394.5,
+    "core": 0,
+    "dram_counter_events": {
+      "DRAM read": 3278,
+      "DRAM write": 3278
+    },
+    "qhas": {
+      "time_us": 12401,
+      "graph_execute_us": 11379,
+      "total_dram_read": 64917504,
+      "total_dram_write": 16384,
+      "peak_vtcm_alloc": 7370752
+    },
+    "read_GB_s_over_qhas_time": 5.234860414482703
+  }
+}

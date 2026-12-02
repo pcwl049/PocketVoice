@@ -498,11 +498,22 @@ H06 的正式比较可以复用原始图和夹具。在生成原图的 Windows Q
 - **槽位对照**使用 `build/pocketvoice-m2/{short-slot-probe,short-slot-control}/ar1-plain/validation.txt` 的 14 个对应行。每头取前 64 个历史 KV 槽，mask 保留当前行，hidden、cos、sin 的浮点输入相同。各 Context 自行量化输入。
 - **KV 位宽对照**使用 `first-block-taps/ar1-tapped/validation.txt` 的 21 行 FP32 绑定，两臂选择 `ar1-tapped` 和 `ar1-kv-a8`。它们有同名的 12 个输出，plain 只有 9 个。A8 编译产物还改变了 hidden 和探针输出的编码，因此观测到的带宽差只能归于这两份图的整体差异。
 
-以上准备尚无 v73 执行期带宽样本。
+这四份图随后已在 onyx 后台实际执行，首块设备轨迹见下。
 
 四臂也可在同一组 14 行上配对。运行 `python prepare_h06_optrace_inputs.py <pocketvoice-m2> <本机输出目录> <Android输入根目录>`，工具逐项比较两个 128 槽来源，并按头截取 KV、保留 mask 的当前项，对拍 64 槽输入。共同位置为 `3_042–048` 和 `4_052–058`。生成的两份输入表各有 168 个 FP32 张量；两份 128 槽量化图共用同一输入表。Android 上单图的 `--input_list` 直接给出该表。两份共享 Context 的元数据都按 `layer0_ar1, decoder_ar64` 排列，仅测 AR1 时使用 `--input_list <对应表>,__` 跳过第二图；输入使用默认浮点格式。
 
 设备采集入口为 `sh capture_h06_optrace.sh <stage绝对路径> <QAIRT运行库目录> <qnn-net-run绝对路径> <新输出目录>`。在 stage 下按原目录名放四份 Context，输入放入 `inputs/slots-64` 和 `inputs/slots-128`；生成输入表时使用同一设备 stage 下的 inputs 路径。四次均选 balanced 性能档、14 次推理、detailed/optrace，分别保留命令、执行日志和模型输出。拉回结果后运行 `python decode_h06_optrace.py <执行输出> <含四臂schematic的编译目录> <qnn-profile-viewer> <HTP Optrace reader库> <新分析目录>`。该命令显式开启 reader 的 memory_info；生成轨迹后仍需检查是否存在带单位的逐核 DRAM 读写计数。离线替身验证了四套参数、双图跳过位置、缺行及输出目录复用检查。QAIRT 2.52.1 的真实 reader 拒绝将 64 槽编译日志解为执行轨迹。
+
+四臂在同一台 Redmi 上按上述顺序执行，默认 reader 的 NETRUN 根事件和 HTP execute-excluding-wait 事件逐时间戳对齐，每臂各 14 次。HTP Optrace reader 给出 Core 0 的 DRAM read/write 曲线；另从 QHAS 的 core summary 读出总读写字节。每个输出只有一份 core summary，其 Graph Execute 时间与对应臂的首个执行事件匹配。下表的 GB/s 用 QHAS 读字节除以同份 QHAS Time（含获取 VTCM 和启用时钟开销，十进制单位）；最后一列单独使用 14 次图执行时间的中位数。
+
+| 首块 Context | QHAS DRAM 读 / 写（字节） | QHAS 区间读带宽（GB/s） | 14 次执行 P50（ms） |
+| --- | ---: | ---: | ---: |
+| 64 槽 | 65,769,472 / 18,432 | 8.777 | 6.391 |
+| 128 槽 | 66,850,816 / 18,432 | 6.001 | 10.069 |
+| A16 tapped | 66,031,616 / 24,576 | 5.500 | 10.972 |
+| A8 tapped | 64,917,504 / 16,384 | 5.235 | 11.394 |
+
+A8 图的读流量低约 1.69%，首块执行中位数反而慢约 3.86%，继续保留原 A16 配置。数据来自开启 profiling 的首块执行。QHAS HTML 明确标注总流量为该核的字节数，单个 chrometrace 曲线点的数值单位、底层是否来自物理 DDR 控制器 PMU 未获证实。回执保留每个原始日志指纹、全部 14 个执行耗时、DRAM 曲线事件数及 QHAS 时长。设备二进制日志归档为 `build/h06-optrace-kv/device-20261202-223216/PocketVoice-H06-v73-raw-execution.zip`。[四臂回执](h06-v73-optrace.json)
 
 构建与执行会生成同名的 `qnn-profiling-data.log`。负对照中，A16 tapped 的构建日志可用默认 reader 读出 INIT、FINALIZE 和释放事件；HTP Optrace reader 配同一 schematic 时以退出码 1 拒绝该日志，未生成执行轨迹。四臂各自的编译日志经 HTP profiling reader 解析均未报告填充或溢写字节；另按 SDK 示例使用 basic profiling 和显式 `soc_id=85` 重编 A16 tapped，Context 保持逐字节相同，也未报告该估计。缺失计数保留为缺测。
 
