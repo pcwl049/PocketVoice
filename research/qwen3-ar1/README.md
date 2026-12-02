@@ -135,3 +135,11 @@ Git 中的[同包验收记录](evidence/signed-release-237ba85-lifecycle.json)�
 和系统启动标识变化。同包复测中，31/31 条识别与参考一致，最后一条于 816.2 秒返回。最近任务界面进入前台，测试 Activity 于 18:03:44.647 暂停。工具在同一进程发出 STOP，2.78 秒内确认引擎、服务及监听退出，随后验证转发已移除、隔离包已卸载。该轮验证了中断清理；连续 1800 秒仍待验收。逐条读数见上述同包验收记录的 `soak_retry`。
 
 长测工具现在将每次请求开始的单调时间写入 `responses.jsonl` 的 `request_at_s`，并在成功摘要中保存 `final_request_started_at_s`。两者都从本轮长测起点计秒。`elapsed_s` 和 `end_request_at_s` 仍指响应返回时刻。生成离线报告用 `python scripts/report_ar1_release_soak.py <长测目录> <同一 APK 的短测目录> --cpu-hz 100`（100 是本机型实测的时钟节拍）。报告要求末条请求起始至少 1800 秒，并核对回包文本、正常 STOP 日志及 30 秒确认时限。旧格式用响应返回时刻减去其耗时得到起点下界；下界不足时无法用旧回执证明通过。以上调整只涉及 PC 端测试工具。
+
+### AR1 显式 CPU 回退
+
+当 AR1 包旁同时安装完整 Qwen CPU 包和旧 QNN 包时，通用模型探测会优先尝试旧 QNN，即使传入空的运行时目录。热词优先走 CPU、AR1 初始化失败和单句推理失败这三条路径现在直接创建 Qwen CPU recognizer，沿用 CPU 模型目录、热词、线程数和解码配置。单句重试仍是局部实例，下一句继续使用原 AR1 服务。普通模型启动仍沿用原探测顺序。
+
+Debian 宿主回归测试编译实际 `stt_engine.cpp`，用同置的三套文件夹具和记录调用的后端工厂覆盖八种情况。修改前的三条显式回退各调用一次旧 QNN 工厂再调用 CPU；修改后均只调用一次 CPU。健康 AR1、取消、缺少 CPU 包、CPU 创建失败及普通探测也通过。运行 `bash scripts/test_mobile_ar1_cpu_fallback.sh`；可用 `SHERPA_INCLUDE` 和 `KNF_INCLUDE` 指定库头文件目录。此测试测路由、取消及失败传播；识别结果由测试工厂提供。
+
+ARM64 QNN 的隔离 Release 已串行构建并通过 APK v2 验签，安装包位于 `build/graph-cancel-validation/cpu-routing-release-20261202/app-release.apk`（SHA-256 `fbde0416d178291490ffd4d98692545b95d3adb53bb6df20ad12816125e660dd`）。包名为 `com.stt.mobile.ar1validation`，使用与旧验收包相同的测试证书。该新包尚待真机短测和连续前台长测；原签名包及其两次中断记录单独保留。

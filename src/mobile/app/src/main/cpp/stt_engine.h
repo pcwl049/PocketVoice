@@ -63,6 +63,7 @@ public:
     const std::string& backendName() const;
     
 private:
+    bool initQwen3Cpu(const std::string& modelDir);
     struct Impl;
     std::unique_ptr<Impl> m_impl;
     bool m_initialized = false;

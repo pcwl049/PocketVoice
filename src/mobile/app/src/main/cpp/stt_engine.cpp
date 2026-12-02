@@ -623,6 +623,68 @@ static bool writeQnnHtpConfig(const std::string& path, const std::string& modelD
 SttEngine::SttEngine() = default;
 SttEngine::~SttEngine() = default;
 
+#if STT_USE_QNN
+bool SttEngine::initQwen3Cpu(const std::string& qwen3CpuModelDir) {
+    m_initialized = false;
+    m_impl = std::make_unique<Impl>();
+    m_backendType = BackendType::Qwen3AsrCpu;
+    m_backendName = "qwen3_asr_cpu";
+
+    const auto qwen3CpuConvFrontendPath = qwen3CpuModelDir + "/conv_frontend.onnx";
+    const auto qwen3CpuEncoderPath = qwen3CpuModelDir + "/encoder.int8.onnx";
+    const auto qwen3CpuDecoderPath = qwen3CpuModelDir + "/decoder.int8.onnx";
+    const auto qwen3CpuTokenizerPath = qwen3CpuModelDir + "/tokenizer";
+    std::string hotwords = readTextFile(qwen3CpuModelDir + "/qwen3_hotwords.txt");
+    const int cpuFallbackThreads = readCpuFallbackThreads(qwen3CpuModelDir);
+
+    SherpaOnnxOfflineRecognizerConfig config;
+    memset(&config, 0, sizeof(config));
+    config.feat_config.sample_rate = 16000;
+    config.feat_config.feature_dim = 128;
+    config.model_config.qwen3_asr.conv_frontend = qwen3CpuConvFrontendPath.c_str();
+    config.model_config.qwen3_asr.encoder = qwen3CpuEncoderPath.c_str();
+    config.model_config.qwen3_asr.decoder = qwen3CpuDecoderPath.c_str();
+    config.model_config.qwen3_asr.tokenizer = qwen3CpuTokenizerPath.c_str();
+    config.model_config.qwen3_asr.max_total_len = 512;
+    config.model_config.qwen3_asr.max_new_tokens = 128;
+    config.model_config.qwen3_asr.temperature = 0.000001f;
+    config.model_config.qwen3_asr.top_p = 0.8f;
+    config.model_config.qwen3_asr.seed = 42;
+    config.model_config.qwen3_asr.hotwords = hotwords.empty() ? nullptr : hotwords.c_str();
+    config.model_config.num_threads = cpuFallbackThreads;
+    config.model_config.provider = "cpu";
+    config.model_config.debug = 0;
+    config.decoding_method = "greedy_search";
+
+    LOGI("Selected backend: %s", m_backendName.c_str());
+    LOGI("CPU fallback threads: %d", cpuFallbackThreads);
+    LOGI("Qwen3 hotwords: %s", hotwords.empty() ? "empty" : "configured");
+    LOGI("Creating offline Qwen3-ASR recognizer...");
+
+    __android_log_print(ANDROID_LOG_INFO, "STT_GATE_D1", "backend=%s", m_backendName.c_str());
+    __android_log_print(ANDROID_LOG_INFO, "STT_GATE_D1", "init_start");
+    const auto initStart = std::chrono::steady_clock::now();
+    m_impl->offlineRecognizer = SherpaOnnxCreateOfflineRecognizer(&config);
+    const auto initEnd = std::chrono::steady_clock::now();
+    const long initMs = static_cast<long>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(initEnd - initStart).count());
+    const long initRssKb = readRssKb();
+
+    if (!m_impl->offlineRecognizer) {
+        __android_log_print(ANDROID_LOG_ERROR, "STT_GATE_D1",
+            "init_failed init_ms=%ld rss_kb=%ld", initMs, initRssKb);
+        LOGE("Failed to create offline Qwen3-ASR recognizer");
+        return false;
+    }
+
+    __android_log_print(ANDROID_LOG_INFO, "STT_GATE_D1",
+        "init_done init_ms=%ld rss_kb=%ld", initMs, initRssKb);
+    m_initialized = true;
+    LOGI("Initialized OK, backend=%s", m_backendName.c_str());
+    return true;
+}
+#endif
+
 bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) {
     // Reinitialization releases all handles from the previous model or failed attempt.
     m_initialized = false;
@@ -638,7 +700,7 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
             fileExists(cpuDir + "/decoder.int8.onnx") && fileExists(cpuDir + "/tokenizer/vocab.json");
         if (hasCpuFallback && !readTextFile(cpuDir + "/qwen3_hotwords.txt").empty()) {
             LOGI("Using Qwen3 CPU backend for configured hotwords");
-            return init(cpuDir, {});
+            return initQwen3Cpu(cpuDir);
         }
         auto tokenizer = std::make_unique<Qwen3Tokenizer>();
         auto backend = std::make_unique<Qwen3Ar1Backend>();
@@ -654,7 +716,7 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
             return true;
         }
         LOGW("Qwen3 AR1 initialization failed");
-        if (hasCpuFallback) return init(cpuDir, {});
+        if (hasCpuFallback) return initQwen3Cpu(cpuDir);
         return false;
     }
 #endif
@@ -692,7 +754,6 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
     std::string qwen3CpuEncoderPath = qwen3CpuModelDir + "/encoder.int8.onnx";
     std::string qwen3CpuDecoderPath = qwen3CpuModelDir + "/decoder.int8.onnx";
     std::string qwen3CpuTokenizerPath = qwen3CpuModelDir + "/tokenizer";
-    std::string qwen3CpuHotwordsPath = qwen3CpuModelDir + "/qwen3_hotwords.txt";
     
     LOGI("Check files...");
     LOGI("  model dir: %s", modelDir.c_str());
@@ -1226,59 +1287,7 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
 #endif
 
 #if STT_USE_QNN
-    if (useQwen3Asr) {
-        m_backendType = BackendType::Qwen3AsrCpu;
-        m_backendName = "qwen3_asr_cpu";
-
-        std::string hotwords = readTextFile(qwen3CpuHotwordsPath);
-        const int cpuFallbackThreads = readCpuFallbackThreads(qwen3CpuModelDir);
-
-        SherpaOnnxOfflineRecognizerConfig config;
-        memset(&config, 0, sizeof(config));
-        config.feat_config.sample_rate = 16000;
-        config.feat_config.feature_dim = 128;
-        config.model_config.qwen3_asr.conv_frontend = qwen3CpuConvFrontendPath.c_str();
-        config.model_config.qwen3_asr.encoder = qwen3CpuEncoderPath.c_str();
-        config.model_config.qwen3_asr.decoder = qwen3CpuDecoderPath.c_str();
-        config.model_config.qwen3_asr.tokenizer = qwen3CpuTokenizerPath.c_str();
-        config.model_config.qwen3_asr.max_total_len = 512;
-        config.model_config.qwen3_asr.max_new_tokens = 128;
-        config.model_config.qwen3_asr.temperature = 0.000001f;
-        config.model_config.qwen3_asr.top_p = 0.8f;
-        config.model_config.qwen3_asr.seed = 42;
-        config.model_config.qwen3_asr.hotwords = hotwords.empty() ? nullptr : hotwords.c_str();
-        config.model_config.num_threads = cpuFallbackThreads;
-        config.model_config.provider = "cpu";
-        config.model_config.debug = 0;
-        config.decoding_method = "greedy_search";
-
-        LOGI("Selected backend: %s", m_backendName.c_str());
-        LOGI("CPU fallback threads: %d", cpuFallbackThreads);
-        LOGI("Qwen3 hotwords: %s", hotwords.empty() ? "empty" : "configured");
-        LOGI("Creating offline Qwen3-ASR recognizer...");
-
-        __android_log_print(ANDROID_LOG_INFO, "STT_GATE_D1", "backend=%s", m_backendName.c_str());
-        __android_log_print(ANDROID_LOG_INFO, "STT_GATE_D1", "init_start");
-        const auto initStart = std::chrono::steady_clock::now();
-        m_impl->offlineRecognizer = SherpaOnnxCreateOfflineRecognizer(&config);
-        const auto initEnd = std::chrono::steady_clock::now();
-        const long initMs = static_cast<long>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(initEnd - initStart).count());
-        const long initRssKb = readRssKb();
-
-        if (!m_impl->offlineRecognizer) {
-            __android_log_print(ANDROID_LOG_ERROR, "STT_GATE_D1",
-                "init_failed init_ms=%ld rss_kb=%ld", initMs, initRssKb);
-            LOGE("Failed to create offline Qwen3-ASR recognizer");
-            return false;
-        }
-
-        __android_log_print(ANDROID_LOG_INFO, "STT_GATE_D1",
-            "init_done init_ms=%ld rss_kb=%ld", initMs, initRssKb);
-        m_initialized = true;
-        LOGI("Initialized OK, backend=%s", m_backendName.c_str());
-        return true;
-    }
+    if (useQwen3Asr) return initQwen3Cpu(qwen3CpuModelDir);
 #else
     if (useQwen3Asr) {
         LOGE("Qwen3-ASR requires the default QNN APK build because the CPU library bundle is older than the Qwen3 C API");
@@ -1387,7 +1396,7 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio,
         if (cancelled()) return std::unexpected(RecognitionError::Cancelled);
         if (!m_impl->qwenAr1CpuModelDir.empty()) {
             SttEngine fallback;
-            if (fallback.init(m_impl->qwenAr1CpuModelDir, {})) {
+            if (fallback.initQwen3Cpu(m_impl->qwenAr1CpuModelDir)) {
                 LOGW("Qwen3 AR1 utterance retried on CPU");
                 return fallback.recognize(audio, keepRunning);
             }
