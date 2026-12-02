@@ -62,6 +62,10 @@ def preflight(args):
     if len(packet) < 12 or packet[:4] != b"ST\x01\x05" or struct.unpack_from(">I", packet, 4)[0] != len(packet) - 8:
         raise ValueError("Expected a complete segmented FINAL audio frame")
     inventory = (args.fixture_receipt / "bundle-sha256.txt").read_text(encoding="utf-8").strip()
+    if short.get("bundle_inventory_version") == 1:
+        staged = (args.short_receipt / "bundle-06-sha256.txt").read_text(encoding="utf-8-sig").strip()
+        if staged != inventory:
+            raise ValueError("Short-test model or tokenizer differs from the paired soak fixture")
     if not inventory or not args.stager.is_file():
         raise ValueError("Missing bundle inventory or stager")
     artifact = dict(apk_sha256=digest, fixture_sha256=pair["fixture_sha256"],

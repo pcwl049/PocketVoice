@@ -4,16 +4,41 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ExpectedSha256,
     [Parameter(Mandatory)][string]$Device,
     [Parameter(Mandatory)][string]$Stager,
+    [Parameter(Mandatory)][string]$ModelManifest,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$Aapt = 'aapt',
     [string]$Python = 'python'
 )
+
+function Assert-StagedModel($Lines, $Bundle, $Model, $Variant) {
+    if ($Model.slots -ne 128 -or !$Model.bundle.Count -or !$Model.contexts.Count) {
+        throw "Missing frozen 128-slot model $Variant"
+    }
+    $expected = $Model.bundle + $Model.contexts
+    $marker = [Text.Encoding]::ASCII.GetBytes("$Variant-128`n")
+    $expected['qwen3_ar1.txt'] = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($marker)).ToLowerInvariant()
+    $observed = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    foreach ($line in $Lines) {
+        if ($line -cnotmatch ('^([a-f0-9]{64})  ' + [regex]::Escape("$Bundle/") + '(.+)$')) {
+            throw "Invalid model $Variant inventory line"
+        }
+        $observed.Add($Matches[2], $Matches[1])
+    }
+    foreach ($entry in $expected.GetEnumerator()) {
+        if ($observed[$entry.Key] -cne $entry.Value) { throw "Model $Variant differs at $($entry.Key)" }
+    }
+    foreach ($name in 'vocab.json','merges.txt','tokenizer_config.json') {
+        if (!$observed.ContainsKey("tokenizer/$name")) { throw "Missing model $Variant tokenizer/$name" }
+    }
+    if ($observed.Count -ne $expected.Count + 3) { throw "Unexpected files in model $Variant" }
+}
 
 $ErrorActionPreference = 'Stop'
 $pvDevice = @('-s',$Device)
 $pvPackage = 'com.stt.mobile.ar1validation'
 $pvApk = (Resolve-Path -LiteralPath $Apk).Path
 $pvStager = (Resolve-Path -LiteralPath $Stager).Path
+$pvModels = (Get-Content -LiteralPath $ModelManifest -Raw | ConvertFrom-Json -AsHashtable).models
 $pvStamp = [guid]::NewGuid().ToString('N')
 $pvOut = [IO.Path]::GetFullPath($OutputDirectory)
 $pvRemote = "/data/local/tmp/pv-apk-boundary-$pvStamp"
@@ -50,13 +75,20 @@ try {
     $pvInstalledPath = $Matches[1]
     $pvDeviceDigest = (& adb @pvDevice shell "su -c 'sha256sum $pvInstalledPath'") -split '\s+' | Select-Object -First 1
     if ($LASTEXITCODE -or $pvDigest -ne $pvDeviceDigest) { throw 'Installed APK fingerprint mismatch' }
-    [ordered]@{ host_apk = $pvApk; device_apk = $pvInstalledPath; sha256 = $pvDigest; device = $pvDevice[1] } |
+    [ordered]@{ host_apk = $pvApk; device_apk = $pvInstalledPath; sha256 = $pvDigest; device = $pvDevice[1]; bundle_inventory_version = 1 } |
         ConvertTo-Json | Set-Content -LiteralPath "$pvOut/artifact.json" -Encoding utf8
     Write-Output "$pvOut"
     & adb @pvDevice shell "pm grant $pvPackage android.permission.POST_NOTIFICATIONS"
     foreach ($pvVariant in '06','17') {
-        & adb @pvDevice shell "su -c 'sh $pvRemote/stage.sh $pvVariant && touch /data/user/0/$pvPackage/files/ar1-$pvVariant/ar1-trace.txt && restorecon /data/user/0/$pvPackage/files/ar1-$pvVariant/ar1-trace.txt'"
+        $pvBundle = "/data/user/0/$pvPackage/files/ar1-$pvVariant"
+        & adb @pvDevice shell "su -c 'sh $pvRemote/stage.sh $pvVariant'"
         if ($LASTEXITCODE) { throw "Staging failed for $pvVariant" }
+        $pvInventory = & adb @pvDevice shell "su -c 'find $pvBundle -type f | sort | xargs sha256sum'"
+        if ($LASTEXITCODE) { throw "Failed to fingerprint staged model $pvVariant" }
+        $pvInventory | Set-Content -LiteralPath "$pvOut/bundle-$pvVariant-sha256.txt" -Encoding utf8
+        Assert-StagedModel $pvInventory $pvBundle $pvModels[$pvVariant] $pvVariant
+        & adb @pvDevice shell "su -c 'touch $pvBundle/ar1-trace.txt && restorecon $pvBundle/ar1-trace.txt'"
+        if ($LASTEXITCODE) { throw "Trace setup failed for $pvVariant" }
     }
     $pvKeyguard = (& adb @pvDevice shell "dumpsys window policy | grep 'showing='") -join [Environment]::NewLine
     if ($pvKeyguard -notmatch 'showing=false' -or $pvKeyguard -match 'showing=true') { throw 'Phone locked during staging' }
