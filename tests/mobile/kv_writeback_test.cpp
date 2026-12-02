@@ -43,6 +43,8 @@ void checkPrefix(std::size_t heads, std::size_t slots, std::size_t width,
 
 int main() {
     checkPrefix(4, 128, 1, 127, 1);    // GLM AR1 final slot.
+    checkPrefix(4, 256, 1, 128, 1);   // GLM AR1 first slot beyond the 128-slot bundle.
+    checkPrefix(4, 256, 1, 255, 1);   // GLM AR1 final slot in the larger bundle.
     checkPrefix(8, 128, 64, 61, 49);  // Qwen prefill writes only the valid rows.
     checkPrefix(8, 256, 8, 254, 2);   // Qwen partial window at capacity.
     checkPrefix(8, 256, 4, 256, 0);   // Completely rejected draft.

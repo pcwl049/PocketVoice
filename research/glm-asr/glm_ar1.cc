@@ -6,7 +6,11 @@
 
 namespace {
 constexpr size_t width = 2048;
-constexpr size_t contextSlots = 128;
+#ifndef PV_GLM_CONTEXT_SLOTS
+#define PV_GLM_CONTEXT_SLOTS 128
+#endif
+constexpr size_t contextSlots = PV_GLM_CONTEXT_SLOTS;
+static_assert(contextSlots == 128 || contextSlots == 256);
 constexpr size_t numHeads = 4;
 constexpr size_t headDimension = 128;
 constexpr size_t layersPerBlock = 4;
@@ -183,7 +187,9 @@ int main(int argc, char** argv) try {
     std::vector<Request> requests;
     for (int i = 3; i < argc; i += 3) {
         const size_t promptSize = parsePositive(argv[i+1]);
-        if (promptSize >= contextSlots) throw std::runtime_error("GLM prompt exceeds 128-slot context");
+        if (promptSize >= contextSlots) {
+            throw std::runtime_error("GLM prompt exceeds " + std::to_string(contextSlots) + "-slot context");
+        }
         requests.push_back({argv[i],promptSize,parsePositive(argv[i+2])});
     }
     const Path root = argv[2];
@@ -219,7 +225,7 @@ int main(int argc, char** argv) try {
         } else {
             blocks.reserve(7);
             for (size_t i = 0; i < 7; ++i) {
-                const auto graph = "glm_decoder_" + twoDigits(i) + "_128";
+                const auto graph = "glm_decoder_" + twoDigits(i) + '_' + std::to_string(contextSlots);
                 const auto selected = decoderOverride &&
                     std::filesystem::is_regular_file(Path(decoderOverride)/graph/"layer0_w8a16.bin")
                     ? Path(decoderOverride) : root;

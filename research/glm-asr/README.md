@@ -76,6 +76,16 @@ Debian 用冻结 tokenizer 重新解码和计分，累计核对 **37 次观测�
 
 复跑用 `prepare_glm_ar1.py --checkpoint <冻结 checkpoint> --output <新目录> --bf16 --slots 256 --max-new-tokens 32 --frozen-fixtures <粤语夹具目录> <原 WAV>`。夹具模式核对原 prompt 后复用归档 Mel，掩码仍由同一个 WAV 生成。Debian 成功回执使用 Torch 2.6.0+cpu 和 Transformers 5.20.2，归档在 `build/glm-ascend-stratified/scenario-audit/capacity-reference/bf16-256-frozen-520/`。另外用真实 WAV 核对默认与显式 128 槽的 manifest、prompt 和 Mel 文件完全一致。[逐 token、计分及输入指纹](evidence/cantonese-capacity-replay.json)
 
+容量候选 runner 沿用本页 NDK 构建命令，编译时加
+`-DPV_GLM_CONTEXT_SLOTS=256`。它按容量选择七张
+`glm_decoder_00_256` 至 `glm_decoder_06_256` 图，校验 KV 槽数，
+加载对应的 262,144 字节 RoPE 表。默认构建继续选用冻结的 128 槽
+图名及 131,072 字节 RoPE 表。Debian 用冻结 Llama 配置生成 256 行
+RoPE，前 128 行与原表逐字节一致。两档均通过 Android NDK 编译。
+AArch64 QEMU 离线验证了 127/128 与 255/256 的 prompt 入口边界、
+两档 RoPE 交叉使用时的拒绝，以及 256 档第 128 和 255 槽的 KV
+写回。候选 runner 的 HTP 图加载、输出和速度仍待验证。
+
 首块 AR2/4/8 使用实际官方权重，在 CPU 上与同权重逐行 AR1 对比 9 组。AR2 hidden/KV 最大绝对差 3.05e−5/2.86e−6，AR4/8 为 1.07e−4/1.10e−5。受遮挡的未来候选和无效历史槽被污染时，首行仍保持一致。进一步在 Debian 将 AR2 首块按完整 prompt 位置打包校准。46 个校准窗口和 6 个留出窗口通过浮点对照，QAIRT 生成 194,609,152 B 的 W8A16 v73 Context。
 
 onyx 上先用三组真实状态完成 AR2 与两次顺序 AR1 的首块对照。第一行使用相同逻辑 past，第二次 AR1 显式提交第一行的 AR1 K/V 后继续。首行 hidden 最大绝对差分别为 0.02297、0.06573、0.04570，第二行为 0.01861、0.02140、0.02444，全部 8 个新 K/V 张量也逐项记录。图包和对照位于 `build/glm-hpt/glm-ar2-linux/` 下各 `validation-*/device-comparison.json`。
