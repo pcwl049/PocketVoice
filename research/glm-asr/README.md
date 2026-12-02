@@ -134,6 +134,23 @@ AR4 连续写入另用六条留出录音逐条对照原生 HTP AR1，真实耳�
 每条另保存实际填充 24/33 个音频占位的 BF16 投影行，供后续同一 HTP
 图包的边界替换。归档见 `build/glm-ascend-stratified/first-divergence/`。
 
+进一步在 onyx 用同一原生 AR1 runner 和 29 个已校验运行资产比较三个
+分支。原生音频投影先写盘再回灌，两条全部匹配原来的 HTP token 和
+EOS。再仅替换实际占位所用的 24/33 行为 BF16 投影，Decoder、Head、
+位置、prompt 和生成参数全部相同。
+
+- `01088` 的两套音频投影相对 L2 差为 7.50%。替换后仍输出
+  原 HTP 的 7/7 token 和 EOS。这个替换不足以解释首处分歧。
+- `01224` 的投影相对 L2 差为 5.34%。替换后第五个 token 从
+  2968（think）恢复到 3609（say），完整 8/8 token 和 EOS 与参考
+  BF16 匹配。音频投影边界的差异足以改变这条输出，Encoder 与
+  Projector 各自的贡献仍待对照。
+
+复现用 `$EXPERIMENT_SCRIPTS/pocketvoice-run-glm-projection-swap.py`。
+三臂分别使用原生投影、`PV_GLM_TRACE` 导出的原生投影回灌和 BF16
+投影回灌。回执与差异统计见同目录 `projection-swap-analysis.json`。
+
+
 
 材料在 `build/glm-ascend-stratified/`。已留存 `selection.json`、`mobile-fixtures/manifest.json`、`phone/results.json`、逐请求日志和 `htp-score.json`。用 `score_glm_ascend.py <实验目录> <tokenizer.json> <结果.json>` 重算；加 `--bf16` 要求两端样本和输入全部匹配，并按语种报告 HTP 减 BF16 的误差百分点及 token 和停因均匹配的条数。评分前按该试验固定的 128 槽和最多 32 个新 token 校验两端轨迹，包括词表范围、完整长度和 EOS/容量/生成上限停因。
 
