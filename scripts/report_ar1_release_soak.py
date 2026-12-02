@@ -1,5 +1,6 @@
 """Verify a foreground soak receipt and summarize its measured resources."""
 import argparse
+from collections import Counter
 from datetime import datetime
 import hashlib
 import json
@@ -12,13 +13,14 @@ import wave
 from verify_ar1_release_short import (
     BASE, CAPACITY_FRAMES, CAPACITY_SHA256, ENGINE, FIXTURE, SERVICE, has_fallback_route,
 )
-from verify_ar1_release_soak import PACKAGE, check_short_cases, read_json, parse_resource_sample
+from verify_ar1_release_soak import PACKAGE, VOTE_MESSAGES, check_short_cases, read_json, parse_resource_sample
 
 
-def first_head_samples(log, pid):
+def request_trace(log, pid):
     pattern = re.compile(r"^(\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}) +([0-9]+) +([0-9]+) [A-Z] ([^:]+): (.*)$")
     active = {}
     samples = []
+    votes = []
     for line in log.splitlines():
         match = pattern.match(line)
         if not match:
@@ -27,21 +29,31 @@ def first_head_samples(log, pid):
         if int(process) != pid:
             continue
         if tag == "STT_Native" and message.startswith("Audio cb:"):
-            active[worker] = {"callback": stamp}
+            segment = re.search(r"\bsegment=(\d+)$", message)
+            active[worker] = {"callback": stamp, "segment": int(segment[1]) if segment else None}
         elif worker in active:
             record = active[worker]
             if tag == "Qwen3Ar1" and message == "AR1 trace: request start":
                 record["start"] = stamp
             elif tag == "Qwen3Ar1" and message == "AR1 trace: first head complete":
                 record["head"] = stamp
+            elif tag == "Qwen3Ar1" and message in VOTE_MESSAGES:
+                record.setdefault("votes", []).append((stamp, VOTE_MESSAGES[message]))
             elif tag == "STT_Native" and message.startswith(("Recognize OK ", "Recognize failed ")):
                 del active[worker]
-                if message.startswith("Recognize OK ") and {"start", "head"} <= record.keys():
+                if not message.startswith("Recognize OK "):
+                    continue
+                request_votes = record.get("votes", [])
+                if len(request_votes) == 1 and "start" in record:
+                    when, outcome = request_votes[0]
+                    if record["callback"] <= record["start"] <= when <= stamp:
+                        votes.append((record["segment"], outcome))
+                if {"start", "head"} <= record.keys():
                     cb, start, head, end = (datetime.strptime("2000-"+value, "%Y-%m-%d %H:%M:%S.%f")
                                            for value in (record["callback"], record["start"], record["head"], stamp))
                     if cb <= start <= head <= end:
                         samples.append((head-cb).total_seconds()*1000)
-    return samples
+    return samples, votes
 
 
 def require_resource_endpoints(timeline, first_request, final_response, stop):
@@ -88,8 +100,14 @@ def measure(run, short, cpu_hz, require_current_evidence=False):
             or start < 1800 or not end <= summary["stop_request_at_s"] < math.inf
             or not 0 <= summary["stop_confirmation_ms"] <= 30_000):
         raise ValueError("The final request or STOP missed its acceptance window")
-    if len({(row["text"], row["segment"]) for row in rows}) != 1:
+    if len({row["text"] for row in rows}) != 1:
         raise ValueError("Recognition changed during the soak")
+    segment_base = artifact.get("request_segment_base")
+    segments = [row["segment"] for row in rows]
+    expected_segments = ([segments[0]] * len(rows) if segment_base is None
+                         else [(segment_base + i) % (1 << 32) for i in range(len(rows))])
+    if segments != expected_segments:
+        raise ValueError("The response segment tape does not match the request sequence")
     baseline, = [r for r in short_receipt["receipts"] if r.get("case") == "baseline"]
     if baseline["text"] != rows[0]["text"]:
         raise ValueError("Recognition differs from the same-APK short test")
@@ -109,6 +127,14 @@ def measure(run, short, cpu_hz, require_current_evidence=False):
                   latency_ms_p50=statistics.median(latencies),
                   latency_ms_p95=statistics.quantiles(latencies, n=100, method="inclusive")[94],
                   thermal_states=sorted(set(states)), battery_c_min_max=[min(temperatures)/10, max(temperatures)/10])
+    thermal_brackets = {}
+    if any("thermal_before" in row for row in rows):
+        for row, after in zip(rows, states, strict=True):
+            before = re.fullmatch(r"\s*Thermal Status: (\d+)\s*", row.get("thermal_before", ""))
+            if before:
+                thermal_brackets[row["segment"]] = f"{before[1]}->{after}"
+        report["android_thermal_brackets"] = dict(samples=len(thermal_brackets), requests=len(rows),
+                                                  transitions=dict(Counter(thermal_brackets.values())))
 
     launch = summary.get("launch_to_ready_ms")
     if launch is not None:
@@ -116,15 +142,27 @@ def measure(run, short, cpu_hz, require_current_evidence=False):
                 or "Recognizer backend: qwen3_asr_ar1_qnn" not in (run / "startup.log").read_text(encoding="utf-8")):
             raise ValueError("Invalid APK startup timing evidence")
         report["launch_to_ready_ms"] = launch
-    traces = [(name, first_head_samples((run / name).read_text(encoding="utf-8"), summary["pid"]))
+    traces = [(name, *request_trace((run / name).read_text(encoding="utf-8"), summary["pid"]))
               for name in ("head-trace.log", "lifecycle.log") if (run / name).is_file()]
     if traces:
-        source, marks = max(traces, key=lambda trace: len(trace[1]))
+        source, marks, _ = max(traces, key=lambda trace: len(trace[1]))
         if len(marks) > len(rows):
             raise ValueError("More completed Head samples than soak requests")
         report["audio_callback_to_first_head"] = dict(source=source, samples=len(marks), requests=len(rows),
             p50_ms=statistics.median(marks) if marks else None,
             p95_ms=statistics.quantiles(marks, n=100, method="inclusive")[94] if len(marks)>1 else None)
+        vote_source, _, votes = max(traces, key=lambda trace: len(trace[2]))
+        if len(votes) > len(rows):
+            raise ValueError("More validated HTP votes than soak requests")
+        report["htp_votes"] = dict(source=vote_source, samples=len(votes), requests=len(rows),
+                                   outcomes=dict(Counter(outcome for _, outcome in votes)))
+        if segment_base is not None:
+            observed = dict(votes)
+            if len(observed) != len(votes) or not observed.keys() <= set(segments):
+                raise ValueError("The HTP vote log has duplicate or unknown request segments")
+            paired = Counter(f"{thermal_brackets[segment]}: {outcome}"
+                             for segment, outcome in observed.items() if segment in thermal_brackets)
+            report["htp_votes"]["by_thermal_bracket"] = dict(paired)
     if summary.get("head_trace_errors"):
         report["head_trace_errors"] = summary["head_trace_errors"]
 

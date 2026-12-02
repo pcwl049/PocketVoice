@@ -18,14 +18,23 @@ ACTIVITY = f"{PACKAGE}/com.stt.mobile.MainActivity"
 SERVICE = f"{PACKAGE}/com.stt.mobile.SttForegroundService"
 BUNDLE = f"/data/user/0/{PACKAGE}/files/ar1-06"
 PORT = 27000
+VOTE_MESSAGES = {
+    "HTP vote turbo, RPC polling disabled for validation": "turbo_no_polling",
+    "HTP vote turbo, RPC polling 9999 us": "turbo_polling",
+    "HTP nominal vote accepted": "nominal_accepted",
+    "HTP nominal vote rejected": "nominal_rejected",
+}
+HEAD_TRACE_MARKERS = (
+    "STT_Native: Audio cb:", "STT_Native: Recognize OK ", "STT_Native: Recognize failed ",
+    "Qwen3Ar1: AR1 trace: request start", "Qwen3Ar1: AR1 trace: first head complete",
+    *(f"Qwen3Ar1: {message}" for message in VOTE_MESSAGES),
+)
 
 
 def new_head_trace_lines(raw, seen):
     for line in raw.splitlines():
         if (line not in seen and re.match(r"^\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} ", line)
-                and any(marker in line for marker in (
-                "STT_Native: Audio cb:", "STT_Native: Recognize OK ", "STT_Native: Recognize failed ",
-                "Qwen3Ar1: AR1 trace: request start", "Qwen3Ar1: AR1 trace: first head complete"))):
+                and any(marker in line for marker in HEAD_TRACE_MARKERS)):
             seen.add(line)
             yield line
 
@@ -310,6 +319,7 @@ def run(args, artifact, inventory, packet, expected, segment):
         if actual_inventory != inventory:
             raise RuntimeError("Installed model differs from the frozen fixture model")
         artifact["installed_apk_sha256"] = digest
+        artifact["request_segment_base"] = segment
         (args.output / "artifact.json").write_text(json.dumps(artifact, indent=2) + "\n", encoding="utf-8")
         (args.output / "bundle-sha256.txt").write_text(actual_inventory + "\n", encoding="utf-8")
         trace, no_polling = f"{BUNDLE}/ar1-trace.txt", f"{BUNDLE}/ar1-disable-polling.txt"
@@ -353,8 +363,11 @@ def run(args, artifact, inventory, packet, expected, segment):
                     sample_resources("periodic")
                     next_sample = (int(now) // 300 + 1) * 300
                 require_visible(pid, started)
+                thermal_before = shell("dumpsys thermalservice | grep 'Thermal Status:' || true")
+                request_segment = (segment + summary["requests"]) % (1 << 32)
+                request_packet = packet[:-4] + struct.pack(">I", request_segment)
                 before = time.monotonic()
-                response = recognize(forward, packet, segment)
+                response = recognize(forward, request_packet, request_segment)
                 if response != expected:
                     raise RuntimeError("Recognition differs from the frozen reference")
                 finished = time.monotonic()
@@ -362,8 +375,9 @@ def run(args, artifact, inventory, packet, expected, segment):
                 request_at = before - start
                 latency = (finished - before) * 1000
                 thermal = shell("dumpsys thermalservice | grep 'Thermal Status:'; cmd battery get -f temp")
-                stream.write(json.dumps(dict(request_at_s=request_at, elapsed_s=elapsed, response_ms=latency, segment=segment,
-                                             text=response, thermal=thermal), ensure_ascii=False) + "\n")
+                stream.write(json.dumps(dict(request_at_s=request_at, elapsed_s=elapsed, response_ms=latency, segment=request_segment,
+                                             text=response, thermal_before=thermal_before,
+                                             thermal=thermal), ensure_ascii=False) + "\n")
                 stream.flush()
                 summary["requests"] += 1
                 print(f"Request {summary['requests']} accepted at {elapsed:.1f}s", flush=True)
