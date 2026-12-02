@@ -1,0 +1,557 @@
+{
+  "feature_grids": {
+    "1": {
+      "1": {
+        "scale": 0.00044590907054953277,
+        "offset": -22429
+      },
+      "64": {
+        "scale": 0.0004053071024827659,
+        "offset": -18089
+      }
+    },
+    "7": {
+      "1": {
+        "scale": 0.0007092830492183566,
+        "offset": -23450
+      },
+      "64": {
+        "scale": 0.0008230615640059114,
+        "offset": -23553
+      }
+    },
+    "13": {
+      "1": {
+        "scale": 0.0016834738198667765,
+        "offset": -17185
+      },
+      "64": {
+        "scale": 0.0018771201139315963,
+        "offset": -16966
+      }
+    },
+    "19": {
+      "1": {
+        "scale": 0.006197253707796335,
+        "offset": -13543
+      },
+      "64": {
+        "scale": 0.006641281768679619,
+        "offset": -14879
+      }
+    },
+    "25": {
+      "1": {
+        "scale": 0.020822027698159218,
+        "offset": -11663
+      },
+      "64": {
+        "scale": 0.01764763332903385,
+        "offset": -13217
+      }
+    }
+  },
+  "row_zero": "unchanged BF16 seed-row control",
+  "blocks": [
+    {
+      "start_layer": 0,
+      "post_layer": 1,
+      "graph_names": [
+        "layer0_ar1",
+        "decoder_ar64"
+      ],
+      "digests": {
+        "ar1.dlc": "741c5f862b44a7637082d1c238ed40c7a95f528db95d3353303d7a8f89767775",
+        "ar64.dlc": "48d009c72e43db6b0a88eb2afa7cdbb69d8b53a5de4312d69fbaa430ba0df9c2",
+        "tapped.bin": "dcff19f94c495f9c34bfd77fd80eddd0a081b97f3562640635d85b634772dfcb"
+      },
+      "context_bytes": 205565952,
+      "dlc_tensor": {
+        "1": {
+          "scale": 0.00044590907054953277,
+          "offset": -22429,
+          "producer": "/Add_9",
+          "inputs": [
+            "/post_attention_layernorm_1/Cast_output_0",
+            "/mlp/down_proj_1/MatMul_output_0"
+          ],
+          "consumers": [
+            "rms_norm_/input_layernorm_2/",
+            "/Add_13"
+          ]
+        },
+        "64": {
+          "scale": 0.0004053071024827659,
+          "offset": -18089,
+          "producer": "/Add_9",
+          "inputs": [
+            "/post_attention_layernorm_1/Cast_output_0",
+            "/mlp/down_proj_1/MatMul_output_0"
+          ],
+          "consumers": [
+            "rms_norm_/input_layernorm_2/",
+            "/Add_13"
+          ]
+        }
+      }
+    },
+    {
+      "start_layer": 12,
+      "post_layer": 13,
+      "graph_names": [
+        "layer0_ar1",
+        "decoder_ar64"
+      ],
+      "digests": {
+        "ar1.dlc": "cba5fe63191e533ab4b5cc73d5dcd8fc1f8fa1f965d2dd318930397da1837634",
+        "ar64.dlc": "cb7e3d73d2b5c3db6abc295f73df954ed93d545f618d21e4edb4c2e32f9e8233",
+        "tapped.bin": "39fc4dfd7f31d7c83357dfa67c38f638b6d03f5d1d4f9f524d5640f34716f966"
+      },
+      "context_bytes": 205668352,
+      "dlc_tensor": {
+        "1": {
+          "scale": 0.0016834738198667765,
+          "offset": -17185,
+          "producer": "/Add_9",
+          "inputs": [
+            "/post_attention_layernorm_1/Cast_output_0",
+            "/mlp/down_proj_1/MatMul_output_0"
+          ],
+          "consumers": [
+            "rms_norm_/input_layernorm_2/",
+            "/Add_13"
+          ]
+        },
+        "64": {
+          "scale": 0.0018771201139315963,
+          "offset": -16966,
+          "producer": "/Add_9",
+          "inputs": [
+            "/post_attention_layernorm_1/Cast_output_0",
+            "/mlp/down_proj_1/MatMul_output_0"
+          ],
+          "consumers": [
+            "rms_norm_/input_layernorm_2/",
+            "/Add_13"
+          ]
+        }
+      }
+    },
+    {
+      "start_layer": 24,
+      "post_layer": 25,
+      "graph_names": [
+        "layer0_ar1",
+        "decoder_ar64"
+      ],
+      "digests": {
+        "ar1.dlc": "5bfeb71082888a350571dd768a0aae8046a6c6b0562bc8a978fb7a9726bee384",
+        "ar64.dlc": "0cc07dbc4714c979e9ecc5e8408d15047f763e767e22880a58e9f4ba416292be",
+        "tapped.bin": "5324fc70cafdc1937ebfcccae010e4c6a5007e21d5fd959a00f20d9179ae06ec"
+      },
+      "context_bytes": 205627392,
+      "dlc_tensor": {
+        "1": {
+          "scale": 0.020822027698159218,
+          "offset": -11663,
+          "producer": "/Add_9",
+          "inputs": [
+            "/post_attention_layernorm_1/Cast_output_0",
+            "/mlp/down_proj_1/MatMul_output_0"
+          ],
+          "consumers": [
+            "rms_norm_/input_layernorm_2/",
+            "/Add_13"
+          ]
+        },
+        "64": {
+          "scale": 0.01764763332903385,
+          "offset": -13217,
+          "producer": "/Add_9",
+          "inputs": [
+            "/post_attention_layernorm_1/Cast_output_0",
+            "/mlp/down_proj_1/MatMul_output_0"
+          ],
+          "consumers": [
+            "rms_norm_/input_layernorm_2/",
+            "/Add_13"
+          ]
+        }
+      }
+    }
+  ],
+  "clips": [
+    {
+      "sample": "ascend-00002-0",
+      "counts": {
+        "1": {
+          "64": {
+            "values": 104448,
+            "clipped": 0,
+            "changed_bf16": 9494
+          },
+          "1": {
+            "values": 22528,
+            "clipped": 0,
+            "changed_bf16": 2469
+          }
+        },
+        "7": {
+          "64": {
+            "values": 104448,
+            "clipped": 0,
+            "changed_bf16": 11614
+          },
+          "1": {
+            "values": 22528,
+            "clipped": 2,
+            "changed_bf16": 2294
+          }
+        },
+        "13": {
+          "64": {
+            "values": 104448,
+            "clipped": 0,
+            "changed_bf16": 10026
+          },
+          "1": {
+            "values": 22528,
+            "clipped": 0,
+            "changed_bf16": 2785
+          }
+        },
+        "19": {
+          "64": {
+            "values": 104448,
+            "clipped": 0,
+            "changed_bf16": 7691
+          },
+          "1": {
+            "values": 22528,
+            "clipped": 0,
+            "changed_bf16": 1826
+          }
+        },
+        "25": {
+          "64": {
+            "values": 104448,
+            "clipped": 0,
+            "changed_bf16": 7021
+          },
+          "1": {
+            "values": 22528,
+            "clipped": 0,
+            "changed_bf16": 1574
+          }
+        }
+      },
+      "changed_candidate_slots": 0,
+      "grid_rounds": [
+        {
+          "anchor_index": 0,
+          "candidates": [
+            6364,
+            151704,
+            3838,
+            697
+          ],
+          "eligible": 4,
+          "accepted": 3
+        },
+        {
+          "anchor_index": 4,
+          "candidates": [
+            697,
+            3598,
+            323,
+            697
+          ],
+          "eligible": 4,
+          "accepted": 4
+        },
+        {
+          "anchor_index": 8,
+          "candidates": [
+            63305,
+            30,
+            151645,
+            151645
+          ],
+          "eligible": 3,
+          "accepted": 3
+        }
+      ],
+      "accepted": 10
+    },
+    {
+      "sample": "ascend-00004-0",
+      "counts": {
+        "1": {
+          "64": {
+            "values": 65536,
+            "clipped": 1,
+            "changed_bf16": 5428
+          },
+          "1": {
+            "values": 16384,
+            "clipped": 0,
+            "changed_bf16": 1971
+          }
+        },
+        "7": {
+          "64": {
+            "values": 65536,
+            "clipped": 0,
+            "changed_bf16": 7149
+          },
+          "1": {
+            "values": 16384,
+            "clipped": 0,
+            "changed_bf16": 1779
+          }
+        },
+        "13": {
+          "64": {
+            "values": 65536,
+            "clipped": 0,
+            "changed_bf16": 5778
+          },
+          "1": {
+            "values": 16384,
+            "clipped": 0,
+            "changed_bf16": 2012
+          }
+        },
+        "19": {
+          "64": {
+            "values": 65536,
+            "clipped": 0,
+            "changed_bf16": 4652
+          },
+          "1": {
+            "values": 16384,
+            "clipped": 0,
+            "changed_bf16": 1386
+          }
+        },
+        "25": {
+          "64": {
+            "values": 65536,
+            "clipped": 0,
+            "changed_bf16": 4278
+          },
+          "1": {
+            "values": 16384,
+            "clipped": 0,
+            "changed_bf16": 1314
+          }
+        }
+      },
+      "changed_candidate_slots": 0,
+      "grid_rounds": [
+        {
+          "anchor_index": 0,
+          "candidates": [
+            6364,
+            151704,
+            4792,
+            432
+          ],
+          "eligible": 4,
+          "accepted": 2
+        },
+        {
+          "anchor_index": 3,
+          "candidates": [
+            432,
+            572,
+            279,
+            151645
+          ],
+          "eligible": 4,
+          "accepted": 3
+        },
+        {
+          "anchor_index": 7,
+          "candidates": [
+            151645,
+            151645,
+            151645,
+            151645
+          ],
+          "eligible": 1,
+          "accepted": 1
+        }
+      ],
+      "accepted": 6
+    },
+    {
+      "sample": "zh-target",
+      "counts": {
+        "1": {
+          "64": {
+            "values": 165888,
+            "clipped": 0,
+            "changed_bf16": 15184
+          },
+          "1": {
+            "values": 36864,
+            "clipped": 1,
+            "changed_bf16": 4141
+          }
+        },
+        "7": {
+          "64": {
+            "values": 165888,
+            "clipped": 0,
+            "changed_bf16": 19766
+          },
+          "1": {
+            "values": 36864,
+            "clipped": 0,
+            "changed_bf16": 4065
+          }
+        },
+        "13": {
+          "64": {
+            "values": 165888,
+            "clipped": 0,
+            "changed_bf16": 16496
+          },
+          "1": {
+            "values": 36864,
+            "clipped": 0,
+            "changed_bf16": 4752
+          }
+        },
+        "19": {
+          "64": {
+            "values": 165888,
+            "clipped": 0,
+            "changed_bf16": 12375
+          },
+          "1": {
+            "values": 36864,
+            "clipped": 0,
+            "changed_bf16": 3007
+          }
+        },
+        "25": {
+          "64": {
+            "values": 165888,
+            "clipped": 0,
+            "changed_bf16": 11182
+          },
+          "1": {
+            "values": 36864,
+            "clipped": 0,
+            "changed_bf16": 2850
+          }
+        }
+      },
+      "changed_candidate_slots": 0,
+      "grid_rounds": [
+        {
+          "anchor_index": 0,
+          "candidates": [
+            8453,
+            151704,
+            100346,
+            107304
+          ],
+          "eligible": 4,
+          "accepted": 3
+        },
+        {
+          "anchor_index": 4,
+          "candidates": [
+            86402,
+            1773,
+            116856,
+            99882
+          ],
+          "eligible": 4,
+          "accepted": 1
+        },
+        {
+          "anchor_index": 6,
+          "candidates": [
+            116856,
+            99882,
+            119108,
+            3837
+          ],
+          "eligible": 4,
+          "accepted": 4
+        },
+        {
+          "anchor_index": 10,
+          "candidates": [
+            34204,
+            2677,
+            2677,
+            3837
+          ],
+          "eligible": 4,
+          "accepted": 0
+        },
+        {
+          "anchor_index": 11,
+          "candidates": [
+            2677,
+            23240,
+            104170,
+            11319
+          ],
+          "eligible": 4,
+          "accepted": 0
+        },
+        {
+          "anchor_index": 12,
+          "candidates": [
+            3837,
+            104170,
+            11319,
+            11319
+          ],
+          "eligible": 4,
+          "accepted": 1
+        },
+        {
+          "anchor_index": 14,
+          "candidates": [
+            99245,
+            11319,
+            11319,
+            11319
+          ],
+          "eligible": 4,
+          "accepted": 0
+        },
+        {
+          "anchor_index": 15,
+          "candidates": [
+            11319,
+            11319,
+            151645,
+            151645
+          ],
+          "eligible": 3,
+          "accepted": 0
+        },
+        {
+          "anchor_index": 16,
+          "candidates": [
+            11319,
+            151645,
+            151645,
+            151645
+          ],
+          "eligible": 2,
+          "accepted": 2
+        }
+      ],
+      "accepted": 11
+    }
+  ]
+}

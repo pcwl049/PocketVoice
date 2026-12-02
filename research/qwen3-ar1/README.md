@@ -907,6 +907,17 @@ DFlash 仍执行完整 16 槽双向 attention。只在草稿最终 norm 之后�
 
 复现整句计时用上述命令加 `--paired`，四行版本另加 `--narrow-head`，分别写入不同目录。复现投影用 `profile_dflash_head.py <草稿目录> <目标model.safetensors> --case <特征.safetensors> <对应的宽度回放.json>`，可重复传入 `--case`。同一[配对记录](dflash-bf16-ar4.json)内保留逐次毫秒数与逐窗投影回执。
 
+**HTP v73 的五层特征端口。** 在 1.7B/256 槽冻结图中，第 2、14、26 层（按一基计数）对应起始层 0、12、24 三个块各自的第二层残差和。用 QAIRT DLC reader 在 AR1、AR64 两个图上逐项核对：`/Add_9` 的输入来自 attention 残差和 MLP down-projection，它的输出 `/input_layernorm_2/Cast_output_0` 是下一层 RMSNorm 的输入。保留原配对 DLC、SoC 85、v73、共享权重、O=3 的配置，在原 `qnn-context-binary-generator` 命令增加：
+
+```text
+--set_output_tensors 'layer0_ar1:/input_layernorm_2/Cast_output_0;decoder_ar64:/input_layernorm_2/Cast_output_0'
+```
+
+三份共享 Context 已在 Debian 编译并回传。每个图的 12 个原输入和 9 个原输出按名核对类型、维度、布局和量化编码；新增的 `_input_layernorm_2_Cast_output_0` 为 U16，AR1 为 [1,1,2048]，AR64 为 [1,64,2048]。六个新口的 scale 和 offset 均逐值复现原 DLC 的内部张量编码。第 8、20 层复用已有块末 `hidden_out`。图包位于 `build/dflash-htp-ports/block-{0,12,24}/tapped.bin`，各自仍需在真机核对原端点数值、连续 KV 以及图调用耗时。
+
+另在 Debian 将上述五层的真实端口编码施加于三句 BF16 目标特征，再用公开 DFlash 权重按宽度 4 重放。prompt 索引 1 至末行取 AR64 网格，后续输入行取 AR1 网格。原生 runner 对位置 0 使用预置 KV，未生成那一行 hidden，此对照保留位置 0 的 BF16 特征。共 2,058,240 个标量经 U16 编码与 BF16 解码，4 项裁剪、186,359 项的 BF16 值发生变化。15 个窗口的 60 个候选全部保持一致，仍接受 27 个 token。此实验只隔离输出端口量化；实际 HTP 层运算误差和新增输出对图融合的影响尚未测得。复现用 `replay_dflash_feature_grids.py <BF16特征> <草稿目录> <目标model.safetensors> dflash-htp-ports.json <原宽度4回放.json>`。[图包身份、逐端口编码和逐句回执](dflash-htp-ports.json)
+
+
 
 
 
