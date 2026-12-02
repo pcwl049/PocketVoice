@@ -178,7 +178,15 @@ CPU 模型清单，以及原始日志中四次 Head、CPU 重试和恢复 AR1 �
 RPC 轮询设置。系统热档选择、强制 Nominal、采样失败、Turbo 投票
 拒绝及 RPC 配置失败分别记录。长测采集器会保留这条记录。
 宿主测试核对诊断字段，并检查原有 QNN 调用、轮询复位和释放顺序。
-这项源码改动等待下一次诊断构建，当前已签名的验收包未重打。
+已用独立产物 `build/graph-cancel-validation/h05-native-thermal-release-20261203/app-release.apk`
+增量构建并通过 APK v2 验签。与原验收包的对比中，非签名载荷仅
+`libstt_native.so` 有变化，测试证书相同。新包的标准短测、配对长测
+夹具和独立 CPU 回退均通过宿主预检。两份签名包各自保留，
+新包仍待真机验收。[构建与验签回执](evidence/h05-native-thermal-release.json)
+
+复现时在 `src/mobile` 使用 `gradlew.bat --offline --no-daemon --max-workers=1
+--init-script <隔离签名配置> -PsttUseQnn=true -PsttQwenProbes=false :app:assembleRelease`。
+隔离配置沿用原验收包的 Release 测试证书及 `com.stt.mobile.ar1validation` 包名。
 
 长测报告的 `native_htp_thermal` 汇总原生采样和分支原因。只有相邻
 两条成功请求分别记录低热档（0/1）接受 Turbo 和高热档（2–6）因

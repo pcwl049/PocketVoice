@@ -1,0 +1,39 @@
+{
+  "source": "5846e90dd2d05d4b09ba10a96320e549b6332eab",
+  "package": "com.stt.mobile.ar1validation",
+  "abi": "arm64-v8a",
+  "apk": {
+    "sha256": "db76c05e4b12125826f8755d1155cc287b0554103c1a0334d87e3b9779ba42af",
+    "bytes": 61892262,
+    "signature_v2_verified": true,
+    "signer_certificate_sha256": "72ad03af6fb3050f5daf077ed7b185860fa78da26883bdb0736bfe61f4f16634"
+  },
+  "comparison": {
+    "apk_sha256": "fbde0416d178291490ffd4d98692545b95d3adb53bb6df20ad12816125e660dd",
+    "same_certificate": true,
+    "changed_payload_entries": [
+      "lib/arm64-v8a/libstt_native.so"
+    ],
+    "previous_native_sha256": "c47eab6da0bcc64fda847382de5aec74f855a5156faee73bd9a951b7f670d33f",
+    "diagnostic_native_sha256": "95446e82fe196d66f14be978c9e2f81e64aacbb76118b1daef29fd4aa6a50d38"
+  },
+  "build": {
+    "ndk": "29.0.14206865",
+    "qairt": "2.52.1.261105",
+    "gradle": "8.6",
+    "arguments": [
+      "--offline",
+      "--no-daemon",
+      "--max-workers=1",
+      "-PsttUseQnn=true",
+      "-PsttQwenProbes=false",
+      ":app:assembleRelease"
+    ]
+  },
+  "offline_preflight": [
+    "standard_short",
+    "paired_soak_fixtures",
+    "separate_cpu_fallback"
+  ],
+  "device_tests_run": false
+}
