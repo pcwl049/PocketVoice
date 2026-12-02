@@ -7,6 +7,7 @@ param(
     [Parameter(Mandatory)][string]$ModelManifest,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [Parameter(Mandatory)][string]$CapacityFixture,
+    [string]$CpuFallbackModel,
     [string]$Aapt = 'aapt',
     [string]$Python = 'python',
     [switch]$PreflightOnly
@@ -52,6 +53,23 @@ $pvFrozenDigest = (Get-FileHash -LiteralPath $pvApk -Algorithm SHA256).Hash.ToLo
 if ($pvFrozenDigest -ne $ExpectedSha256) { throw 'APK does not match the frozen signed Release' }
 $pvCaseArgs = @('--switch-to', 'ar1-17', '--visible', '--cancel', '--wire-cancel', '--device', $Device,
                 '--capacity-fixture', (Resolve-Path -LiteralPath $CapacityFixture).Path)
+$pvCpuFiles = @('conv_frontend.onnx', 'encoder.int8.onnx', 'decoder.int8.onnx',
+                'tokenizer/vocab.json', 'tokenizer/merges.txt', 'tokenizer/tokenizer_config.json')
+$pvVariants = @('06', '17')
+$pvMode = 'standard'
+if ($CpuFallbackModel) {
+    $CpuFallbackModel = (Resolve-Path -LiteralPath $CpuFallbackModel).Path
+    $pvCpuReference = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../research/qwen3-ar1/cpu-fallback-reference.json') `
+                                  -Raw | ConvertFrom-Json -AsHashtable).model_sha256
+    foreach ($file in $pvCpuFiles) {
+        if (!(Test-Path -LiteralPath (Join-Path $CpuFallbackModel $file) -PathType Leaf) -or
+            $pvCpuReference[$file] -cnotmatch '^[a-f0-9]{64}$') { throw "Missing CPU fallback asset or digest: $file" }
+    }
+    $pvCaseArgs = @('--switch-to', 'ar1-17', '--visible', '--cpu-fallback', '--device', $Device,
+                    '--capacity-fixture', (Resolve-Path -LiteralPath $CapacityFixture).Path)
+    $pvVariants = @('17')
+    $pvMode = 'capacity-cpu-fallback'
+}
 $pvProbe = Join-Path $PSScriptRoot 'verify_ar1_release_short.py'
 & $Python -X utf8 -u $pvProbe @pvCaseArgs | Out-Null
 if ($LASTEXITCODE) { throw 'Short-test fixture preflight failed' }
@@ -72,6 +90,8 @@ New-Item -ItemType Directory -Path $pvOut | Out-Null
 $pvAnchor = (& adb @pvDevice shell "date '+%m-%d %H:%M:%S'").Trim() + '.000'
 $pvInstalled = $false
 $pvStaged = $false
+$pvTestError = $null
+$pvCleanupErrors = [System.Collections.Generic.List[string]]::new()
 try {
     & adb @pvDevice shell "mkdir '$pvRemote'"
     if ($LASTEXITCODE) { throw 'Failed to create staging directory' }
@@ -87,11 +107,11 @@ try {
     $pvInstalledPath = $Matches[1]
     $pvDeviceDigest = (& adb @pvDevice shell "su -c 'sha256sum $pvInstalledPath'") -split '\s+' | Select-Object -First 1
     if ($LASTEXITCODE -or $pvDigest -ne $pvDeviceDigest) { throw 'Installed APK fingerprint mismatch' }
-    [ordered]@{ host_apk = $pvApk; device_apk = $pvInstalledPath; sha256 = $pvDigest; device = $pvDevice[1]; bundle_inventory_version = 1; short_receipt_version = 2 } |
+    [ordered]@{ host_apk = $pvApk; device_apk = $pvInstalledPath; sha256 = $pvDigest; device = $pvDevice[1]; mode = $pvMode; bundle_inventory_version = 1; short_receipt_version = 2 } |
         ConvertTo-Json | Set-Content -LiteralPath "$pvOut/artifact.json" -Encoding utf8
     Write-Output "$pvOut"
     & adb @pvDevice shell "pm grant $pvPackage android.permission.POST_NOTIFICATIONS"
-    foreach ($pvVariant in '06','17') {
+    foreach ($pvVariant in $pvVariants) {
         $pvBundle = "/data/user/0/$pvPackage/files/ar1-$pvVariant"
         & adb @pvDevice shell "su -c 'sh $pvRemote/stage.sh $pvVariant'"
         if ($LASTEXITCODE) { throw "Staging failed for $pvVariant" }
@@ -101,6 +121,28 @@ try {
         Assert-StagedModel $pvInventory $pvBundle $pvModels[$pvVariant] $pvVariant
         & adb @pvDevice shell "su -c 'touch $pvBundle/ar1-trace.txt && restorecon $pvBundle/ar1-trace.txt'"
         if ($LASTEXITCODE) { throw "Trace setup failed for $pvVariant" }
+    }
+    if ($CpuFallbackModel) {
+        $cpuStage = "$pvRemote/cpu"
+        & adb @pvDevice shell "mkdir -p '$cpuStage/tokenizer'"
+        if ($LASTEXITCODE) { throw 'Failed to create isolated CPU model staging directory' }
+        foreach ($file in $pvCpuFiles) {
+            & adb @pvDevice push (Join-Path $CpuFallbackModel $file) "$cpuStage/$file" | Out-Host
+            if ($LASTEXITCODE) { throw "Failed to stage CPU fallback asset: $file" }
+        }
+        $app = "/data/user/0/$pvPackage"
+        $cpu = "$app/files/qwen3-asr-0.6b"
+        $move = 'test ! -e {0} && mv {1} {0} && chown -R $(stat -c %u:%g {2}) {0} && restorecon -RF {0}' -f $cpu, $cpuStage, $app
+        & adb @pvDevice shell "su -c '$move'"
+        if ($LASTEXITCODE) { throw 'Failed to install the CPU model in the isolated app' }
+        $cpuInventory = & adb @pvDevice shell "su -c 'find $cpu -type f | sort | xargs sha256sum'"
+        if ($LASTEXITCODE -or $cpuInventory.Count -ne $pvCpuFiles.Count) { throw 'Incomplete private CPU model inventory' }
+        foreach ($file in $pvCpuFiles) {
+            if ($cpuInventory -cnotcontains "$($pvCpuReference[$file])  $cpu/$file") {
+                throw "Private CPU fallback asset differs from the reference: $file"
+            }
+        }
+        $cpuInventory | Set-Content -LiteralPath "$pvOut/cpu-model-sha256.txt" -Encoding utf8
     }
     $pvKeyguard = (& adb @pvDevice shell "dumpsys window policy | grep 'showing='") -join [Environment]::NewLine
     if ($pvKeyguard -notmatch 'showing=false' -or $pvKeyguard -match 'showing=true') { throw 'Phone locked during staging' }
@@ -115,21 +157,44 @@ try {
     & $Python -X utf8 -u $pvProbe --run @pvCaseArgs |
         Tee-Object "$pvOut/receipts.json"
     if ($LASTEXITCODE) { throw 'One or more APK lifecycle checks failed' }
+} catch {
+    $pvTestError = $_
 } finally {
-    $pvUninstallFailed = $false
     if ($pvInstalled) {
-        $pvProc = (& adb @pvDevice shell "pidof $pvPackage") -join ''
-        if ($pvProc -match '^\d+$') {
-            & adb @pvDevice shell "logcat -d -T '$pvAnchor' --pid=$pvProc" |
-                Set-Content "$pvOut/app.log" -Encoding utf8
-        }
-        & adb @pvDevice shell "am force-stop $pvPackage"
-        & adb @pvDevice uninstall $pvPackage
-        $pvUninstallFailed = $LASTEXITCODE -ne 0
+        try {
+            $pvProc = (& adb @pvDevice shell "pidof $pvPackage") -join ''
+            if ($pvProc -match '^\d+$') {
+                & adb @pvDevice shell "logcat -d -v threadtime -T '$pvAnchor' --pid=$pvProc" |
+                    Set-Content -LiteralPath "$pvOut/app.log" -Encoding utf8
+                if ($LASTEXITCODE) { throw 'Could not collect the isolated app log' }
+            }
+        } catch { $pvCleanupErrors.Add($_.Exception.Message) }
+        try {
+            & adb @pvDevice shell "am force-stop $pvPackage"
+            if ($LASTEXITCODE) { throw 'Test APK force-stop failed' }
+        } catch { $pvCleanupErrors.Add($_.Exception.Message) }
+        try {
+            & adb @pvDevice uninstall $pvPackage
+            if ($LASTEXITCODE) { throw 'Test APK uninstall failed' }
+        } catch { $pvCleanupErrors.Add($_.Exception.Message) }
     }
     if ($pvStaged) {
-        & adb @pvDevice shell "rm -f '$pvRemote/stage.sh' && rmdir '$pvRemote'"
-        if ($LASTEXITCODE) { throw 'Test staging cleanup failed' }
+        if ($CpuFallbackModel) {
+            $cpuStage = "$pvRemote/cpu"
+            $cpuFiles = ($pvCpuFiles | ForEach-Object { "'$cpuStage/$_'" }) -join ' '
+            try {
+                & adb @pvDevice shell "if [ -d '$cpuStage' ]; then rm -f $cpuFiles && if [ -d '$cpuStage/tokenizer' ]; then rmdir '$cpuStage/tokenizer'; fi && rmdir '$cpuStage'; fi"
+                if ($LASTEXITCODE) { throw 'CPU model staging cleanup failed' }
+            } catch { $pvCleanupErrors.Add($_.Exception.Message) }
+        }
+        try {
+            & adb @pvDevice shell "rm -f '$pvRemote/stage.sh' && rmdir '$pvRemote'"
+            if ($LASTEXITCODE) { throw 'Test staging cleanup failed' }
+        } catch { $pvCleanupErrors.Add($_.Exception.Message) }
     }
-    if ($pvUninstallFailed) { throw 'Test APK uninstall failed' }
 }
+if ($pvTestError) {
+    if ($pvCleanupErrors.Count) { Write-Warning ($pvCleanupErrors -join ', ') }
+    throw $pvTestError
+}
+if ($pvCleanupErrors.Count) { throw ($pvCleanupErrors -join ', ') }

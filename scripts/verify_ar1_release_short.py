@@ -130,6 +130,48 @@ def text(sock, segment):
     return {"segment": received, "text_bytes": length, "text": body[4:4 + length].decode()}
 
 
+def has_fallback_route(log, process, segment, samples, fallback):
+    pattern = re.compile(r"^\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} +(\d+) +(\d+) [A-Z] ([^:]+): (.*)$")
+    lines = [match.groups() for line in log.splitlines() if (match := pattern.fullmatch(line))
+             and match[1] == process]
+    expected = re.compile(rf"Audio cb: .*?, {samples} samples, segment={segment}$")
+    starts = [i for i, (_, _, tag, message) in enumerate(lines)
+              if tag == "STT_Native" and expected.fullmatch(message)]
+    if len(starts) != 1:
+        return False
+    index = starts[0]
+    worker = lines[index][1]
+    entries = []
+    for _, tid, tag, message in lines[index+1:]:
+        if tag == "STT_Native" and message.startswith("Audio cb:"):
+            break
+        if tid == worker:
+            entries.append(f"{tag}: {message}")
+    request = "\n".join(entries)
+    if (sum(line.startswith("STT_Native: Recognize OK in ") for line in entries) != 1
+            or any(marker in request for marker in ("Recognize failed in ", "AR1 request cancelled",
+                                                     "AR1 active QNN graph aborted", "failed in execution with err 6031"))):
+        return False
+    ar1 = "Qwen3Ar1: AR1 trace: "
+    first = ar1 + "first head complete"
+    decode = ar1 + "decode head complete"
+    ar1_events = [line for line in entries if line in (first, decode) or line.startswith("Qwen3Ar1: Decode")]
+    cpu = "STT_Engine: Selected backend: qwen3_asr_cpu"
+    retry = "STT_Engine: Qwen3 AR1 utterance retried on CPU"
+    common = re.escape(ar1 + "request start") + r".*?" + re.escape(first)
+    if not fallback:
+        return (ar1_events[:1] == [first] and all(line in (first, decode) for line in ar1_events)
+                and not any(marker in request for marker in (cpu, retry, "STT_GATE_D1: decode_start"))
+                and re.search(common + r".*?STT_Native: Recognize OK in ", request, re.DOTALL) is not None)
+    exhausted = "Qwen3Ar1: Decode: AR1 token budget exhausted before EOS"
+    ordered = (common + (r".*?" + re.escape(decode)) * 3 + r".*?" + re.escape(exhausted)
+               + r".*?" + re.escape(cpu) + r".*?STT_GATE_D1: init_done\b.*?" + re.escape(retry)
+               + rf".*?STT_GATE_D1: audio_duration_ms=\d+ audio_samples={samples}\b"
+               + r".*?STT_GATE_D1: decode_done\b.*?STT_Native: Recognize OK in ")
+    return (ar1_events == [first, decode, decode, decode, exhausted]
+            and re.search(ordered, request, re.DOTALL) is not None)
+
+
 class Probe:
     port = None
     process = None
@@ -139,7 +181,7 @@ class Probe:
         self.receipts = []
 
     def log(self):
-        return adb("shell", f"logcat -d --pid={self.process} -T " + shlex.quote(self.anchor))
+        return adb("shell", f"logcat -d -v threadtime --pid={self.process} -T " + shlex.quote(self.anchor))
 
     def after(self, baseline):
         def read():
@@ -193,6 +235,23 @@ class Probe:
         with self.connect() as sock:
             send(sock, pcm, segment)
             self.receipts.append({"case": case, **text(sock, segment)})
+
+    def capacity_fallback(self, pcm, capacity_pcm):
+        responses = []
+        with self.connect() as sock:
+            for segment, samples, fallback in ((401, pcm, False), (411, capacity_pcm, True), (412, pcm, False)):
+                baseline = self.log()
+                send(sock, samples, segment)
+                response = text(sock, segment)
+                wait(self.after(baseline), lambda log: has_fallback_route(log, self.process, segment, len(samples) // 4, fallback),
+                     f"Segment {segment} did not log the expected recognition route")
+                responses.append(response)
+        before, retried, after = responses
+        if pid() != self.process or before["text"] != after["text"]:
+            raise RuntimeError("The next 1.7B AR1 request did not match the original process and response")
+        self.receipts.append(dict(case="context-capacity-cpu-fallback", completed_heads=4,
+                                  fixture_sha256=CAPACITY_SHA256, same_connection=True, pid=self.process,
+                                  baseline=before, cpu=retried, recovery=after))
 
     def reject(self, pcm, segment, good_pcm, case, expected, completed_heads=None):
         n = len(pcm) // 4
@@ -312,7 +371,8 @@ class Probe:
                               "text_emitted": False, "same_connection_recovery": recovery})
         return True
 
-    def run(self, initial, second, pcm, visible, cancel, injected_rpc, wire_cancel, capacity_pcm=None):
+    def run(self, initial, second, pcm, visible, cancel, injected_rpc, wire_cancel, capacity_pcm=None,
+            cpu_fallback=False):
         if adb("shell", "getprop ro.product.device; getprop ro.soc.model").split() != ["onyx", "SM8735"]:
             raise RuntimeError("Unexpected device identity")
         if not adb("shell", "pm path " + PACKAGE).startswith("package:"):
@@ -324,7 +384,7 @@ class Probe:
             window = adb("shell", "dumpsys window | grep mHoldScreenWindow")
             if not existing_pid.isdecimal() or PACKAGE not in window:
                 raise RuntimeError("Prelaunched validation Activity does not hold the screen")
-        for path in (initial, second):
+        for path in (initial, second) if not cpu_fallback else (second,):
             if root("test -r " + shlex.quote(path + "/qwen3_ar1.txt") + " && echo ready || true") != "ready":
                 raise RuntimeError("Missing staged AR1 bundle: " + path)
         self.anchor = adb("shell", "date '+%m-%d %H:%M:%S'") + ".000"
@@ -333,11 +393,15 @@ class Probe:
                 adb("shell", "pm grant " + PACKAGE + " android.permission.POST_NOTIFICATIONS")
                 adb("shell", f"am start -W -n {PACKAGE}/com.stt.mobile.MainActivity "
                     "--ez keepScreenOnForValidation true")
-            self.start(initial)
+            self.start(second if cpu_fallback else initial)
             allocated = adb("forward", "tcp:0", "tcp:27000")
             if not allocated.isascii() or not allocated.isdecimal() or not 0 < int(allocated) < 65536:
                 raise RuntimeError("ADB forward did not return a valid port")
             self.port = int(allocated)
+            if cpu_fallback:
+                self.capacity_fallback(pcm, capacity_pcm)
+                self.stop()
+                return
             self.good(pcm, 101, "baseline")
             self.reject(b"", 201, pcm, "empty-final", ["Too short, skipping"])
             # 25 s is beyond both validated AR1 limits (8 s / 24 s), under the wire cap.
@@ -391,6 +455,7 @@ def main():
     p.add_argument("--switch-to", help="Distinct staged AR1 bundle basename, required with --run")
     p.add_argument("--fixture", type=Path, default=FIXTURE)
     p.add_argument("--capacity-fixture", type=Path, help="Frozen 8.4 s PCM fixture that uses 124 slots on ar1-17")
+    p.add_argument("--cpu-fallback", action="store_true", help="Run only the CPU retry with a staged CPU model")
     p.add_argument("--visible", action="store_true", help="keep the isolated Activity visible during testing")
     p.add_argument("--cancel", action="store_true", help="test STOP during active AR1 inference")
     p.add_argument("--wire-cancel", action="store_true", help="test wire CANCEL during active AR1 inference")
@@ -403,6 +468,8 @@ def main():
         p.error("--switch-to must name a different staged bundle")
     if a.capacity_fixture and a.switch_to != "ar1-17":
         p.error("--capacity-fixture requires the staged ar1-17 model")
+    if a.cpu_fallback and (not a.capacity_fixture or a.injected_rpc or a.cancel or a.wire_cancel):
+        p.error("--cpu-fallback requires --capacity-fixture and runs separately from cancellation and fault tests")
     initial, second = BASE + a.initial, BASE + a.switch_to if a.switch_to else None
     if not a.run:
         cases = ["baseline", "empty + recovery", "25 s long + recovery"]
@@ -416,8 +483,11 @@ def main():
             capacity_fixture(a.capacity_fixture)
             cases.append("1.7B four-token capacity limit + same connection recovery")
         cases.append("final STOP")
+        if a.cpu_fallback:
+            cases = ["1.7B AR1 baseline, four-token capacity CPU retry, AR1 recovery on one socket", "STOP receipts"]
         print(json.dumps({"dry_run": True, "device": a.device, "package": PACKAGE,
-                          "initial": initial, "switch_to": second, "fixture": str(a.fixture),
+                          "initial": second if a.cpu_fallback else initial,
+                          "switch_to": None if a.cpu_fallback else second, "fixture": str(a.fixture),
                           "cases": cases}, indent=2))
         return 0
     os.environ["ANDROID_SERIAL"] = a.device
@@ -425,7 +495,7 @@ def main():
     try:
         capacity_pcm = capacity_fixture(a.capacity_fixture) if a.capacity_fixture else None
         probe.run(initial, second, fixture(a.fixture), a.visible, a.cancel, a.injected_rpc, a.wire_cancel,
-                  capacity_pcm)
+                  capacity_pcm, a.cpu_fallback)
     except (RuntimeError, OSError, ValueError, EOFError, wave.Error, subprocess.SubprocessError) as exc:
         print(json.dumps({"pass": False, "error": str(exc), "receipts": probe.receipts}, indent=2))
         return 1
