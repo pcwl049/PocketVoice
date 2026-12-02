@@ -462,6 +462,17 @@ AgentIO 请求 `f20e1d24-1a6a-4ed3-936c-4ab8d3d4b3de` 独立复核了完整计�
 
 QAIRT 2.52.1 随包文档 `QNN/general/htp/htp_backend.html#dsp-heap-profiling` 明确将该选项的采样点限定为首个 Context 创建前、最后一个 Context 释放后，口径为 DSP 总堆。两份原始日志的事件单位均为 `QNN_PROFILE_EVENTUNIT_BYTES`（2），各自的 24 个 token 与独立 AR1 基线完全匹配。两时点读数和释放计数已纳入 [results.json](results.json) 的 `dsp-heap-profile`；推理期间的峰值记为 `null`。重复开启同一选项无法补出这个采样点。
 
+**冻结图包的静态内存字段。** 用 QAIRT 2.52.1 的 Android `qnn-context-binary-utility --context_binary=<图.bin> --json_file=<图.json>` 解析手机已暂存的两套 128 槽图包。每套 10 个 Context、17 张图，包括 CNN、音频 Window、Head 和七组 AR1/AR64 Decoder。20 个源 Context 的 SHA-256 均匹配冻结清单。下表按各规格的七个 Decoder 图分别合计序列化记录的字节数。
+
+| 模型 / 图规格 | I/O 张量 | OpData 及元数据 | 常量 |
+| --- | ---: | ---: | ---: |
+| 0.6B AR1 | 15,425,536 | 4,905,984 | 6,588,672 |
+| 0.6B AR64 | 24,256,512 | 5,677,056 | 6,261,504 |
+| 1.7B AR1 | 15,425,536 | 7,112,448 | 10,488,064 |
+| 1.7B AR64 | 26,091,520 | 7,963,904 | 10,061,824 |
+
+七组 Decoder 的 `ddrTensorSize` 和 `spillFillBufferSize` 字段均为零。各 Context 的两张图报告相同的 `sharedWeightsSize`，逐图记录，未重复累加。字段含义来自 `QnnHtpSystemContext.h` 的 GraphBlob V1/V2 定义。这些数字表示图包里的静态大小，运行时堆峰值、张量实际同时驻留和 DDR 流量仍需独立观测。原始 JSON 和源文件摘要位于 `build/m0-graph-metadata-20261203/phone-metadata.tar.gz`，可用 `python audit_m0_graph_memory.py baseline-manifest.json <原始归档.tar.gz>` 复算。[34 张图的字段及来源](m0-graph-memory.json)
+
 复核 QAIRT 2.52.1 的 `include/QNN/HTP/QnnHtpProfile.h`。公开事件 2009–2016 属于 `QnnGraph_finalize` 的编译估算，包含输入和中间填充、溢出及输出等字节项。它们适用于编译方案比较。FastRPC 的文件映射大小与编译估算均未计入逐请求实测 DDR 流量，实机归因值仍缺测。
 
 在 onyx 追加只读进程资源采样。两款冻结 runner 各复跑同一段 0.64 秒音频两次，4/4 完整 token 和终止原因一致。用 `/proc/<pid>/fdinfo` 的 inode 去重，0.6B 的 5 个样本与 1.7B 的 7 个样本分别观察到最高 1,319,948,288 B 和 2,710,360,064 B 的打开 DMA-BUF，均为 408 个不同 inode。该计数覆盖图包和运行时打开的共享缓冲，私有 DSP 堆和物理留驻量仍缺测。FastRPC 文件名虽带请求进程 PID，文件内部却始终报另一 PID，因此未采用其中的 map 字节。复现入口为 `$EXPERIMENT_SCRIPTS/pocketvoice-fastrpc-resource-run.py`，采样与原始日志在 `followup-20261201-123202/fastrpc-maps-20261201-200704/`。

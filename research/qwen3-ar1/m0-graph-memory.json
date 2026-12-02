@@ -1,0 +1,432 @@
+{
+  "06": {
+    "shared-0.bin": {
+      "source_sha256": "c7667fb0d254defde460b37060256776375637a928e0969d490638acd3dc14ab",
+      "build_id": "v2.52.1.261105124957",
+      "graphs": {
+        "layer0_ar1": {
+          "ioTensorSize": 2203648,
+          "opDataSize": 691456,
+          "constSize": 865024,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 62992384,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        },
+        "decoder_ar64": {
+          "ioTensorSize": 3465216,
+          "opDataSize": 814080,
+          "constSize": 849152,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 62992384,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        }
+      }
+    },
+    "shared-1.bin": {
+      "source_sha256": "e6d2419e0d23c61cab7f804a66436ddd142545f69ebb738b69740b8c15cc950b",
+      "build_id": "v2.52.1.261105124957",
+      "graphs": {
+        "layer0_ar1": {
+          "ioTensorSize": 2203648,
+          "opDataSize": 695808,
+          "constSize": 940032,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 62922752,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        },
+        "decoder_ar64": {
+          "ioTensorSize": 3465216,
+          "opDataSize": 825600,
+          "constSize": 922880,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 62922752,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        }
+      }
+    },
+    "shared-2.bin": {
+      "source_sha256": "3dd577f5aa0fa0f3a0a24c8ac0fb243255cb04ae56823119fe2af4563c9b9ea3",
+      "build_id": "v2.52.1.261105124957",
+      "graphs": {
+        "layer0_ar1": {
+          "ioTensorSize": 2203648,
+          "opDataSize": 704512,
+          "constSize": 957184,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 62922752,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        },
+        "decoder_ar64": {
+          "ioTensorSize": 3465216,
+          "opDataSize": 807168,
+          "constSize": 904448,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 62922752,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        }
+      }
+    },
+    "shared-3.bin": {
+      "source_sha256": "255007ee192df6b609ec5afedec2bf6f8c627b2e28811226e3524ed19f82ec3d",
+      "build_id": "v2.52.1.261105124957",
+      "graphs": {
+        "layer0_ar1": {
+          "ioTensorSize": 2203648,
+          "opDataSize": 706304,
+          "constSize": 956160,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 62922752,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        },
+        "decoder_ar64": {
+          "ioTensorSize": 3465216,
+          "opDataSize": 814336,
+          "constSize": 903680,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 62922752,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        }
+      }
+    },
+    "shared-4.bin": {
+      "source_sha256": "776929e405d1cbb3d146676d09b1ceb4a52f90050f4f0f2fbef39d3646933a0d",
+      "build_id": "v2.52.1.261105124957",
+      "graphs": {
+        "layer0_ar1": {
+          "ioTensorSize": 2203648,
+          "opDataSize": 700416,
+          "constSize": 955904,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 62922752,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        },
+        "decoder_ar64": {
+          "ioTensorSize": 3465216,
+          "opDataSize": 814080,
+          "constSize": 903168,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 62922752,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        }
+      }
+    },
+    "shared-5.bin": {
+      "source_sha256": "f4aa604afa4598c630e84abddb9482dba451e632ca512bccad41a1d8772a2c60",
+      "build_id": "v2.52.1.261105124957",
+      "graphs": {
+        "layer0_ar1": {
+          "ioTensorSize": 2203648,
+          "opDataSize": 701440,
+          "constSize": 957696,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 62922752,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        },
+        "decoder_ar64": {
+          "ioTensorSize": 3465216,
+          "opDataSize": 804352,
+          "constSize": 889600,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 62922752,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        }
+      }
+    },
+    "shared-6.bin": {
+      "source_sha256": "77b33ab5ff730be928e6ed195ca7ab738332a48a3a5c7078ad29127ca4f4616e",
+      "build_id": "v2.52.1.261105124957",
+      "graphs": {
+        "layer0_ar1": {
+          "ioTensorSize": 2203648,
+          "opDataSize": 706048,
+          "constSize": 956672,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 62922752,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        },
+        "decoder_ar64": {
+          "ioTensorSize": 3465216,
+          "opDataSize": 797440,
+          "constSize": 888576,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 62922752,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        }
+      }
+    },
+    "audio_cnn.bin": {
+      "source_sha256": "3dd290ed7956b94800f45e09f2631ef1aa38077af1cf25e3586be752d186f77b",
+      "build_id": "v2.52.1.261105124957",
+      "graphs": {
+        "layer0_ar1": {
+          "ioTensorSize": 57344,
+          "opDataSize": 131840,
+          "constSize": 22138880,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 0,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        }
+      }
+    },
+    "audio_window.bin": {
+      "source_sha256": "81241a8d5bb59a9d48da2dc1839f6bedf5047a28ca0f1ce558195ed333092d7c",
+      "build_id": "v2.52.1.261105124957",
+      "graphs": {
+        "layer0_ar1": {
+          "ioTensorSize": 409600,
+          "opDataSize": 1958656,
+          "constSize": 352944128,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 0,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        }
+      }
+    },
+    "head.bin": {
+      "source_sha256": "b4b539ed3047591ec9687ed4d118b2e6dbf38d8742a127715d8c1138b408a38d",
+      "build_id": "v2.52.1.261105124957",
+      "graphs": {
+        "layer0_ar1": {
+          "ioTensorSize": 24576,
+          "opDataSize": 348416,
+          "constSize": 158031872,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 0,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        }
+      }
+    }
+  },
+  "17": {
+    "shared-0.bin": {
+      "source_sha256": "306f637638ec229479a498b0b487a0e0f5a17e930d471daacdc736ec685ec57b",
+      "build_id": "v2.52.1.261105124957",
+      "graphs": {
+        "layer0_ar1": {
+          "ioTensorSize": 2203648,
+          "opDataSize": 1010176,
+          "constSize": 1420800,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 201408512,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        },
+        "decoder_ar64": {
+          "ioTensorSize": 3727360,
+          "opDataSize": 1146368,
+          "constSize": 1385984,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 201408512,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        }
+      }
+    },
+    "shared-1.bin": {
+      "source_sha256": "76bf81bc0aedc74858078c806c2240e114c60b7d265b6c952837ef8d40271efd",
+      "build_id": "v2.52.1.261105124957",
+      "graphs": {
+        "layer0_ar1": {
+          "ioTensorSize": 2203648,
+          "opDataSize": 1020416,
+          "constSize": 1504000,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 201342976,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        },
+        "decoder_ar64": {
+          "ioTensorSize": 3727360,
+          "opDataSize": 1139712,
+          "constSize": 1454336,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 201342976,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        }
+      }
+    },
+    "shared-2.bin": {
+      "source_sha256": "89f357bffaede41ff2e3e96c89ab1e51f0df1c5eaf85ad0839b0b360cb3294fa",
+      "build_id": "v2.52.1.261105124957",
+      "graphs": {
+        "layer0_ar1": {
+          "ioTensorSize": 2203648,
+          "opDataSize": 1017600,
+          "constSize": 1512960,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 201334784,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        },
+        "decoder_ar64": {
+          "ioTensorSize": 3727360,
+          "opDataSize": 1128704,
+          "constSize": 1443584,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 201334784,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        }
+      }
+    },
+    "shared-3.bin": {
+      "source_sha256": "931b4b6b7d65c388ffc68aacdba43db38269186a9d01128d535d175b0743ae63",
+      "build_id": "v2.52.1.261105124957",
+      "graphs": {
+        "layer0_ar1": {
+          "ioTensorSize": 2203648,
+          "opDataSize": 1019136,
+          "constSize": 1509888,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 201334784,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        },
+        "decoder_ar64": {
+          "ioTensorSize": 3727360,
+          "opDataSize": 1129984,
+          "constSize": 1427200,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 201334784,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        }
+      }
+    },
+    "shared-4.bin": {
+      "source_sha256": "ff4e911abd45d6b18afa8268ff239850e0a6145558d5ee3316abe633c80458bd",
+      "build_id": "v2.52.1.261105124957",
+      "graphs": {
+        "layer0_ar1": {
+          "ioTensorSize": 2203648,
+          "opDataSize": 1014272,
+          "constSize": 1512960,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 201334784,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        },
+        "decoder_ar64": {
+          "ioTensorSize": 3727360,
+          "opDataSize": 1142272,
+          "constSize": 1460480,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 201334784,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        }
+      }
+    },
+    "shared-5.bin": {
+      "source_sha256": "4b67b2b453d2ffaf9cff1b695c910dab1484f1114e8f7dcfe512a4fe6c6e344c",
+      "build_id": "v2.52.1.261105124957",
+      "graphs": {
+        "layer0_ar1": {
+          "ioTensorSize": 2203648,
+          "opDataSize": 1017600,
+          "constSize": 1514240,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 201334784,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        },
+        "decoder_ar64": {
+          "ioTensorSize": 3727360,
+          "opDataSize": 1136384,
+          "constSize": 1446144,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 201334784,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        }
+      }
+    },
+    "shared-6.bin": {
+      "source_sha256": "7e3d5d5dbdb6c551728f7afd3f1e24341eb07218c1f9497d33a600c3bd1db040",
+      "build_id": "v2.52.1.261105124957",
+      "graphs": {
+        "layer0_ar1": {
+          "ioTensorSize": 2203648,
+          "opDataSize": 1013248,
+          "constSize": 1513216,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 201334784,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        },
+        "decoder_ar64": {
+          "ioTensorSize": 3727360,
+          "opDataSize": 1140480,
+          "constSize": 1444096,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 201334784,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        }
+      }
+    },
+    "audio_cnn.bin": {
+      "source_sha256": "53fff7f4e45a2582eca75db9056e9ae93b3219f72ba0db0d56e38419a63ff319",
+      "build_id": "v2.52.1.261105124957",
+      "graphs": {
+        "layer0_ar1": {
+          "ioTensorSize": 65536,
+          "opDataSize": 133376,
+          "constSize": 24113152,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 0,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        }
+      }
+    },
+    "audio_window.bin": {
+      "source_sha256": "4d9b4c1203cdea6ab06b963f0b1dca1c8ce069f689ec4c7943ac24a2486df17f",
+      "build_id": "v2.52.1.261105124957",
+      "graphs": {
+        "layer0_ar1": {
+          "ioTensorSize": 647168,
+          "opDataSize": 2833920,
+          "constSize": 614350848,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 0,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        }
+      }
+    },
+    "head.bin": {
+      "source_sha256": "cb5cd0877d730489aac6cf295b9d2037e55d88ab0711428adb84bb598477288b",
+      "build_id": "v2.52.1.261105124957",
+      "graphs": {
+        "layer0_ar1": {
+          "ioTensorSize": 24576,
+          "opDataSize": 349696,
+          "constSize": 313618432,
+          "ddrTensorSize": 0,
+          "sharedWeightsSize": 0,
+          "spillFillBufferSize": 0,
+          "vtcmSize": 4
+        }
+      }
+    }
+  }
+}
