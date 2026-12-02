@@ -51,7 +51,7 @@ def require_resource_endpoints(timeline, first_request, final_response, stop):
     raise ValueError("Missing process resource readings bracketing the complete request tape")
 
 
-def measure(run, short, cpu_hz, require_resources=False):
+def measure(run, short, cpu_hz, require_current_evidence=False):
     summary = read_json(run / "summary.json")
     artifact = read_json(run / "artifact.json")
     short_artifact = read_json(short / "artifact.json")
@@ -122,9 +122,12 @@ def measure(run, short, cpu_hz, require_resources=False):
             p95_ms=statistics.quantiles(marks, n=100, method="inclusive")[94] if len(marks)>1 else None)
 
     samples = []
-    if require_resources:
+    if require_current_evidence or "cleanup_verified" in summary:
+        if summary.get("cleanup_verified") is not True:
+            raise ValueError("Missing verified device cleanup after the soak")
         require_resource_endpoints(summary.get("resource_samples", []), rows[0]["request_at_s"],
                                    rows[-1]["elapsed_s"], summary["stop_request_at_s"])
+        report["cleanup_verified"] = True
     if "resource_samples" in summary:
         timeline = summary["resource_samples"]
         for entry in timeline:
@@ -166,12 +169,12 @@ def main():
     parser.add_argument("run", type=Path)
     parser.add_argument("short", type=Path)
     parser.add_argument("--cpu-hz", type=int, help="Clock ticks/second for archives without a measured rate")
-    parser.add_argument("--require-resources", action="store_true",
-                        help="Require process readings before the first and after the final request")
+    parser.add_argument("--require-current-evidence", action="store_true",
+                        help="Require verified cleanup and process readings bracketing the request tape")
     args = parser.parse_args()
     if args.cpu_hz is not None and args.cpu_hz < 1:
         parser.error("CPU clock ticks must be positive")
-    print(json.dumps(measure(args.run, args.short, args.cpu_hz, args.require_resources), indent=2))
+    print(json.dumps(measure(args.run, args.short, args.cpu_hz, args.require_current_evidence), indent=2))
 
 
 if __name__ == "__main__":

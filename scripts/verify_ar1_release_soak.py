@@ -190,7 +190,7 @@ def run(args, artifact, inventory, packet, expected, segment):
     pid = started = forward = None
     stop_requested = None
     installed = stage_created = start_attempted = False
-    summary = dict(requests=0, graceful_stop=False)
+    summary = dict(requests=0, graceful_stop=False, cleanup_verified=False)
 
     def sample_resources(phase):
         entries = summary["resource_samples"]
@@ -224,6 +224,12 @@ def run(args, artifact, inventory, packet, expected, segment):
     def service_running():
         services = shell(f"dumpsys activity services {PACKAGE}")
         return any("ServiceRecord{" in line and SERVICE in line for line in services.splitlines())
+
+    def verify_isolated_state():
+        verify_cleanup(shell, listening, command, adb, args.device, forward)
+        if shell(f"if [ -e {stage} ]; then echo present; fi"):
+            raise RuntimeError("Validation staging directory remains")
+        summary["cleanup_verified"] = True
 
     def stop_service(timeout, receipt, require_stop_logs=True):
         nonlocal stop_requested
@@ -364,7 +370,7 @@ def run(args, artifact, inventory, packet, expected, segment):
             cleanup.append(("uninstall", lambda: command(*adb, "uninstall", PACKAGE)))
         if stage_created:
             cleanup.append(("stage", lambda: shell(f"rm -f {stage}/stage.sh && rmdir {stage}")))
-        cleanup.append(("isolated_state", lambda: verify_cleanup(shell, listening, command, adb, args.device, forward)))
+        cleanup.append(("isolated_state", verify_isolated_state))
         for name, action in cleanup:
             try:
                 action()
