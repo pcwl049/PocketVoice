@@ -17,6 +17,10 @@ function Assert-StagedModel($Lines, $Bundle, $Model, $Variant) {
     $expected = $Model.bundle + $Model.contexts
     $marker = [Text.Encoding]::ASCII.GetBytes("$Variant-128`n")
     $expected['qwen3_ar1.txt'] = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($marker)).ToLowerInvariant()
+    # Both staged 128-slot model sources use these same three tokenizer files.
+    $expected['tokenizer/merges.txt'] = 'b8e04af9c950e393054010dcef499c3f005e803e9b2da1a09b96a26c33266eb1'
+    $expected['tokenizer/tokenizer_config.json'] = '769752bbb765550a461b881cfb7e5c2604990ff580d93e479bab9040ac2d6a4e'
+    $expected['tokenizer/vocab.json'] = 'ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910'
     $observed = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
     foreach ($line in $Lines) {
         if ($line -cnotmatch ('^([a-f0-9]{64})  ' + [regex]::Escape("$Bundle/") + '(.+)$')) {
@@ -27,10 +31,7 @@ function Assert-StagedModel($Lines, $Bundle, $Model, $Variant) {
     foreach ($entry in $expected.GetEnumerator()) {
         if ($observed[$entry.Key] -cne $entry.Value) { throw "Model $Variant differs at $($entry.Key)" }
     }
-    foreach ($name in 'vocab.json','merges.txt','tokenizer_config.json') {
-        if (!$observed.ContainsKey("tokenizer/$name")) { throw "Missing model $Variant tokenizer/$name" }
-    }
-    if ($observed.Count -ne $expected.Count + 3) { throw "Unexpected files in model $Variant" }
+    if ($observed.Count -ne $expected.Count) { throw "Unexpected files in model $Variant" }
 }
 
 $ErrorActionPreference = 'Stop'
