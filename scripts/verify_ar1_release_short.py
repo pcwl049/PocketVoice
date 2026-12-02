@@ -30,7 +30,13 @@ def graph_abort_in_request(log, segment):
             request = log[first.end():following.start()]
             if "HTP RPC polling reset to 0" not in request or "AR1 request cancelled" not in request:
                 raise RuntimeError("Wire cancellation did not close the request and clear polling")
-            return bool(re.search(r"err 6031\b.*?AR1 active QNN graph aborted", request, re.DOTALL))
+            if "AR1 active QNN graph aborted" not in request:
+                return False
+            ordered = (r"QnnDsp <E> Graph [^\s]+ failed in execution with err 6031\b"
+                       r".*?AR1 active QNN graph aborted.*?HTP RPC polling reset to 0.*?AR1 request cancelled")
+            if not re.search(ordered, request, re.DOTALL):
+                raise RuntimeError("Incomplete or out-of-order QNN graph abort evidence")
+            return True
     raise RuntimeError("Missing adjacent cancellation and recovery audio callbacks")
 
 
