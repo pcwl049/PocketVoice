@@ -71,17 +71,11 @@ def summarize(rows, fields):
                 stop_reasons=Counter(row["stop"] for row in rows), measures=measures)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("archive", type=Path, help="directory with results.jsonl and batch-*.log")
-    parser.add_argument("requests", type=Path, help="output JSONL")
-    parser.add_argument("summary", type=Path, help="output summary JSON")
-    args = parser.parse_args()
-
-    logs = indexed_logs(args.archive)
+def export(archive, requests, summary_file):
+    logs = indexed_logs(archive)
     rows = []
     seen = set()
-    for line in (args.archive / "results.jsonl").read_text(encoding="utf-8-sig").splitlines():
+    for line in (archive / "results.jsonl").read_text(encoding="utf-8-sig").splitlines():
         observation = json.loads(line)
         for segment in observation["segments"]:
             wav = segment["wav"]
@@ -125,9 +119,19 @@ def main():
         name: summarize([row for row in rows if lower <= row["audio_seconds"] < upper], PERFORMANCE)
         for name, lower, upper in duration_ranges
     }
-    args.requests.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8")
-    args.summary.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    requests.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8")
+    summary_file.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(f"Matched {len(rows)} requests in {summary['utterances']} utterances to raw runner logs")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path, help="directory with results.jsonl and batch-*.log")
+    parser.add_argument("requests", type=Path, help="output JSONL")
+    parser.add_argument("summary", type=Path, help="output summary JSON")
+    args = parser.parse_args()
+
+    export(args.archive, args.requests, args.summary)
 
 
 if __name__ == "__main__":

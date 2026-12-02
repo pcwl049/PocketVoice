@@ -6,6 +6,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from export_baseline_timings import export
+
 
 def read(path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
@@ -23,25 +25,55 @@ def indexed(path, key):
 
 
 def build(root, output):
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent) as tmp:
+        write_archive(root, output, Path(tmp))
+
+
+def write_archive(root, output, work):
     manifest = root / "ascend-test/manifest.json"
     resources = root / "resource-full-20261201"
     replay = root / "followup-20261201-123202"
     spec = read(resources / "run-spec.json")
     if hashlib.sha256(manifest.read_bytes()).hexdigest() != spec["manifest_sha256"]:
         raise ValueError("Resource replay and ASCEND manifest differ")
-    clips = read(manifest)["rows"]
+    dataset = read(manifest)
+    clips = dataset["rows"]
     ids = {c["id"] for c in clips}
     wavs = {s["wav"] for c in clips for s in c["segments"]}
     if (len(clips), len(ids), len(wavs), sum(len(c["segments"]) for c in clips)) != (1315, 1315, 1410, 1410):
         raise ValueError("Unexpected official split or segmentation")
     files = {manifest, resources / "run-spec.json", root / "phone-asset-sha256.json", root / "ascend-paired-summary.json"}
+    inventory_file = root / "ascend-test-inventory.jsonl"
+    inventory_summary = root / "ascend-test-inventory.json"
+    inventory = indexed(inventory_file, "id")
+    if set(inventory) != ids or read(inventory_summary)["source_revision"] != dataset["dataset_revision"]:
+        raise ValueError("Source inventory differs from the frozen ASCEND split")
+    split_clips = long_clips = total_frames = 0
+    for clip in clips:
+        source = inventory[clip["id"]]
+        end = 0
+        for part in clip["segments"]:
+            if part["start_frame"] != end or part["end_frame"] <= end:
+                raise ValueError(f"Gap or overlap in {clip['id']}")
+            end = part["end_frame"]
+        if (end != round(source["duration_seconds"] * 16000) or
+                (source["language"], source["transcription"]) != (clip["language"], clip["transcription"])):
+            raise ValueError(f"Source duration or labels differ at {clip['id']}")
+        total_frames += end
+        split_clips += len(clip["segments"]) > 1
+        long_clips += end > 8 * 16000
+    files.update((inventory_file, inventory_summary))
     index = []
+    generated = []
     for model, size in (("06", "0.6"), ("17", "1.7")):
         htp = root / f"ascend-htp-{model}/results.jsonl"
         bf16 = root / f"bf16-{size}-all-cpu.jsonl"
-        timings = root / f"baseline-timings-{model}.jsonl"
+        timings = work / f"baseline-timings-{model}.jsonl"
+        export(htp.parent, timings, timings.with_suffix(".json"))
+        generated.extend((timings, timings.with_suffix(".json")))
         sampled = replay / f"resource-{model}.jsonl"
-        files.update((htp, bf16, timings, sampled, timings.with_suffix(".json"),
+        files.update((htp, bf16, sampled,
                       replay / f"resource-{model}-summary.json", resources / f"{model}-summary.json",
                       root / f"portable-score-{model}.json"))
         target, reference = indexed(htp, "id"), indexed(bf16, "id")
@@ -75,41 +107,44 @@ def build(root, output):
         raise ValueError("Incomplete alternative Head batch archive")
     for batch in batches:
         files.update((batch, cover / read(batch)["raw"]))
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=output.parent) as tmp:
-        built = Path(tmp) / "baseline.zip"
-        with ZipFile(built, "w", compression=ZIP_DEFLATED, compresslevel=6) as z:
-            for file in sorted(files):
-                z.write(file, file.relative_to(root).as_posix())
-            here = Path(__file__).resolve().parent
-            for filename in ("baseline-manifest.json", "score_ascend.py", "export_baseline_timings.py",
-                             "merge_baseline_resources.py", "bundle_baseline_evidence.py"):
-                z.write(here / filename, "tools/" + filename)
-            z.writestr("requests.jsonl", "".join(json.dumps(row, ensure_ascii=False)+"\n" for row in index))
-            coverage = {}
-            for model in ("06", "17"):
-                runs = [row["resource_replay"] for row in index if row["model"] == model]
-                coverage[model] = dict(utterances=len(ids), segments=len(runs),
-                    graph_counts=sum(bool(r["graph_calls"]) for r in runs),
-                    process_cpu=sum(r["request_usage"].get("user_cpu_us") is not None and
-                                    r["request_usage"].get("system_cpu_us") is not None for r in runs),
-                    process_lifetime_rss=sum(r["request_usage"].get("process_lifetime_peak_rss_kib") is not None
-                                             for r in runs),
-                    nearby_thermal=sum(r["nearest_device_thermal_sample"] is not None for r in runs))
-            z.writestr("coverage.json", json.dumps(coverage, indent=2)+"\n")
-            z.writestr("README.txt", (
-                "SM8735 HTP v73 / QAIRT 2.52.1 / ASCEND test / 128 slots / Nominal\n"
-                "requests.jsonl: 1410 segments per model. reference is the full utterance transcript.\n"
-                "bf16, frozen_htp and resource_replay are three separate runs. Frozen timing nulls are unmeasured.\n"
-                "Resource RSS is the process lifetime high-water mark; thermal samples are nearby in time.\n"
-                "Original and replay logs live in ascend-htp-{model}/ and resource-full-20261201/.\n"
-                "portable-score-{model}.json gives accuracy by language and coverage; resource summaries are in followup-*/.\n"
-                "ascend-htp-06-head-cover-formal/ is a separate changed Head. Its timings/resources are not pooled.\n"
-                "This local evidence package excludes audio, model binaries and SDK payloads.\n"))
-        with ZipFile(built) as z:
-            if z.testzip() is not None:
-                raise ValueError("Archive CRC check failed")
-        built.replace(output)
+    built = work / "baseline.zip"
+    with ZipFile(built, "w", compression=ZIP_DEFLATED, compresslevel=6) as z:
+        for file in generated:
+            z.write(file, file.name)
+        for file in sorted(files):
+            z.write(file, file.relative_to(root).as_posix())
+        here = Path(__file__).resolve().parent
+        for filename in ("baseline-manifest.json", "score_ascend.py", "export_baseline_timings.py",
+                         "merge_baseline_resources.py", "bundle_baseline_evidence.py"):
+            z.write(here / filename, "tools/" + filename)
+        z.writestr("requests.jsonl", "".join(json.dumps(row, ensure_ascii=False)+"\n" for row in index))
+        coverage = {}
+        for model in ("06", "17"):
+            runs = [row["resource_replay"] for row in index if row["model"] == model]
+            coverage[model] = dict(utterances=len(ids), segments=len(runs),
+                split_utterances=split_clips, original_over_8s=long_clips, source_pcm_frames=total_frames,
+                graph_counts=sum(bool(r["graph_calls"]) for r in runs),
+                process_cpu=sum(r["request_usage"].get("user_cpu_us") is not None and
+                                r["request_usage"].get("system_cpu_us") is not None for r in runs),
+                process_lifetime_rss=sum(r["request_usage"].get("process_lifetime_peak_rss_kib") is not None
+                                         for r in runs),
+                nearby_thermal=sum(r["nearest_device_thermal_sample"] is not None for r in runs))
+        z.writestr("coverage.json", json.dumps(coverage, indent=2)+"\n")
+        z.writestr("README.txt", (
+            "SM8735 HTP v73 / QAIRT 2.52.1 / ASCEND test / 128 slots / Nominal\n"
+            "requests.jsonl: 1410 segments per model. reference is the full utterance transcript.\n"
+            "ascend-test-inventory.jsonl supplies original clip durations; coverage.json counts covered PCM frames.\n"
+            "bf16, frozen_htp and resource_replay are three separate runs. Frozen timing nulls are unmeasured.\n"
+            "Resource RSS is the process lifetime high-water mark; thermal samples are nearby in time.\n"
+            "Original and replay logs live in ascend-htp-{model}/ and resource-full-20261201/.\n"
+            "baseline-timings-{model}.json gives segment P50/P95/P99, first token, and real-time factors.\n"
+            "portable-score-{model}.json gives accuracy by language and coverage; resource summaries are in followup-*/.\n"
+            "ascend-htp-06-head-cover-formal/ is a separate changed Head. Its timings/resources are not pooled.\n"
+            "This local evidence package excludes audio, model binaries and SDK payloads.\n"))
+    with ZipFile(built) as z:
+        if z.testzip() is not None:
+            raise ValueError("Archive CRC check failed")
+    built.replace(output)
     print(f"{len(index)} joined requests, {len(files)} source files, {output.stat().st_size} bytes")
 
 
