@@ -198,6 +198,26 @@ Turbo 再设 `QWEN_HTP_PERFORMANCE=turbo`、`PV_RPC_CONTROL_US=100`、
 已列阶段后的余量。原始回执见
 `build/m2-oracle-matrix/short-06-256/hybrid-ar2/profile{,-turbo}/summary.json`。
 
+#### 两块重算之间的 U16 编码
+
+从 Debian 的 0.6B/256 槽原生 Context 元数据提取第 4、5 块（零基）的
+`hidden_out` 和 `hidden`。两个二进制的 SHA-256 与 onyx 上实际使用的
+`block-4.bin` 和 `block-5.bin` 相同。端口形状同为 `[1,1,1024]`，
+编码分别为 `(0.09083042293787003, -1372)` 和
+`(0.09076066315174103, -1366)`。
+
+以原生两次 FP32 运算、舍入和裁剪为基准，穷举 65,536 个 U16 输入。
+直接连线在 64,233 个输入上不同；先求两尺度之比再乘一次，FP64 和
+FP32 实现分别在 88 和 104 个输入上不同，例如输入 15033 的原生输出
+为 15037，两种比值实现均为 15038。用原生 `quantize` 和 `dequantize`
+单独编译的 C++ 对照重现三个计数。若合并两块，需保留原生边界的逐码
+映射，再以冻结真机输入核对隐藏状态和 16 个原始 K/V 增量；本次只验证
+边界算术。
+
+复现用 `compare_ar1_hidden_handoff.py <layer16/context-info.json>
+<layer20/context-info.json>`。原始图元数据和对照位于
+`build/m2-oracle-matrix/short-06-256/hybrid-ar2/tail-handoff/`。
+
 ### AR4 Decoder 与 Head 交叉对拍
 
 沿用 0.6B / 128 槽的 90 条归档音频，按相同 token 位置比较 1,168 行隐藏状态。AR1 Decoder 的输出交给四行 Head 后全部匹配。AR4 Decoder 的输出分别交给原 AR1 Head 与四行 Head，两种 Head 得到的 token 逐项相同，并复现了原始 AR4 的全部 25 个差异。整套编码覆盖版同样复现 69 个差异。这两组对照将本批样本的差异定位到 Decoder / KV 路径。
