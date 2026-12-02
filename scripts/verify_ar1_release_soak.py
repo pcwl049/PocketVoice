@@ -279,6 +279,7 @@ def run(args, artifact, inventory, packet, expected, segment):
         trace, no_polling = f"{BUNDLE}/ar1-trace.txt", f"{BUNDLE}/ar1-disable-polling.txt"
         root(f"touch {trace} {no_polling} && restorecon {trace} {no_polling}")
         require_unlocked()
+        launching = time.monotonic()
         shell(f"am start -W -n {ACTIVITY} --ez autoStart false --ez keepScreenOnForValidation true")
         start_attempted = True
         root(f"am start-foreground-service -n {SERVICE} -a com.stt.mobile.START --es modelDir {BUNDLE}")
@@ -290,8 +291,12 @@ def run(args, artifact, inventory, packet, expected, segment):
             time.sleep(0.5)
         else:
             raise RuntimeError("Validation service did not listen")
-        if not re.fullmatch(r"\d+", pid) or "Recognizer backend: qwen3_asr_ar1_qnn" not in logs(anchor):
+        ready = time.monotonic()
+        startup_log = logs(anchor) if re.fullmatch(r"\d+", pid) else ""
+        if "Recognizer backend: qwen3_asr_ar1_qnn" not in startup_log:
             raise RuntimeError("Missing diagnostic PID or QNN initialization receipt")
+        summary["launch_to_ready_ms"] = (ready - launching) * 1000
+        (args.output / "startup.log").write_text(startup_log + "\n", encoding="utf-8")
         started = process_start(pid)
         forward = int(command(*adb, "forward", "tcp:0", f"tcp:{PORT}"))
         rate = shell("getconf CLK_TCK 2>/dev/null || true")

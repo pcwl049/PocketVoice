@@ -1,5 +1,6 @@
 """Verify a foreground soak receipt and summarize its measured resources."""
 import argparse
+from datetime import datetime
 import hashlib
 import json
 import math
@@ -8,6 +9,35 @@ import re
 import statistics
 
 from verify_ar1_release_soak import PACKAGE, read_json, parse_resource_sample
+
+
+def first_head_samples(log, pid):
+    pattern = re.compile(r"^(\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}) +([0-9]+) +([0-9]+) [A-Z] ([^:]+): (.*)$")
+    active = {}
+    samples = []
+    for line in log.splitlines():
+        match = pattern.match(line)
+        if not match:
+            continue
+        stamp, process, worker, tag, message = match.groups()
+        if int(process) != pid:
+            continue
+        if tag == "STT_Native" and message.startswith("Audio cb:"):
+            active[worker] = {"callback": stamp}
+        elif worker in active:
+            record = active[worker]
+            if tag == "Qwen3Ar1" and message == "AR1 trace: request start":
+                record["start"] = stamp
+            elif tag == "Qwen3Ar1" and message == "AR1 trace: first head complete":
+                record["head"] = stamp
+            elif tag == "STT_Native" and message.startswith(("Recognize OK ", "Recognize failed ")):
+                del active[worker]
+                if message.startswith("Recognize OK ") and {"start", "head"} <= record.keys():
+                    cb, start, head, end = (datetime.strptime("2000-"+value, "%Y-%m-%d %H:%M:%S.%f")
+                                           for value in (record["callback"], record["start"], record["head"], stamp))
+                    if cb <= start <= head <= end:
+                        samples.append((head-cb).total_seconds()*1000)
+    return samples
 
 
 def measure(run, short, cpu_hz):
@@ -64,6 +94,21 @@ def measure(run, short, cpu_hz):
                   latency_ms_p50=statistics.median(latencies),
                   latency_ms_p95=statistics.quantiles(latencies, n=100, method="inclusive")[94],
                   thermal_states=sorted(set(states)), battery_c_min_max=[min(temperatures)/10, max(temperatures)/10])
+
+    launch = summary.get("launch_to_ready_ms")
+    if launch is not None:
+        if (not 0 < launch < math.inf
+                or "Recognizer backend: qwen3_asr_ar1_qnn" not in (run / "startup.log").read_text(encoding="utf-8")):
+            raise ValueError("Invalid APK startup timing evidence")
+        report["launch_to_ready_ms"] = launch
+    lifecycle = run / "lifecycle.log"
+    if lifecycle.is_file():
+        marks = first_head_samples(lifecycle.read_text(encoding="utf-8"), summary["pid"])
+        if len(marks) > len(rows):
+            raise ValueError("More completed Head samples than soak requests")
+        report["audio_callback_to_first_head"] = dict(samples=len(marks), requests=len(rows),
+            p50_ms=statistics.median(marks) if marks else None,
+            p95_ms=statistics.quantiles(marks, n=100, method="inclusive")[94] if len(marks)>1 else None)
 
     samples = []
     if "resource_samples" in summary:
