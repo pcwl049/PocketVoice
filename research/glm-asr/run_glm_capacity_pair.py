@@ -8,7 +8,7 @@ import subprocess
 
 from profile_glm_ascend import PROFILE, read_log
 from score_glm_ascend import read, validate_tape
-from verify_glm_bundle import asset_groups, run_shell, verify_files
+from verify_glm_bundle import asset_groups, check_file, run_shell, verify_files
 
 
 ROOT = Path(__file__).resolve().parent
@@ -53,6 +53,31 @@ def plan(args):
         checks.append((str(runner.parent), {runner.name: upper["android_profile_runners"][str(slots)]}))
     checks.extend(((args.cantonese, cantonese["inputs"]), (args.upper, upper["inputs"])))
     return rows, checks
+
+
+def staging_inventory(build, sdk, checks):
+    boundary = build / "glm-256-runner/test-upper-boundary"
+    sources = (sdk / "lib", build / "glm-hpt", boundary, build / "glm-256-runner/complete/deploy", boundary,
+               build / "glm-hpt/fleurs-cantonese-fixtures/00", boundary / "reference/00")
+    files = []
+    verified = set()
+    for index, ((destination, expected), source) in enumerate(zip(checks, sources, strict=True)):
+        for name, digest in expected.items():
+            if index == 0:
+                platform = "hexagon-v73/unsigned" if name == "libQnnHtpV73Skel.so" else "aarch64-android"
+                path = source / platform / name
+            else:
+                path = source / name
+            path = path.resolve(strict=True)
+            identity = (path, digest)
+            if identity not in verified:
+                check_file(path, digest)
+                verified.add(identity)
+            files.append(dict(source=str(path), device_path=str(PurePosixPath(destination) / name),
+                              bytes=path.stat().st_size, sha256=digest, executable=index in (2, 4)))
+    if len({entry["device_path"] for entry in files}) != len(files):
+        raise ValueError("Staging inventory has overlapping destination paths")
+    return dict(files=files, payload_bytes=sum(entry["bytes"] for entry in files))
 
 
 def audit_case(case, log):
@@ -113,15 +138,22 @@ def main():
     for field in fields:
         parser.add_argument(f"--{field}", required=True, help="pre-staged absolute device path")
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--host-build", type=Path, help="verify local assets in the existing research build layout")
+    parser.add_argument("--qairt-sdk", type=Path, help="QAIRT SDK root for the local asset inventory")
     parser.add_argument("--run", action="store_true", help="verify the staged paths and run on EasyTier")
     args = parser.parse_args()
     if any(not PurePosixPath(getattr(args, field.replace("-", "_"))).is_absolute() for field in fields):
         parser.error("Use absolute device paths")
+    if bool(args.host_build) != bool(args.qairt_sdk) or (args.host_build and args.run):
+        parser.error("Use --host-build and --qairt-sdk together in plan mode")
     cases, checks = plan(args)
     args.output.mkdir(parents=True, exist_ok=False)
     (args.output / "plan.json").write_text(json.dumps(dict(cases=cases, asset_checks=checks), indent=2)+"\n",
                                           encoding="utf-8")
     if not args.run:
+        if args.host_build:
+            inventory = staging_inventory(args.host_build, args.qairt_sdk, checks)
+            (args.output / "staging.json").write_text(json.dumps(inventory, indent=2)+"\n", encoding="utf-8")
         print("Plan saved without contacting the device")
         return
     adb = ["adb", "-s", "10.144.0.2:5555"]

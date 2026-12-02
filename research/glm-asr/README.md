@@ -157,7 +157,13 @@ runner 均通过 NDK 编译，设备结果尚待采集。
 python -B research/glm-asr/run_glm_capacity_pair.py --runtime /data/local/tmp/pv-glm-pair/runtime --bundle-128 /data/local/tmp/pv-glm-pair/bundle-128 --bundle-256 /data/local/tmp/pv-glm-pair/bundle-256 --runner-128 /data/local/tmp/pv-glm-pair/glm-ar1-profile-128 --runner-256 /data/local/tmp/pv-glm-pair/glm-ar1-profile-256 --cantonese /data/local/tmp/pv-glm-pair/cantonese --upper /data/local/tmp/pv-glm-pair/upper --output <新建的本地结果目录>
 ```
 
-默认只写 `plan.json`。用新的输出目录并追加 `--run` 后，脚本通过
+默认只写 `plan.json`。在研究工作树的根目录加 `--host-build build`
+和 `--qairt-sdk <QAIRT SDK根目录>`，可离线逐件核对本机文件并生成
+`staging.json`。该清单给出本机源、设备目标、字节数，以及需要执行权限
+的两个 runner。冻结版本共 69 个设备路径，完整逐件复制的文件内容共
+5,078,533,216 字节（约 4.73 GiB）。暂存时另计文件系统开销。
+
+用新的输出目录并追加 `--run` 后，脚本通过
 EasyTier 验证设备、逐项校验预置资产并执行五条用例。原始日志与
 `results.json` 记录 token、停止原因、Decoder 步数、耗时和温度，
 以及和冻结参考的逐条比对结果。每条结果随运行保存。整轮出现不匹配
