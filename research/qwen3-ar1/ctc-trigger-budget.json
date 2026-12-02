@@ -1,0 +1,268 @@
+{
+  "06": {
+    "train_segments": 811,
+    "train_utterances": 756,
+    "heldout_segments": 599,
+    "heldout_utterances": 559,
+    "native": {
+      "rule": {
+        "width": 0,
+        "min_audio_s": 0,
+        "min_draft_tokens": 0
+      },
+      "drafted": 0,
+      "launched": 0,
+      "no_match": 0,
+      "mean_savings_ms": 0.0,
+      "p50_ms": 553.496,
+      "p95_ms": 1165.05
+    },
+    "verifier_cost_scenarios_ms": {
+      "0": {
+        "trigger": {
+          "rule": {
+            "width": 8,
+            "min_audio_s": 0,
+            "min_draft_tokens": 1
+          },
+          "drafted": 599,
+          "launched": 597,
+          "no_match": 210,
+          "mean_savings_ms": 14.643,
+          "p50_ms": 523.871,
+          "p95_ms": 1121.979
+        },
+        "fixed": {
+          "rule": {
+            "width": 8,
+            "min_audio_s": 0,
+            "min_draft_tokens": 1
+          },
+          "drafted": 599,
+          "launched": 597,
+          "no_match": 210,
+          "mean_savings_ms": 14.643,
+          "p50_ms": 523.871,
+          "p95_ms": 1121.979
+        }
+      },
+      "50": {
+        "trigger": {
+          "rule": {
+            "width": 0,
+            "min_audio_s": 0,
+            "min_draft_tokens": 0
+          },
+          "drafted": 0,
+          "launched": 0,
+          "no_match": 0,
+          "mean_savings_ms": 0.0,
+          "p50_ms": 553.496,
+          "p95_ms": 1165.05
+        },
+        "fixed": {
+          "rule": {
+            "width": 0,
+            "min_audio_s": 0,
+            "min_draft_tokens": 0
+          },
+          "drafted": 0,
+          "launched": 0,
+          "no_match": 0,
+          "mean_savings_ms": 0.0,
+          "p50_ms": 553.496,
+          "p95_ms": 1165.05
+        }
+      },
+      "100": {
+        "trigger": {
+          "rule": {
+            "width": 0,
+            "min_audio_s": 0,
+            "min_draft_tokens": 0
+          },
+          "drafted": 0,
+          "launched": 0,
+          "no_match": 0,
+          "mean_savings_ms": 0.0,
+          "p50_ms": 553.496,
+          "p95_ms": 1165.05
+        },
+        "fixed": {
+          "rule": {
+            "width": 0,
+            "min_audio_s": 0,
+            "min_draft_tokens": 0
+          },
+          "drafted": 0,
+          "launched": 0,
+          "no_match": 0,
+          "mean_savings_ms": 0.0,
+          "p50_ms": 553.496,
+          "p95_ms": 1165.05
+        }
+      },
+      "200": {
+        "trigger": {
+          "rule": {
+            "width": 0,
+            "min_audio_s": 0,
+            "min_draft_tokens": 0
+          },
+          "drafted": 0,
+          "launched": 0,
+          "no_match": 0,
+          "mean_savings_ms": 0.0,
+          "p50_ms": 553.496,
+          "p95_ms": 1165.05
+        },
+        "fixed": {
+          "rule": {
+            "width": 0,
+            "min_audio_s": 0,
+            "min_draft_tokens": 0
+          },
+          "drafted": 0,
+          "launched": 0,
+          "no_match": 0,
+          "mean_savings_ms": 0.0,
+          "p50_ms": 553.496,
+          "p95_ms": 1165.05
+        }
+      }
+    }
+  },
+  "17": {
+    "train_segments": 811,
+    "train_utterances": 756,
+    "heldout_segments": 599,
+    "heldout_utterances": 559,
+    "native": {
+      "rule": {
+        "width": 0,
+        "min_audio_s": 0,
+        "min_draft_tokens": 0
+      },
+      "drafted": 0,
+      "launched": 0,
+      "no_match": 0,
+      "mean_savings_ms": 0.0,
+      "p50_ms": 835.151,
+      "p95_ms": 1747.57
+    },
+    "verifier_cost_scenarios_ms": {
+      "0": {
+        "trigger": {
+          "rule": {
+            "width": 8,
+            "min_audio_s": 0,
+            "min_draft_tokens": 1
+          },
+          "drafted": 599,
+          "launched": 597,
+          "no_match": 213,
+          "mean_savings_ms": 60.73,
+          "p50_ms": 735.499,
+          "p95_ms": 1723.511
+        },
+        "fixed": {
+          "rule": {
+            "width": 8,
+            "min_audio_s": 0,
+            "min_draft_tokens": 1
+          },
+          "drafted": 599,
+          "launched": 597,
+          "no_match": 213,
+          "mean_savings_ms": 60.73,
+          "p50_ms": 735.499,
+          "p95_ms": 1723.511
+        }
+      },
+      "50": {
+        "trigger": {
+          "rule": {
+            "width": 8,
+            "min_audio_s": 1,
+            "min_draft_tokens": 1
+          },
+          "drafted": 430,
+          "launched": 429,
+          "no_match": 141,
+          "mean_savings_ms": 18.339,
+          "p50_ms": 780.124,
+          "p95_ms": 1773.511
+        },
+        "fixed": {
+          "rule": {
+            "width": 8,
+            "min_audio_s": 0,
+            "min_draft_tokens": 1
+          },
+          "drafted": 599,
+          "launched": 597,
+          "no_match": 213,
+          "mean_savings_ms": 10.897,
+          "p50_ms": 785.499,
+          "p95_ms": 1773.511
+        }
+      },
+      "100": {
+        "trigger": {
+          "rule": {
+            "width": 8,
+            "min_audio_s": 1.5,
+            "min_draft_tokens": 4
+          },
+          "drafted": 342,
+          "launched": 321,
+          "no_match": 109,
+          "mean_savings_ms": -12.21,
+          "p50_ms": 786.885,
+          "p95_ms": 1823.511
+        },
+        "fixed": {
+          "rule": {
+            "width": 0,
+            "min_audio_s": 0,
+            "min_draft_tokens": 0
+          },
+          "drafted": 0,
+          "launched": 0,
+          "no_match": 0,
+          "mean_savings_ms": 0.0,
+          "p50_ms": 835.151,
+          "p95_ms": 1747.57
+        }
+      },
+      "200": {
+        "trigger": {
+          "rule": {
+            "width": 0,
+            "min_audio_s": 0,
+            "min_draft_tokens": 0
+          },
+          "drafted": 0,
+          "launched": 0,
+          "no_match": 0,
+          "mean_savings_ms": 0.0,
+          "p50_ms": 835.151,
+          "p95_ms": 1747.57
+        },
+        "fixed": {
+          "rule": {
+            "width": 0,
+            "min_audio_s": 0,
+            "min_draft_tokens": 0
+          },
+          "drafted": 0,
+          "launched": 0,
+          "no_match": 0,
+          "mean_savings_ms": 0.0,
+          "p50_ms": 835.151,
+          "p95_ms": 1747.57
+        }
+      }
+    }
+  }
+}
