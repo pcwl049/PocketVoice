@@ -502,6 +502,8 @@ H06 的正式比较可以复用原始图和夹具。在生成原图的 Windows Q
 
 四臂也可在同一组 14 行上配对。运行 `python prepare_h06_optrace_inputs.py <pocketvoice-m2> <本机输出目录> <Android输入根目录>`，工具逐项比较两个 128 槽来源，并按头截取 KV、保留 mask 的当前项，对拍 64 槽输入。共同位置为 `3_042–048` 和 `4_052–058`。生成的两份输入表各有 168 个 FP32 张量；两份 128 槽量化图共用同一输入表。Android 上单图的 `--input_list` 直接给出该表。两份共享 Context 的元数据都按 `layer0_ar1, decoder_ar64` 排列，仅测 AR1 时使用 `--input_list <对应表>,__` 跳过第二图；输入使用默认浮点格式。
 
+设备采集入口为 `sh capture_h06_optrace.sh <stage绝对路径> <QAIRT运行库目录> <qnn-net-run绝对路径> <新输出目录>`。在 stage 下按原目录名放四份 Context，输入放入 `inputs/slots-64` 和 `inputs/slots-128`；生成输入表时使用同一设备 stage 下的 inputs 路径。四次均选 balanced 性能档、14 次推理、detailed/optrace，分别保留命令、执行日志和模型输出。拉回结果后运行 `python decode_h06_optrace.py <执行输出> <含四臂schematic的编译目录> <qnn-profile-viewer> <HTP Optrace reader库> <新分析目录>`。该命令显式开启 reader 的 memory_info；生成轨迹后仍需检查是否存在带单位的逐核 DRAM 读写计数。离线替身验证了四套参数、双图跳过位置、缺行及输出目录复用检查。QAIRT 2.52.1 的真实 reader 拒绝将 64 槽编译日志解为执行轨迹。
+
 构建与执行会生成同名的 `qnn-profiling-data.log`。负对照中，A16 tapped 的构建日志可用默认 reader 读出 INIT、FINALIZE 和释放事件；HTP Optrace reader 配同一 schematic 时以退出码 1 拒绝该日志，未生成执行轨迹。四臂各自的编译日志经 HTP profiling reader 解析均未报告填充或溢写字节；另按 SDK 示例使用 basic profiling 和显式 `soc_id=85` 重编 A16 tapped，Context 保持逐字节相同，也未报告该估计。缺失计数保留为缺测。
 
 H06 以 1,410 段 WAV 的实际 PCM 帧数和冻结前后缀计算 64 槽路由。至少留 8、12、16 个生成槽时分别可选择 942、882、809 段，使用 128 槽原生参考的完整 token 长度核对，分别有 73、20、0 段仍需要回退。64 槽真机对照两轮在同三条音频上改变输出，三条分别剩余 31、24、27 个槽，原生只需 6、6、9 个 token。因此容量回退覆盖不了已观测的数值差异，64 槽分流保持实验状态。复算入口 `$EXPERIMENT_SCRIPTS/pocketvoice-audit-slot-routing.py <output.json>`，报告见 `followup-20261201-123202/h06-slot-routing-audit-20261201.json`。
