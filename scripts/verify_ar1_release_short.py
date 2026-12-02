@@ -445,6 +445,9 @@ class Probe:
             finally:
                 if self.port is not None:
                     adb("forward", "--remove", f"tcp:{self.port}")
+                    if any(row.split()[:2] == [os.environ["ANDROID_SERIAL"], f"tcp:{self.port}"]
+                           for row in adb("forward", "--list").splitlines()):
+                        raise RuntimeError("Validation forwarding remains after removal")
 
 
 def main():

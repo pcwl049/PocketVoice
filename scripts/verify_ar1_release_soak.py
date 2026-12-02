@@ -80,8 +80,11 @@ def fixture_inputs(args):
 
 def preflight(args, require_current_short=False):
     short = read_json(args.short_receipt / "artifact.json")
-    if require_current_short and (short.get("short_receipt_version"), short.get("bundle_inventory_version")) != (2, 1):
-        raise ValueError("Live soak requires the current capacity and model inventory short-test receipt")
+    if require_current_short:
+        cleanup = args.short_receipt / "cleanup.json"
+        if ((short.get("short_receipt_version"), short.get("bundle_inventory_version")) != (2, 1)
+                or not cleanup.is_file() or read_json(cleanup).get("cleanup_completed") is not True):
+            raise ValueError("Live soak requires current short-test capacity, model inventory and cleanup receipts")
     receipts = read_json(args.short_receipt / "receipts.json")
     with args.apk.open("rb") as apk:
         digest = hashlib.file_digest(apk, "sha256").hexdigest()

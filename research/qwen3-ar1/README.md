@@ -158,6 +158,12 @@ ARM64 QNN 的隔离 Release 已串行构建并通过 APK v2 验签，安装包�
 
 使用 `verify_ar1_release_short.ps1 -CpuFallbackModel <CPU模型目录>` 启用独立用例，APK、冻结模型清单、暂存器和容量 WAV 参数沿用原短测，使用新的回执目录。主机预检先按 Debian 回执核对六个 CPU 文件的摘要。实际运行只安装测试用 1.7B/128 和 CPU 资产，暂存后再核对设备上的文件。用同一连接发送 401（AR1）、411（容量触发 CPU）和 412（AR1 恢复），并按同一进程、段号、返回文本和日志核对顺序。该模式的回执用于 CPU 回退，连续前台长测仍使用标准短测回执。
 
+短测在监听关闭、ADB 转发移除、暂存目录清理且隔离包确实卸载后写入
+`cleanup.json`。新长测启动前检查标准短测的清理回执。三项设备测试结束后，
+执行 `python -B scripts/report_ar1_release_soak.py <长测目录> <标准短测目录> --cpu-receipt <CPU回退目录>`
+生成联合报告。报告核对同一签名 APK 和设备、两轮短测的 1.7B 图包清单、
+CPU 模型清单，以及原始日志中四次 Head、CPU 重试和恢复 AR1 的顺序。
+
 ### 0.6B 覆盖版 Head 验收候选
 
 `prepare_ar1_covered_head_fixture.py <冻结清单> <M0 ZIP> <覆盖版实验目录> <原配对回执目录> <FINAL 音频帧> <新夹具目录>` 生成独立的 `manifest.json`、暂存资产清单和预期响应。它比对覆盖版 `covered.bin` 与全量 ASCEND 回执的摘要，核对短测 WAV、真机 runner WAV 和长测协议帧的 PCM，并重读原版、覆盖版 runner 日志。实际 81,600 帧对应的 17 个 token（含 EOS）逐项相同，因此沿用原 APK 的预期文本。派生夹具仍须由同一签名 APK 的短测和长测实证。

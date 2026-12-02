@@ -7,8 +7,12 @@ import math
 from pathlib import Path
 import re
 import statistics
+import wave
 
-from verify_ar1_release_soak import PACKAGE, read_json, parse_resource_sample
+from verify_ar1_release_short import (
+    BASE, CAPACITY_FRAMES, CAPACITY_SHA256, ENGINE, FIXTURE, SERVICE, has_fallback_route,
+)
+from verify_ar1_release_soak import PACKAGE, check_short_cases, read_json, parse_resource_sample
 
 
 def first_head_samples(log, pid):
@@ -167,6 +171,54 @@ def measure(run, short, cpu_hz, require_current_evidence=False):
     return report
 
 
+def verify_cpu_receipt(short, cpu):
+    standard = read_json(short / "artifact.json")
+    artifact = read_json(cpu / "artifact.json")
+    standard_result = read_json(short / "receipts.json")
+    result = read_json(cpu / "receipts.json")
+    if (standard.get("mode") != "standard" or artifact.get("mode") != "capacity-cpu-fallback"
+            or any((row.get("short_receipt_version"), row.get("bundle_inventory_version")) != (2, 1)
+                   for row in (standard, artifact))
+            or any(artifact.get(key) != standard[key] for key in ("sha256", "device"))
+            or f"/{PACKAGE}-" not in artifact["device_apk"]
+            or standard_result.get("pass") is not True or result.get("pass") is not True
+            or any(read_json(path / "cleanup.json").get("cleanup_completed") is not True
+                   for path in (short, cpu))):
+        raise ValueError("CPU fallback receipt lacks matching APK, device or successful cleanup")
+    check_short_cases(standard_result["receipts"], 2)
+    switched, = [row for row in standard_result["receipts"] if row.get("case") == "after-model-switch"]
+    standard_inventory = (short / "bundle-17-sha256.txt").read_text(encoding="utf-8-sig").splitlines()
+    cpu_inventory = (cpu / "bundle-17-sha256.txt").read_text(encoding="utf-8-sig").splitlines()
+    if not standard_inventory or standard_inventory != cpu_inventory:
+        raise ValueError("CPU fallback changed the 1.7B graph bundle")
+    reference = Path(__file__).resolve().parents[1] / "research/qwen3-ar1/cpu-fallback-reference.json"
+    expected = {f"{digest}  {BASE}qwen3-asr-0.6b/{file}"
+                for file, digest in read_json(reference)["model_sha256"].items()}
+    inventory = (cpu / "cpu-model-sha256.txt").read_text(encoding="utf-8-sig").splitlines()
+    if len(inventory) != len(expected) or set(inventory) != expected:
+        raise ValueError("CPU model inventory differs from its frozen reference")
+    model, retry, stop = result["receipts"]
+    pid = retry["pid"]
+    if (model != dict(model_path=BASE + "ar1-17", pid=pid, backend="Recognizer backend: qwen3_asr_ar1_qnn")
+            or (retry["case"], retry["completed_heads"], retry["fixture_sha256"], retry["same_connection"])
+               != ("context-capacity-cpu-fallback", 4, CAPACITY_SHA256, True)
+            or stop != dict(intentional_stop=[ENGINE, SERVICE], listener="closed")):
+        raise ValueError("Incomplete CPU fallback, AR1 startup or STOP evidence")
+    log = (cpu / "app.log").read_text(encoding="utf-8-sig")
+    with wave.open(str(FIXTURE), "rb") as audio:
+        normal_frames = audio.getnframes()
+    for key, segment, frames in (("baseline", 401, normal_frames), ("cpu", 411, CAPACITY_FRAMES),
+                                 ("recovery", 412, normal_frames)):
+        response = retry[key]
+        output = response["text"]
+        if (response["segment"] != segment or not output.strip() or len(output.encode("utf-8")) != response["text_bytes"]
+                or (key != "cpu" and output != switched["text"])
+                or not has_fallback_route(log, pid, segment, frames, key == "cpu")):
+            raise ValueError(f"Invalid CPU fallback or recovery evidence at segment {segment}")
+    return dict(apk_sha256=artifact["sha256"], device=artifact["device"], pid=pid, segments=[401, 411, 412],
+                completed_heads=4, cpu_assets=len(expected), cleanup_completed=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path)
@@ -174,10 +226,15 @@ def main():
     parser.add_argument("--cpu-hz", type=int, help="Clock ticks/second for archives without a measured rate")
     parser.add_argument("--require-current-evidence", action="store_true",
                         help="Require verified cleanup and process readings bracketing the request tape")
+    parser.add_argument("--cpu-receipt", type=Path,
+                        help="Also verify the separately collected CPU fallback receipt for this APK")
     args = parser.parse_args()
     if args.cpu_hz is not None and args.cpu_hz < 1:
         parser.error("CPU clock ticks must be positive")
-    print(json.dumps(measure(args.run, args.short, args.cpu_hz, args.require_current_evidence), indent=2))
+    report = measure(args.run, args.short, args.cpu_hz, args.require_current_evidence or args.cpu_receipt is not None)
+    if args.cpu_receipt:
+        report["cpu_fallback"] = verify_cpu_receipt(args.short, args.cpu_receipt)
+    print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":

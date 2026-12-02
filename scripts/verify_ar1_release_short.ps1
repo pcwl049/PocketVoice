@@ -202,3 +202,9 @@ if ($pvTestError) {
     throw $pvTestError
 }
 if ($pvCleanupErrors.Count) { throw ($pvCleanupErrors -join ', ') }
+$remaining = & adb @pvDevice shell "pm list packages $pvPackage"
+if ($LASTEXITCODE -or $remaining -contains "package:$pvPackage") {
+    throw 'Cannot verify that the isolated APK was removed'
+}
+[ordered]@{ cleanup_completed = $true } |
+    ConvertTo-Json | Set-Content -LiteralPath "$pvOut/cleanup.json" -Encoding utf8
