@@ -771,6 +771,8 @@ Debian 用相同边界编码导出对应 U16 投影码。W8 精确点积对照�
 
 在同一原 AR4 末块上，把目标行改绑为 lane 0，并用原生 AR1 在目标槽 53/101 的 hidden、RoPE、mask 和八份 past KV。三条后续 lane 仍在物理四行图中，lane 0 的遮挡保留对它们的屏蔽；同窗的前序行已经换成原生历史。所有覆盖输入在 AR4 网格重编码时均未裁剪。同次两条原 AR4 对照各复现九个端点。将正确词减错词的分差与原始窗比较，`00040@4` 由 −1.02558 变为 −0.95156，`00764@14` 由 −0.81728 变为 −0.69666，错词仍领先。对这两例，移除窗内前序行并换用原生历史不足以纠正排序；仍保留 AR4 本身的输入网格和宽图内部运算，未识别到单个算子。输入和重放日志位于 `phone-20261202-evening/native-history/`，用 `prepare_tail_single_row.py <新目录> <窗口清单...>` 生成输入，`audit_tail_hidden_swap.py` 加 `--single-row` 复算。[对照端点、裁剪计数和分差](strict-tail-native-history.json)
 
+反向对照在同一原生 AR1 末块上执行。保持两处目标槽的原生单行布局，将全部 12 个输入逐端口先转到 AR4 网格，再转回原生 AR1 网格。两例分别有 45/48 个 U16 码变化，均无饱和裁剪；未改输入的原生对照各 9 个输出逐码一致。两例正确词减错词的分差分别从 +0.07528 到 +0.08408、从 +0.30657 到 +0.30822，排序都维持原生。结合 lane 0 的宽图对照，单靠入口网格往返所引入的精度变化未能解释错误选择。图内部的量化、融合与宽度相关内核仍需区分。两支工具均传 `--input-grid-roundtrip` 重算，设备回放图名为 `layer0_ar1`，同一 Context 的 companion 为 `decoder_ar64`。[逐端口改码统计和分差](strict-tail-input-grid-roundtrip.json)
+
 复现材料在 `build/m2-strict-window-capture/`。依次使用 `pocketvoice-qwen17-strict-window-source.py`、`pocketvoice-qwen17-strict-window-device.py`、`pocketvoice-qwen17-block0-rmsnorm-probe.sh`、`pocketvoice-qwen17-block0-u16-device.py` 和 `pocketvoice-qwen17-first-rmsnorm-compare.py`。保留两份 `phone/*.window.json` 及原码、`replay/report.json` 和 `replay/comparison.json`。AgentIO 请求 `b5b0736a-2377-4494-9d0d-fc65d28c7638` 复核了同窗槽位与 KV 保存顺序。
 
 在相同两窗追加首层 Q/K/V 的 FC 输出。AR1 O=3 与 AR4 O=2 探针各自逐码复现六条原生行、两个批量窗的全部 72 个原端点。两条目标行 Q/K/V 的跨宽相对 L2 分别为 0.04545% / 0.03069% / 0.06320% 和 0.04094% / 0.02602% / 0.05993%。从冻结 DLC 读取相同的逐输出通道 W8 权重和真实 RMSNorm U16 输入，用 CPU 做整数乘加，再按各自的输出编码重编码。36 组投影的全部坐标最多相差两个码，只有 7 个坐标超过一码。该实验覆盖首层投影，不证明后续注意力或其他层的执行相同。

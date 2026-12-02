@@ -9,7 +9,7 @@ import numpy as np
 from compare_tail_window import compare
 
 
-def audit(captures, bundle, manifest, single_row=False):
+def audit(captures, bundle, manifest, single_row=False, input_grid_roundtrip=False):
     expected = json.loads(manifest.read_text(encoding="utf-8"))["models"]["17-256"]["bundle"]
     for name in ("embedding.fp16", "norm.raw"):
         with (bundle / name).open("rb") as stream:
@@ -25,12 +25,15 @@ def audit(captures, bundle, manifest, single_row=False):
         compare(path)
         data = json.loads(path.read_text(encoding="utf-8"))
         case = path.name.split(".")[0]
-        graph = data["graphs"][0]
+        graph = data["graphs"][-1 if input_grid_roundtrip else 0]
         index, wrong, _, correct = data["false_accept"]
         cases[case] = (graph, index - graph["index"], correct, wrong, path.with_name(data["file"]).read_bytes())
 
     swap = "native-history" if single_row else "native-hidden"
     folder = captures / ("native-history" if single_row else "hidden-swap")
+    if input_grid_roundtrip:
+        swap = "input-grid-roundtrip"
+        folder = captures / swap
     output = (folder / "output.bin").read_bytes()
     seen = {}
     scores = {}
@@ -81,5 +84,8 @@ if __name__ == "__main__":
     for name in ("captures", "bundle", "manifest"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--single-row", action="store_true", help="Check the AR4 lane-zero replay with native history")
+    parser.add_argument("--input-grid-roundtrip", action="store_true", help="Check original AR1 with round-tripped inputs")
     args = parser.parse_args()
-    print(json.dumps(audit(args.captures, args.bundle, args.manifest, args.single_row), indent=2))
+    if args.single_row and args.input_grid_roundtrip:
+        parser.error("Choose one replay experiment")
+    print(json.dumps(audit(args.captures, args.bundle, args.manifest, args.single_row, args.input_grid_roundtrip), indent=2))

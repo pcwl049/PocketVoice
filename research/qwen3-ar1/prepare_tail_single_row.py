@@ -18,6 +18,37 @@ def reencode(codes, source, dest):
     return np.clip(rounded, 0, 65535).astype("<u2"), int(np.count_nonzero((rounded < 0) | (rounded > 65535)))
 
 
+def prepare_roundtrip(manifests, output):
+    output.mkdir()
+    report = {}
+    with (output/"inputs.bin").open("wb") as data, (output/"bindings.txt").open("w", newline="\n") as bindings:
+        for path in manifests:
+            compare(path)
+            m = json.loads(path.read_text())
+            raw = path.with_name(m["file"]).read_bytes()
+            wide, native = m["graphs"][0], m["graphs"][-1]
+            wide_ports = {p["name"]: p for p in wide["ports"][:12]}
+            name = path.name.split(".")[0]
+            changed = {}
+            report[name] = dict(slot=native["slot"], inputs=changed)
+            for role in ("stock", "input-grid-roundtrip"):
+                bindings.write(f"{name}-{role}\n")
+                for port in native["ports"][:12]:
+                    key = port["name"]
+                    before = view(raw, port)
+                    codes = before
+                    if role != "stock":
+                        grid = wide_ports[key]
+                        crossed, clipped_out = reencode(before, port, grid)
+                        codes, clipped_back = reencode(crossed, grid, port)
+                        changed[key] = dict(changed_codes=int(np.count_nonzero(codes != before)),
+                                            clipped_out=clipped_out, clipped_back=clipped_back)
+                    offset = data.tell()
+                    data.write(codes.tobytes())
+                    bindings.write(f"{key} {offset} {port['bytes']} {port['scale'].hex()} {port['quant_offset']}\n")
+    (output/"input-audit.json").write_text(json.dumps(report, indent=2)+"\n")
+
+
 def prepare(manifests, output):
     output.mkdir()
     report = {}
@@ -59,5 +90,7 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("output", type=Path)
     cli.add_argument("manifests", nargs="+", type=Path)
+    cli.add_argument("--input-grid-roundtrip", action="store_true", help="Round trip native input codes via the AR4 grid")
     args = cli.parse_args()
-    prepare(args.manifests,args.output)
+    write = prepare_roundtrip if args.input_grid_roundtrip else prepare
+    write(args.manifests, args.output)

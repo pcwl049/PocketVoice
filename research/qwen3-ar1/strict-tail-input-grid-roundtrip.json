@@ -1,0 +1,170 @@
+{
+  "ascend-00040-0": {
+    "correct": 11,
+    "wrong": 498,
+    "stock_verified_ports": [
+      "hidden_out",
+      "new_key_0",
+      "new_value_0",
+      "new_key_1",
+      "new_value_1",
+      "new_key_2",
+      "new_value_2",
+      "new_key_3",
+      "new_value_3"
+    ],
+    "correct_minus_wrong": {
+      "stock": 0.07528365855756647,
+      "input-grid-roundtrip": 0.08407779772368684
+    },
+    "input_audit": {
+      "slot": 53,
+      "inputs": {
+        "hidden": {
+          "changed_codes": 45,
+          "clipped_out": 0,
+          "clipped_back": 0
+        },
+        "cos": {
+          "changed_codes": 0,
+          "clipped_out": 0,
+          "clipped_back": 0
+        },
+        "sin": {
+          "changed_codes": 0,
+          "clipped_out": 0,
+          "clipped_back": 0
+        },
+        "attention_mask": {
+          "changed_codes": 0,
+          "clipped_out": 0,
+          "clipped_back": 0
+        },
+        "past_key_0": {
+          "changed_codes": 0,
+          "clipped_out": 0,
+          "clipped_back": 0
+        },
+        "past_value_0": {
+          "changed_codes": 0,
+          "clipped_out": 0,
+          "clipped_back": 0
+        },
+        "past_key_1": {
+          "changed_codes": 0,
+          "clipped_out": 0,
+          "clipped_back": 0
+        },
+        "past_value_1": {
+          "changed_codes": 0,
+          "clipped_out": 0,
+          "clipped_back": 0
+        },
+        "past_key_2": {
+          "changed_codes": 0,
+          "clipped_out": 0,
+          "clipped_back": 0
+        },
+        "past_value_2": {
+          "changed_codes": 0,
+          "clipped_out": 0,
+          "clipped_back": 0
+        },
+        "past_key_3": {
+          "changed_codes": 0,
+          "clipped_out": 0,
+          "clipped_back": 0
+        },
+        "past_value_3": {
+          "changed_codes": 0,
+          "clipped_out": 0,
+          "clipped_back": 0
+        }
+      }
+    }
+  },
+  "ascend-00764-0": {
+    "correct": 3837,
+    "wrong": 57553,
+    "stock_verified_ports": [
+      "hidden_out",
+      "new_key_0",
+      "new_value_0",
+      "new_key_1",
+      "new_value_1",
+      "new_key_2",
+      "new_value_2",
+      "new_key_3",
+      "new_value_3"
+    ],
+    "correct_minus_wrong": {
+      "stock": 0.30656925955597103,
+      "input-grid-roundtrip": 0.30821833652380803
+    },
+    "input_audit": {
+      "slot": 101,
+      "inputs": {
+        "hidden": {
+          "changed_codes": 48,
+          "clipped_out": 0,
+          "clipped_back": 0
+        },
+        "cos": {
+          "changed_codes": 0,
+          "clipped_out": 0,
+          "clipped_back": 0
+        },
+        "sin": {
+          "changed_codes": 0,
+          "clipped_out": 0,
+          "clipped_back": 0
+        },
+        "attention_mask": {
+          "changed_codes": 0,
+          "clipped_out": 0,
+          "clipped_back": 0
+        },
+        "past_key_0": {
+          "changed_codes": 0,
+          "clipped_out": 0,
+          "clipped_back": 0
+        },
+        "past_value_0": {
+          "changed_codes": 0,
+          "clipped_out": 0,
+          "clipped_back": 0
+        },
+        "past_key_1": {
+          "changed_codes": 0,
+          "clipped_out": 0,
+          "clipped_back": 0
+        },
+        "past_value_1": {
+          "changed_codes": 0,
+          "clipped_out": 0,
+          "clipped_back": 0
+        },
+        "past_key_2": {
+          "changed_codes": 0,
+          "clipped_out": 0,
+          "clipped_back": 0
+        },
+        "past_value_2": {
+          "changed_codes": 0,
+          "clipped_out": 0,
+          "clipped_back": 0
+        },
+        "past_key_3": {
+          "changed_codes": 0,
+          "clipped_out": 0,
+          "clipped_back": 0
+        },
+        "past_value_3": {
+          "changed_codes": 0,
+          "clipped_out": 0,
+          "clipped_back": 0
+        }
+      }
+    }
+  }
+}
