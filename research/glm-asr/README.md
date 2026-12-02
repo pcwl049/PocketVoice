@@ -115,6 +115,26 @@ AR4 连续写入另用六条留出录音逐条对照原生 HTP AR1，真实耳�
 
 两端全部 18 条均 EOS。两个英文反例分别为 `01088`（HTP 3 处、BF16 4 处编辑）和 `01224`（HTP 2 处、BF16 1 处编辑），逐条变化在汇总中抵消。范围为这 18 条分层留出录音的筛查。运行回执见 `bf16-debian-retry.log` 和 `fixtures/manifest.json`，配对结果见同目录 `paired-bf16-score.json`。
 
+用冻结模型在 Debian 复跑首次分歧。两条 WAV、Mel、prompt 与归档匹配，
+原版 BF16 输出也逐 token 匹配冻结 tape。分数取两个后端仍共用同一
+已生成前缀时的首个分歧位置。FP32 对照只把该步的 BF16 隐藏状态
+及同一 Head 权重转为 FP32，重新计算最后的线性投影。
+
+| 录音 | 公共输出 token | 原版 BF16 选择 | HTP 选择在 BF16 的排名 | BF16 分差 | 同 hidden 的 FP32 Head 分差 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 01088 | 3 | 7760（最高分并列） | 43754，第 5 | 1.000 | 0.972 |
+| 01224 | 4 | 3609 | 2968，第 2 | 0.625 | 0.637 |
+
+分差均为冻结 BF16 选择减去 HTP 选择。`01088` 的 FP32 Head 改选
+13499，HTP 的 43754 仍排第 5；`01224` 的 FP32 Head 仍选 3609。
+仅改变参考 Head 的计算精度，两条均未产生 HTP 候选。分差和排名
+不足以区分音频图、Decoder 和量化 Head 的贡献。
+
+复现用 `profile_glm_first_divergence.py <checkpoint> <ASCEND 归档> <输出>`。
+每条另保存实际填充 24/33 个音频占位的 BF16 投影行，供后续同一 HTP
+图包的边界替换。归档见 `build/glm-ascend-stratified/first-divergence/`。
+
+
 材料在 `build/glm-ascend-stratified/`。已留存 `selection.json`、`mobile-fixtures/manifest.json`、`phone/results.json`、逐请求日志和 `htp-score.json`。用 `score_glm_ascend.py <实验目录> <tokenizer.json> <结果.json>` 重算；加 `--bf16` 要求两端样本和输入全部匹配，并按语种报告 HTP 减 BF16 的误差百分点及 token 和停因均匹配的条数。评分前按该试验固定的 128 槽和最多 32 个新 token 校验两端轨迹，包括词表范围、完整长度和 EOS/容量/生成上限停因。
 
 用新样本再独立测试 GLM 链式 verifier 的故障路径。AR2 选 `00092/00581`，AR4 选 `00358/00186`，AR8 选 `00110/01312`，覆盖三种语音。核对 24 个独立批量图的指纹；每条先提交一完整窗，再注入提前 EOS，另在真实终止位注入非 EOS。每个用例都从独立原生 AR1 再现冻结 tape。20 个窗口中批量提交 51 个 token，12 次注入全部抵达及纠正，最终 **63/63 token、6/6 EOS**。原生纠正前后分别逐码核对 43,495,424 和 43,151,360 个不可写 KV 值，均保持原样。审计从原始日志重新构造每个窗的游标、接受行和纠正位置。不可写区域相同的结果不证明已提交的混合 KV 与独立 AR1 全部逐码相同。
