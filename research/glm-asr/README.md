@@ -140,6 +140,29 @@ Decoder 图。离线核对了 29 件运行资产、5 件 QAIRT 库和 5 件参�
 runner 均通过 NDK 编译，设备结果尚待采集。
 [夹具来源、原版输出和 runner 指纹](evidence/decoder-256-upper-boundary.json)
 
+### 128 / 256 槽设备对照
+
+`run_glm_capacity_pair.py` 用同一套 QAIRT 库和 Nominal 档运行四条用例。
+粤语夹具在两个容量下均使用 105 个 prompt token，并请求 32 个新 token。
+上限夹具使用 255 个 prompt token，分别请求 4 个和 1 个新 token。
+上限单 token 用例的 `limit` 预期由请求预算推导。
+
+下面的设备路径是示例。先将运行库、两套图包、两个 profile runner 和
+两个夹具放入隔离目录。128 槽图包须保留 `prompt-calibration` 子目录。
+粤语夹具来自 `build/glm-hpt/fleurs-cantonese-fixtures/00/`，上限夹具和
+两个 profile runner 来自 `build/glm-256-runner/test-upper-boundary/`。
+
+```text
+python -B research/glm-asr/run_glm_capacity_pair.py --runtime /data/local/tmp/pv-glm-pair/runtime --bundle-128 /data/local/tmp/pv-glm-pair/bundle-128 --bundle-256 /data/local/tmp/pv-glm-pair/bundle-256 --runner-128 /data/local/tmp/pv-glm-pair/glm-ar1-profile-128 --runner-256 /data/local/tmp/pv-glm-pair/glm-ar1-profile-256 --cantonese /data/local/tmp/pv-glm-pair/cantonese --upper /data/local/tmp/pv-glm-pair/upper --output <新建的本地结果目录>
+```
+
+默认只写 `plan.json`。用新的输出目录并追加 `--run` 后，脚本通过
+EasyTier 验证设备、逐项校验预置资产并执行四条用例。原始日志与
+`results.json` 记录 token、停止原因、Decoder 步数、耗时和温度，
+以及和冻结参考的逐条比对结果。
+
+### GLM 批量解码与候选生成
+
 首块 AR2/4/8 使用实际官方权重，在 CPU 上与同权重逐行 AR1 对比 9 组。AR2 hidden/KV 最大绝对差 3.05e−5/2.86e−6，AR4/8 为 1.07e−4/1.10e−5。受遮挡的未来候选和无效历史槽被污染时，首行仍保持一致。进一步在 Debian 将 AR2 首块按完整 prompt 位置打包校准。46 个校准窗口和 6 个留出窗口通过浮点对照，QAIRT 生成 194,609,152 B 的 W8A16 v73 Context。
 
 onyx 上先用三组真实状态完成 AR2 与两次顺序 AR1 的首块对照。第一行使用相同逻辑 past，第二次 AR1 显式提交第一行的 AR1 K/V 后继续。首行 hidden 最大绝对差分别为 0.02297、0.06573、0.04570，第二行为 0.01861、0.02140、0.02444，全部 8 个新 K/V 张量也逐项记录。图包和对照位于 `build/glm-hpt/glm-ar2-linux/` 下各 `validation-*/device-comparison.json`。
