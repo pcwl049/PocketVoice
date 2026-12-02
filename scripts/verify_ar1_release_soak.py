@@ -235,7 +235,7 @@ def run(args, artifact, inventory, packet, expected, segment):
             raise RuntimeError(f"Could not read initial process resources: {entry['error']}")
 
     def logs(since):
-        return shell(f"logcat -d -T {shlex.quote(since)} --pid={pid}")
+        return shell(f"logcat -d -v threadtime -T {shlex.quote(since)} --pid={pid}")
 
     def checkpoint_head_trace():
         nonlocal head_trace_since
@@ -354,7 +354,6 @@ def run(args, artifact, inventory, packet, expected, segment):
                                                        encoding="utf-8")
         sample_resources("start")
         next_sample = 300
-        next_trace_checkpoint = 60
         with (args.output / "responses.jsonl").open("w", encoding="utf-8") as stream:
             while True:
                 now = time.monotonic()-start
@@ -380,14 +379,12 @@ def run(args, artifact, inventory, packet, expected, segment):
                                              thermal=thermal), ensure_ascii=False) + "\n")
                 stream.flush()
                 summary["requests"] += 1
+                checkpoint_head_trace()
                 print(f"Request {summary['requests']} accepted at {elapsed:.1f}s", flush=True)
                 if final_request:
                     summary["final_request_started_at_s"] = request_at
                     summary["end_request_at_s"] = elapsed
                     break
-                if elapsed >= next_trace_checkpoint:
-                    checkpoint_head_trace()
-                    next_trace_checkpoint = (int(elapsed) // 60 + 1) * 60
                 time.sleep(max(0, min(args.interval, args.seconds - elapsed) - (time.monotonic() - finished)))
         sample_resources("after-final-request")
         require_visible(pid, started)
