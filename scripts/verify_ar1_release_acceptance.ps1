@@ -43,7 +43,7 @@ if ($PreflightOnly) {
 & $shortScript @short
 & $Python -B -X utf8 -u $soak @fixtures --apk $Apk --short-receipt $shortPath --device $Device --output $soakPath
 if ($LASTEXITCODE) { throw 'APK foreground soak failed' }
-$reportArgs = @($soakPath, $shortPath)
+$reportArgs = @($soakPath, $shortPath, '--require-resources')
 if ($PSBoundParameters.ContainsKey('CpuHz')) { $reportArgs += @('--cpu-hz', $CpuHz) }
 & $Python -B -X utf8 (Join-Path $PSScriptRoot 'report_ar1_release_soak.py') @reportArgs |
     Tee-Object -FilePath (Join-Path $OutputDirectory 'report.json')

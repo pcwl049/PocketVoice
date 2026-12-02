@@ -207,6 +207,8 @@ def run(args, artifact, inventory, packet, expected, segment):
         except (ValueError, IndexError, subprocess.SubprocessError) as exc:
             entry["error"] = str(exc)
         entry["finished_s"] = time.monotonic()-start
+        if phase == "start" and "error" in entry:
+            raise RuntimeError(f"Could not read initial process resources: {entry['error']}")
 
     def logs(since):
         return shell(f"logcat -d -T {shlex.quote(since)} --pid={pid}")
@@ -312,9 +314,7 @@ def run(args, artifact, inventory, packet, expected, segment):
             while True:
                 now = time.monotonic()-start
                 final_request = now >= args.seconds
-                if final_request:
-                    sample_resources("before-final-request")
-                elif now >= next_sample:
+                if not final_request and now >= next_sample:
                     sample_resources("periodic")
                     next_sample = (int(now) // 300 + 1) * 300
                 require_visible(pid, started)
@@ -337,6 +337,7 @@ def run(args, artifact, inventory, packet, expected, segment):
                     summary["end_request_at_s"] = elapsed
                     break
                 time.sleep(max(0, min(args.interval, args.seconds - elapsed)))
+        sample_resources("after-final-request")
         require_visible(pid, started)
         if record_pauses():
             raise RuntimeError("Validation Activity was paused during the measurement")
