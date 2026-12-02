@@ -51,6 +51,22 @@ def summarize(rows, fields):
             over_one=sum(row["real_time_factor"] > 1 for row in timed),
             duration_weighted=sum(row["warm_wall_ms"] for row in timed) / audio_ms if timed else None,
         )
+        over_budget = [r for r in timed if r["real_time_factor"] > 1]
+        required = []
+        for row in over_budget:
+            if len(row["tokens"]) != len(row["token_ms"]):
+                raise ValueError(f"Token timings differ from the tape in {row['wav']}")
+            post_first_ms = sum(row["token_ms"][1:])
+            fixed_ms = row["warm_wall_ms"] - post_first_ms
+            remaining_ms = row["audio_seconds"] * 1000 - fixed_ms
+            if remaining_ms > 0:
+                required.append(post_first_ms / remaining_ms)
+        measures["real_time_factor"]["post_first_decode_counterfactual"] = dict(
+            fixed_time_exceeds_or_equals_audio=len(over_budget)-len(required),
+            median_required_speedup_on_feasible=statistics.median(required) if required else None,
+            over_budget_segments_recovered={str(factor): sum(speed <= factor for speed in required)
+                                            for factor in (1.1, 1.25, 1.5, 2.0)},
+        )
     return dict(utterances=len({row["id"] for row in rows}), requests=len(rows),
                 stop_reasons=Counter(row["stop"] for row in rows), measures=measures)
 

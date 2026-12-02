@@ -397,6 +397,16 @@ RTF 分别为 0.265 和 0.402。口径为 runner 热处理，不含音频采集�
 传输和应用启动。逐段 JSONL 与汇总位于
 `build/ascend-baseline-tail/rtf-coverage/`。
 
+在这 39/140 个慢段内固定首 token 和其余开销，将后续 token 的原生
+逐步计时和记作 D，热处理总时长记作 W，源音频毫秒数记作 A。
+要使 RTF ≤ 1，后续解码加速比至少为 D / (A − W + D)。两档所有慢段
+分母均为正。所需加速比的中位数分别为 1.18× 和 1.42×。假设后续
+解码可净加速 1.5×，可恢复 29/39 和 82/140 段；若净加速 2×，
+可恢复 34/39 和 115/140 段。该估算保留原有 token 数和停止原因，
+未测任何草稿模型。逐组结果由同一导出器写入
+`real_time_factor.post_first_decode_counterfactual`。
+
+
 AgentIO 请求 `f20e1d24-1a6a-4ed3-936c-4ab8d3d4b3de` 独立复核了完整计时与 DSP 资源缺项。
 
 补录使用 `$EXPERIMENT_SCRIPTS/pocketvoice-agentio-ascend-resource-rerun.py`，每批最多 16 条音频，通过 EasyTier 回放。两模型各完成 1,315 条、1,410 段，所有 token 和终止原因与原始 HTP 基线匹配。所有请求有邻近电池温度和系统热状态，0.6B / 1.7B 的最大采样时间差为 1,326 / 1,251 ms。
