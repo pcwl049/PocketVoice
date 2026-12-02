@@ -143,3 +143,11 @@ Git 中的[同包验收记录](evidence/signed-release-237ba85-lifecycle.json)�
 Debian 宿主回归测试编译实际 `stt_engine.cpp`，用同置的三套文件夹具和记录调用的后端工厂覆盖八种情况。修改前的三条显式回退各调用一次旧 QNN 工厂再调用 CPU；修改后均只调用一次 CPU。健康 AR1、取消、缺少 CPU 包、CPU 创建失败及普通探测也通过。运行 `bash scripts/test_mobile_ar1_cpu_fallback.sh`；可用 `SHERPA_INCLUDE` 和 `KNF_INCLUDE` 指定库头文件目录。此测试测路由、取消及失败传播；识别结果由测试工厂提供。
 
 ARM64 QNN 的隔离 Release 已串行构建并通过 APK v2 验签，安装包位于 `build/graph-cancel-validation/cpu-routing-release-20261202/app-release.apk`（SHA-256 `fbde0416d178291490ffd4d98692545b95d3adb53bb6df20ad12816125e660dd`）。包名为 `com.stt.mobile.ar1validation`，使用与旧验收包相同的测试证书。该新包尚待真机短测和连续前台长测；原签名包及其两次中断记录单独保留。
+
+### 当前验收包的模型与证据
+
+`build/graph-cancel-validation/cpu-routing-release-20261202/run-acceptance.ps1` 默认在宿主预检，加 `-Run` 才安装测试包。短测逐件核对 0.6B/128、1.7B/128 图包和 tokenizer；长测核对 0.6B 与短测使用的是同一模型，且 APK 安装文件是同一签名产物。长测最后一条请求须在 1,800 秒后开始，首尾各有同进程资源采样，正常 STOP 后核对隔离包、监听端口、ADB 转发及暂存目录均已清理。首 Head 计时按实际样本数报告。
+
+0.6B 的短测和长测固定使用 `baseline-manifest.json` 原版 Head（SHA-256 `b4b539ed3047591ec9687ed4d118b2e6dbf38d8742a127715d8c1138b408a38d`）。研究侧 ASCEND 全量对照为 1,315 条、1,410 段，原版 Head 相对 BF16 增加 60/11,614 个编辑，即 **+0.517 个百分点**，高于路线的 +0.5 研究目标。独立覆盖版 Head（`72815aefb913a3318a122f1b074b10a3a6b62b337fca434bcf3461a855c5e20d`）的 **+0.362 个百分点**来自另一套图包。该图包改变了部分 token 序列，若用于 APK 应生成与该图包绑定的短测和长测夹具。
+
+短测的真机图中断 6031 用例属于取消路径，验收取消段无输出、轮询归零和同连接恢复。stager 只部署 AR1 图包，签名包的实际 CPU 模型回退仍缺真机验证。三条显式 CPU 路由目前由宿主后端工厂回归覆盖。
