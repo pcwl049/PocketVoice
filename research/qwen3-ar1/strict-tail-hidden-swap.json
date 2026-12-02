@@ -1,0 +1,40 @@
+{
+  "ascend-00040-0": {
+    "correct": 11,
+    "wrong": 498,
+    "stock_verified_ports": [
+      "hidden_out",
+      "new_key_0",
+      "new_value_0",
+      "new_key_1",
+      "new_value_1",
+      "new_key_2",
+      "new_value_2",
+      "new_key_3",
+      "new_value_3"
+    ],
+    "correct_minus_wrong": {
+      "stock": -1.0255783217357006,
+      "native-hidden": -0.9587405410438166
+    }
+  },
+  "ascend-00764-0": {
+    "correct": 3837,
+    "wrong": 57553,
+    "stock_verified_ports": [
+      "hidden_out",
+      "new_key_0",
+      "new_value_0",
+      "new_key_1",
+      "new_value_1",
+      "new_key_2",
+      "new_value_2",
+      "new_key_3",
+      "new_value_3"
+    ],
+    "correct_minus_wrong": {
+      "stock": -0.8172780474650381,
+      "native-hidden": -0.7050281682808048
+    }
+  }
+}

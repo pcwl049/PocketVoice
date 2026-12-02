@@ -750,7 +750,11 @@ Debian 用相同边界编码导出对应 U16 投影码。W8 精确点积对照�
 
 现有两份窗口保存了块 0 的全部输入输出和 Head 输入，末块的输入与 KV 尚待采集。用 `prepare_tail_window_capture.py <m2-strict-window-capture归档> <原EasyTier桥接脚本> <输出目录>` 生成 `strict-tail.cc` 和 `capture_tail_device.py`。两路只采集块 6，沿用块 0 工具的真实注错、掩码 18、逐行原生 Head 和正式 KV 提交规则。驱动从末块输出中取原生行和实际注错的批量行，按各自 U16 编码解码，要求每路 2,048 个 FP32 值与同次 Head 输入逐字节相同才写入带 `block: 6` 的清单。设备回放时沿用上述两条绝对注错命令，通过 `--runner` 指定 `strict-tail`，结果放入新的 run 目录。
 
-用 NDK r29 Android 28、C++20、O3、`-ffp-contract=off -DPV_KV_CAPACITY=256 -static-libstdc++`、QAIRT 头文件和 `-ldl` 编译。必须优先包含原版 `41485cb:research/qwen3-ar1/quant_io_256.hpp` 才能逐字节复现已测的块 0 对照二进制；当前共享写回头会改变 `updateCache` 的生成代码。两次编译仅切换抓取源文件，末块版本已构建为 AArch64。用已有两行 Head 向量构造的配对控制均通过，分别改动两路一个字节的四个负对照均被拒绝。尚无末块版本的设备执行回执。
+用 NDK r29 Android 28、C++20、O3、`-ffp-contract=off -DPV_KV_CAPACITY=256 -static-libstdc++`、QAIRT 头文件和 `-ldl` 编译。必须优先包含原版 `41485cb:research/qwen3-ar1/quant_io_256.hpp` 才能逐字节复现已测的块 0 对照二进制；当前共享写回头会改变 `updateCache` 的生成代码。两次编译仅切换抓取源文件，末块版本已构建为 AArch64。用已有两行 Head 向量构造的配对控制均通过，分别改动两路一个字节的四个负对照均被拒绝。随后在同一 onyx 上用该末块版本完成两条独立注错窗口采集。
+
+末块真机复测中，00040 和 00764 仍分别发生一次批量误接受，逐行原生裁决挡住两次，最后 35/35 token、2/2 EOS 对齐。对应目标行在块 6 入口的 hidden 相对 L2 为 4.85% / 4.24%，出口为 14.62% / 10.72%；四个出口向量按各自网格解码后与同次 Head 输入逐字节相同。两窗各自起点的八个 past KV 端口，从原生 U16 网格转到批量网格均逐码匹配。该比较覆盖预存历史，窗内新产生的 KV 另计。[逐行与 KV 对照](strict-tail-window-comparison.json)
+
+固定原 AR4 末块和全部非 hidden 输入，用 U16 replayer 在同机重放。两例原输入的各九个输出均逐码匹配。将从窗首至误接受行的 hidden 全部替换为同槽原生行并转到 AR4 输入网格，保留后续行。对目标行作固定双词 FP64 重排，正确词减错词的分差在 00040 从 −1.02558 变为 −0.95874，在 00764 从 −0.81728 变为 −0.70503。上游 hidden 替换不足以纠正这两例。仍需区分末块内部运算、KV 的图内转换和窗内注意力的影响。采集、bindings、重放原码位于 `build/m2-strict-window-capture/tail-grid/phone-20261202-evening/`。用 `compare_tail_window.py <窗口清单...>` 重算对照，`prepare_tail_hidden_swap.py <新输出目录> <窗口清单...>` 生成替换实验输入。[同机干预分差](strict-tail-hidden-swap.json)
 
 复现材料在 `build/m2-strict-window-capture/`。依次使用 `pocketvoice-qwen17-strict-window-source.py`、`pocketvoice-qwen17-strict-window-device.py`、`pocketvoice-qwen17-block0-rmsnorm-probe.sh`、`pocketvoice-qwen17-block0-u16-device.py` 和 `pocketvoice-qwen17-first-rmsnorm-compare.py`。保留两份 `phone/*.window.json` 及原码、`replay/report.json` 和 `replay/comparison.json`。AgentIO 请求 `b5b0736a-2377-4494-9d0d-fc65d28c7638` 复核了同窗槽位与 KV 保存顺序。
 

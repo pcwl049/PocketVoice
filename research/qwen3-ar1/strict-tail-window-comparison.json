@@ -1,0 +1,116 @@
+[
+  {
+    "source": "ascend-00040-0.wav.window.json",
+    "sha256": "38155b57fdecaa26f0d7c3753edcd29ef4347e28dfd80e66d92e9ac45ddd8121",
+    "correct": 11,
+    "injected": 498,
+    "window_start_kv_reencoded_differences": {
+      "past_key_0": 0,
+      "past_value_0": 0,
+      "past_key_1": 0,
+      "past_value_1": 0,
+      "past_key_2": 0,
+      "past_value_2": 0,
+      "past_key_3": 0,
+      "past_value_3": 0
+    },
+    "rows": [
+      {
+        "index": 1,
+        "slot": 50,
+        "lane": 0,
+        "hidden": {
+          "relative_l2": 0.07749510511151367,
+          "max_abs": 9.76898193359375
+        },
+        "hidden_out": {
+          "relative_l2": 0.15978436859453932,
+          "max_abs": 13.33419418334961
+        }
+      },
+      {
+        "index": 2,
+        "slot": 51,
+        "lane": 1,
+        "hidden": {
+          "relative_l2": 0.07548041425615168,
+          "max_abs": 5.93192982673645
+        },
+        "hidden_out": {
+          "relative_l2": 0.138594765854338,
+          "max_abs": 29.79486846923828
+        }
+      },
+      {
+        "index": 3,
+        "slot": 52,
+        "lane": 2,
+        "hidden": {
+          "relative_l2": 0.0537885544558132,
+          "max_abs": 4.6911725997924805
+        },
+        "hidden_out": {
+          "relative_l2": 0.15411294013239593,
+          "max_abs": 22.478347778320312
+        }
+      },
+      {
+        "index": 4,
+        "slot": 53,
+        "lane": 3,
+        "hidden": {
+          "relative_l2": 0.048475783712090846,
+          "max_abs": 5.77264404296875
+        },
+        "hidden_out": {
+          "relative_l2": 0.14620635654707378,
+          "max_abs": 12.408254623413086
+        }
+      }
+    ]
+  },
+  {
+    "source": "ascend-00764-0.wav.window.json",
+    "sha256": "17c855f57f7a8b0a051265ef32659c273a2fceb935061c7d83f4a7c23d2e2979",
+    "correct": 3837,
+    "injected": 57553,
+    "window_start_kv_reencoded_differences": {
+      "past_key_0": 0,
+      "past_value_0": 0,
+      "past_key_1": 0,
+      "past_value_1": 0,
+      "past_key_2": 0,
+      "past_value_2": 0,
+      "past_key_3": 0,
+      "past_value_3": 0
+    },
+    "rows": [
+      {
+        "index": 13,
+        "slot": 100,
+        "lane": 0,
+        "hidden": {
+          "relative_l2": 0.0793536296990075,
+          "max_abs": 10.072723388671875
+        },
+        "hidden_out": {
+          "relative_l2": 0.12075720366818456,
+          "max_abs": 17.284957885742188
+        }
+      },
+      {
+        "index": 14,
+        "slot": 101,
+        "lane": 1,
+        "hidden": {
+          "relative_l2": 0.0424131940051025,
+          "max_abs": 4.7708740234375
+        },
+        "hidden_out": {
+          "relative_l2": 0.10724749164366192,
+          "max_abs": 88.53125
+        }
+      }
+    ]
+  }
+]
