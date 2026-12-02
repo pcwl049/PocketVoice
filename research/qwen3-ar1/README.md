@@ -935,6 +935,10 @@ DFlash 仍执行完整 16 槽双向 attention。只在草稿最终 norm 之后�
 
 另在 Debian 将上述五层的真实端口编码施加于三句 BF16 目标特征，再用公开 DFlash 权重按宽度 4 重放。prompt 索引 1 至末行取 AR64 网格，后续输入行取 AR1 网格。原生 runner 对位置 0 使用预置 KV，未生成那一行 hidden，此对照保留位置 0 的 BF16 特征。共 2,058,240 个标量经 U16 编码与 BF16 解码，4 项裁剪、186,359 项的 BF16 值发生变化。15 个窗口的 60 个候选全部保持一致，仍接受 27 个 token。此实验只隔离输出端口量化；实际 HTP 层运算误差和新增输出对图融合的影响尚未测得。复现用 `replay_dflash_feature_grids.py <BF16特征> <草稿目录> <目标model.safetensors> dflash-htp-ports.json <原宽度4回放.json>`。[图包身份、逐端口编码和逐句回执](dflash-htp-ports.json)
 
+**草稿权重量化。** Debian 将 DFlash 的二维权重按输出通道打包为对称 INT8，每通道一个 FP32 步长，其余参数保持 BF16。草稿文件从 545,317,384 字节降至 273,108,848 字节（减少 49.9%），不含共享的目标 embedding / Head。重新读取打包文件，在 BF16 下运算以单独测量权重舍入的影响。沿用三段诊断音频的 15 个固定 AR4 窗口，60 个候选中 59 个保持一致。排除 EOS 之后的位置，BF16 和 W8 的前缀接受数分别为 27/53 和 28/53。复现命令为 `python quantize_dflash_weights.py <草稿目录> <目标model.safetensors> <新W8文件> --case <特征> <原AR4回执>`，每条录音传一组 `--case`。这里的文件大小和 CPU 回放不能推断 HTP 内存或速度。[固定窗口候选与接受数](dflash-w8-fixed-anchors.json)
+
+同一 W8 文件也在此前固定的 9 条分层留出语音上做了完整生成。每条重新运行同机目标 greedy，再用 W8 草稿提案、目标验证和 KV 回滚。两路 102 个 token 逐个相同，9 条均到 EOS；W8 与原 BF16 草稿各用 34 轮，均接受 75 个候选。复现时给 `verify_dflash_bf16.py` 传入相同 checkpoint、草稿目录和留出 WAV，加 `--w8-weights <打包文件> --narrow-head --cache-context`。[逐句输出和 W8 验证窗口](dflash-w8-heldout.json)
+
 **补全固定起始行。** 冻结 HTP runner 预装位置 0 的 28 层 KV，从位置 1 运行 AR1 或 AR64；DFlash 需要从位置 0 开始的目标特征。用同一 1.7B checkpoint 对 prompt 首个文本 token 151644 单独做一次 BF16 eager 前向，取五层输出保存为独立 seed。三条诊断录音的完整多模态 prefill 逐层对照均完全一致（每句 10,240 个 BF16 标量）。用此 seed 的 AR1 端口网格代替原先保留的第 0 行，保持其余行及生成逻辑相同。固定五层共 68 项裁剪、1,011 项 BF16 值变化；对照此前第 0 行未量化的同一回放，三句 15 个窗口的 60 个候选及各轮接受长度全部相同。
 
 该 seed 只提供草稿需要的 hidden。另以同一 token 的原生 HF cache 与 bundle 中 56 个 FP32 KV 资产独立对拍；BF16 / FP32 单 token 结果按实际 AR1 历史输入编码后，各有 29,128 / 28,305 个码与归档不同（各 57,344 个）。因此保持现有目标 KV，独立保存五层特征，不从这个新前向初始化目标 KV。复现先运行 `capture_dflash_seed.py <目标目录> <seed.safetensors> <一份或多份BF16特征>`，再给上述网格回放传 `--seed <seed.safetensors>`。KV 对照使用 `compare_dflash_seed_kv.py <目标目录> <冻结bundle> <seed.safetensors> --dtype bf16`，FP32 用 `--dtype fp32`。当前 seed 在 Debian 同批目录及本地 `build/dflash-seed/`；还需在真实 HTP 后续行上验证组合效果。[首行与 KV 对照](dflash-seed-row.json)

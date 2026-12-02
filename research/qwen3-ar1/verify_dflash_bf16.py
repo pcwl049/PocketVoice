@@ -116,6 +116,7 @@ if __name__ == "__main__":
     timings.add_argument("--pair-caches", action="store_true", help="Time order-reversed uncached/cached DFlash pairs")
     cli.add_argument("--narrow-head", action="store_true", help="Project only the needed rows to vocabulary logits")
     cli.add_argument("--cache-context", action="store_true", help="Reuse draft context projections after target verification")
+    cli.add_argument("--w8-weights", type=Path, help="Replay a packed W8 draft with BF16 arithmetic")
     args = cli.parse_args()
     if args.max_new < 1:
         cli.error("--max-new must be positive")
@@ -125,7 +126,11 @@ if __name__ == "__main__":
     target = AutoModelForMultimodalLM.from_pretrained(args.checkpoint, local_files_only=True,
                  dtype=torch.bfloat16, attn_implementation="eager").eval()
     processor = AutoProcessor.from_pretrained(args.checkpoint, local_files_only=True)
-    draft = load_release(args.draft, dtype=torch.bfloat16).eval()
+    if args.w8_weights:
+        from quantize_dflash_weights import load_quantized
+        draft = load_quantized(args.draft, args.w8_weights)
+    else:
+        draft = load_release(args.draft, dtype=torch.bfloat16).eval()
     args.output.mkdir(parents=True, exist_ok=True)
     for wav in args.wavs:
         with wave.open(str(wav)) as stream:
@@ -135,6 +140,8 @@ if __name__ == "__main__":
         request = processor.apply_transcription_request(samples).to(target.device, target.dtype)
         result = verify(target, draft, request, args.width, args.paired, args.narrow_head, args.cache_context,
                         args.pair_caches, args.max_new)
+        if args.w8_weights:
+            result["draft_weights"] = "W8 per output channel, BF16 replay"
         result["max_new"] = args.max_new
         if args.cache_context:
             result["cache_context"] = True
