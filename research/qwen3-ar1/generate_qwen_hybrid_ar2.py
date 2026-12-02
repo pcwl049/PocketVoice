@@ -165,6 +165,14 @@ def generate(source):
             std::cout<<"hybrid_kv_sync,"<<total<<','<<previous<<','<<pos<<','
                      <<(pos-previous)*(blocks.size()-nativePrefix)*oraclePairs*heads*headWidth
                      <<','<<auditedCodes<<'\n';''')
+    source = replace_once(source, '''            encode(packed,named(oracleHead.inputs,"hidden"));
+            oracleHead.execute();''', '''            const auto encodeStart=profileStages?Clock::now():Clock::time_point{};
+            encode(packed,named(oracleHead.inputs,"hidden"));
+            const auto graphStart=profileStages?Clock::now():Clock::time_point{};
+            oracleHead.execute();
+            const double graphMs=profileStages?ms(graphStart):0;
+            const double encodeMs=profileStages
+                ? std::chrono::duration<double,std::milli>(graphStart-encodeStart).count() : 0;''')
     start = source.index("            size_t accepted=0, corrected=0;")
     end = source.index("            if (mismatches) break;", start)
     source = source[:start] + r'''            double headMs=0;
@@ -232,8 +240,10 @@ def generate(source):
             total += accepted+corrected;
             std::cout<<"hybrid_round,"<<pos<<','<<rows<<','<<accepted<<','<<nativeMs<<','
                      <<tailMs<<','<<ms(roundStart)<<','<<corrected<<'\n';
-            if (profileStages)
+            if (profileStages) {
                 std::cout<<"hybrid_profile,"<<pos<<','<<mirrorMs<<','<<headMs<<','<<replayMs<<'\n';
+                std::cout<<"hybrid_head_call,"<<pos<<','<<encodeMs<<','<<graphMs<<'\n';
+            }
 ''' + source[end:]
     source = replace_once(source, r'''                 <<ms(hybridStart)<<','<<rejected<<'\n';''',
                           r'''                 <<ms(hybridStart)<<','<<rejected<<','<<targetDrifts<<','<<injected<<'\n';''')
