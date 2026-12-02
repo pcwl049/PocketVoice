@@ -32,6 +32,8 @@ def indexed_logs(directory):
                     raise ValueError(f"Non-contiguous token tape in {path}")
                 active["tokens"].append(int(fields[2]))
                 active["token_ms"].append(float(fields[3]))
+            elif active is not None and fields[0] == "profile":
+                active["profile"] = [float(value) for value in fields[1:]]
             elif active is not None and fields[0] == "stop":
                 active["stop"] = fields[1]
             elif active is not None and fields[0] in STAGES:
@@ -96,9 +98,9 @@ def export(archive, requests, summary_file):
             seen.add(wav)
             matches = [record for record in logs.get(wav, ())
                        if record["tokens"] == segment["tokens"] and record.get("stop") == segment["stop"]
-                       and all(record.get(key) == segment.get(key) for key in STAGES)]
+                       and all(record.get(key) == segment.get(key) for key in (*STAGES, "profile"))]
             if not matches:
-                raise ValueError(f"No raw token and stop record for {wav}")
+                raise ValueError(f"No matching raw token, stop and timing record for {wav}")
             row = matches[-1].copy()
             row.update(id=observation["id"], language=observation["language"], wav=wav,
                        utterance_reference=observation["reference"], prediction=segment["prediction"],
@@ -109,7 +111,7 @@ def export(archive, requests, summary_file):
                 raise ValueError(f"Non-positive segment duration for {wav}")
             warm_ms = row["warm_wall_ms"]
             row["real_time_factor"] = warm_ms / (1000 * row["audio_seconds"]) if warm_ms is not None else None
-            profile = segment.get("profile")
+            profile = row.pop("profile", None)
             row.update(dict(zip(PROFILE, profile, strict=True)) if profile else dict.fromkeys(PROFILE))
             row.update(dict.fromkeys(UNAVAILABLE))
             rows.append(row)
