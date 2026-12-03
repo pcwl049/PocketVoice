@@ -1,0 +1,201 @@
+{
+  "date": "2026-12-03",
+  "device": "onyx SM8735",
+  "android_build_fingerprint": "Redmi/onyx/onyx:17/CP2A.260605.016/OS4.0.0.15.XPACNXM:user/release-keys",
+  "tokenizer_sha256": "6a3ea16b7964ccb586b8ef90b3044470c79a4a7b41968546347de3c04ed3b6eb",
+  "evidence_archive": "build/glm-256-runner/PocketVoice-GLM-capacity-20261203.zip",
+  "cases": {
+    "cantonese-128": {
+      "exit_code": 0,
+      "tokens": [
+        411,
+        41329,
+        323,
+        169,
+        465,
+        177,
+        323,
+        167,
+        44009,
+        53588,
+        490,
+        6575,
+        729,
+        22236,
+        53588,
+        702,
+        13739,
+        438,
+        1751,
+        729,
+        45816,
+        699,
+        137
+      ],
+      "stop": "capacity",
+      "decoder_steps": 127,
+      "last_decoder_position": 126,
+      "exact_reference": true,
+      "timings": {
+        "audio_ms": 5783.36,
+        "prefill_ms": 11428.8,
+        "profile_decoder_setup_ms": 2373.11,
+        "profile_first_token_ms": 19769.3,
+        "profile_request_ms": 22256.3,
+        "profile_decode_ms": 2494.32,
+        "profile_cpu_ms": 3227.74,
+        "profile_peak_rss_kib": 211708.0
+      },
+      "thermal_before": "Thermal Status: 0\n393",
+      "thermal_after": "Thermal Status: 0\n394",
+      "text": "在短短兩週內，美軍和自由法國軍就解放了南法並轉",
+      "cer_edits": 3,
+      "cer_units": 25
+    },
+    "cantonese-256": {
+      "exit_code": 0,
+      "tokens": [
+        411,
+        41329,
+        323,
+        169,
+        2110,
+        323,
+        167,
+        44009,
+        53588,
+        490,
+        6575,
+        729,
+        22236,
+        53588,
+        702,
+        13739,
+        438,
+        1751,
+        729,
+        45816,
+        699,
+        137,
+        1292,
+        11990,
+        326,
+        59253
+      ],
+      "stop": "eos",
+      "decoder_steps": 130,
+      "last_decoder_position": 129,
+      "exact_reference": false,
+      "timings": {
+        "audio_ms": 6004.74,
+        "prefill_ms": 13246.4,
+        "profile_decoder_setup_ms": 1882.66,
+        "profile_first_token_ms": 21299.9,
+        "profile_request_ms": 24584.0,
+        "profile_decode_ms": 3290.14,
+        "profile_cpu_ms": 2844.68,
+        "profile_peak_rss_kib": 211916.0
+      },
+      "thermal_before": "Thermal Status: 0\n394",
+      "thermal_after": "Thermal Status: 0\n394",
+      "text": "在短短兩周內，美軍和自由法國軍就解放了南法並轉向德国。",
+      "cer_edits": 2,
+      "cer_units": 25
+    },
+    "upper-rejected-128": {
+      "exit_code": 1,
+      "exact_reference": true,
+      "thermal_before": "Thermal Status: 0\n394",
+      "thermal_after": "Thermal Status: 0\n394"
+    },
+    "upper-capacity": {
+      "exit_code": 0,
+      "tokens": [
+        4264
+      ],
+      "stop": "capacity",
+      "decoder_steps": 255,
+      "last_decoder_position": 254,
+      "exact_reference": true,
+      "timings": {
+        "audio_ms": 5745.99,
+        "prefill_ms": 32213.1,
+        "profile_decoder_setup_ms": 1709.61,
+        "profile_first_token_ms": 39861.4,
+        "profile_request_ms": 39861.4,
+        "profile_decode_ms": 6.11026,
+        "profile_cpu_ms": 2817.28,
+        "profile_peak_rss_kib": 212136.0
+      },
+      "thermal_before": "Thermal Status: 0\n394",
+      "thermal_after": "Thermal Status: 0\n394"
+    },
+    "upper-limit": {
+      "exit_code": 0,
+      "tokens": [
+        4264
+      ],
+      "stop": "limit",
+      "decoder_steps": 255,
+      "last_decoder_position": 254,
+      "exact_reference": true,
+      "timings": {
+        "audio_ms": 5681.12,
+        "prefill_ms": 32061.4,
+        "profile_decoder_setup_ms": 1310.4,
+        "profile_first_token_ms": 39218.1,
+        "profile_request_ms": 39218.1,
+        "profile_decode_ms": 8.11036,
+        "profile_cpu_ms": 2471.06,
+        "profile_peak_rss_kib": 212316.0
+      },
+      "thermal_before": "Thermal Status: 0\n394",
+      "thermal_after": "Thermal Status: 0\n392"
+    }
+  },
+  "comparison": {
+    "cantonese_128_reproduced": true,
+    "cantonese_256_preserved_128_prefix": false,
+    "cantonese_256_finished_with_eos": true,
+    "upper_distinct_stop_same_token": true,
+    "all_cases_match": false
+  },
+  "cantonese_256_token_differences": [
+    {
+      "bf16_index": 4,
+      "htp_index": 4,
+      "htp_head_input_decoder_position": 108,
+      "bf16_tokens": [
+        465,
+        177
+      ],
+      "htp_tokens": [
+        2110
+      ],
+      "bf16_text": "週",
+      "htp_text": "周"
+    },
+    {
+      "bf16_index": 24,
+      "htp_index": 23,
+      "htp_head_input_decoder_position": 127,
+      "bf16_tokens": [
+        2345,
+        22236
+      ],
+      "htp_tokens": [
+        11990
+      ],
+      "bf16_text": "德國",
+      "htp_text": "德国"
+    }
+  ],
+  "staging": {
+    "uploaded": 14,
+    "copied_from_device": 34,
+    "linked": 0,
+    "duplicate_copies": 21,
+    "cleaned": true
+  },
+  "release_disposition": "Keep 128-slot AR1 as the GLM reference. The 256-slot candidate ran through both upper-bound stop cases and EOS, but failed the frozen Cantonese token gate."
+}
