@@ -197,6 +197,20 @@ RPC 轮询设置。系统热档选择、强制 Nominal、采样失败、Turbo �
 1.7B、容量耗尽后恢复及卸载检查也通过。原始回执位于
 `build/graph-cancel-validation/h05-native-thermal-release-20261203/acceptance-20261203-071507/short/`。
 
+同包前台长测 **68/68** 条匹配文本和首 Head，末条在第 1,801.10 秒发出，
+无 Activity 暂停。请求 P50/P95 为 1,061.92/1,161.21 ms，首 Head 为
+191/202 ms。STOP 在 2.11 秒内确认，监听、转发、暂存和安装状态均按隔离
+验收要求清理。进程 RSS 高水位 598,916 KiB，采样最大 PSS 125,669 KiB。
+充电期间电池 36.1–37.9 °C，68 次原生决策均为热档 0、Turbo 且关闭轮询，
+本轮没有自然热降档，也没有放电能耗样本。
+
+独立 CPU 回退复用同包和同一 1.7B 图包。模型传输中断后重新校验已上传
+文件并继续。段 411 在四次 Head 后触发容量回退，同一连接获得 CPU 文本，
+段 412 恢复 HTP，正常 STOP 后通过卸载检查。联合报告可从
+`build/graph-cancel-validation/h05-native-thermal-release-20261203/PocketVoice-H05-signed-APK-acceptance-20261203.zip`
+解包后运行 `python -B scripts/report_ar1_release_soak.py soak short --require-current-evidence --cpu-hz 100 --cpu-receipt cpu-fallback` 复算。
+[联合验收摘要](evidence/h05-signed-apk-acceptance-20261203.json)
+
 复现时在 `src/mobile` 使用 `gradlew.bat --offline --no-daemon --max-workers=1
 --init-script <隔离签名配置> -PsttUseQnn=true -PsttQwenProbes=false :app:assembleRelease`。
 隔离配置沿用原验收包的 Release 测试证书及 `com.stt.mobile.ar1validation` 包名。
