@@ -183,10 +183,13 @@ def calibration_run_report(gates_path, evidence_path, *, trusted_signers=None, i
     trace, observations = bind_runs(root, evidence, prereg, frozen, cohort, metadata, environment, profiles, inputs)
     custodian_id = settings["custodian_id"]
     require(clean(custodian_id), "Missing independent calibration custodian")
+    operators = {arm: evidence[arm].get("operator_id") for arm in ARMS}
+    require(all(clean(operator) and operator != custodian_id for operator in operators.values()),
+            "G08 custodian must be independent of the identified run operators")
     statement = dict(gate="G08", scope="D-adapt paired calibration and wizard observations",
                      custodian_id=custodian_id, binding=dict(
                          gates_sha256=policy_sha, preregistration_sha256=prereg_sha, cohort=cohort,
-                         primary_route=route, environment=environment, arms=trace,
+                         primary_route=route, environment=environment, arms=trace, operators=operators,
                          observations_sha256={key: record[key]["sha256"] for key in ("profiles", "wizard")}))
     accuracy = None
     if "accuracy" in record:
@@ -201,8 +204,6 @@ def calibration_run_report(gates_path, evidence_path, *, trusted_signers=None, i
         from pv_next_critical import evaluate_critical
 
         require(route == "latency", "Timing observations do not match the frozen primary route")
-        require(all(clean(evidence[arm]["operator_id"]) and evidence[arm]["operator_id"] != custodian_id for arm in ARMS),
-                "G08 timing custodian is not independent of the run operators")
         latency = latency_spec(policy, gate, settings, record["latency"], root, cohort, targets, inputs)
         critical_gate, = [item for item in policy["gates"] if item["id"] == "G04"]
         # The zero-minute arm is the comparison baseline for this same-version experiment.
@@ -221,7 +222,6 @@ def calibration_run_report(gates_path, evidence_path, *, trusted_signers=None, i
             "source_sha256": {arm: {kind: record["latency"]["sources"][arm][kind]["sha256"] for kind in TIMING_SOURCES}
                               for arm in ARMS},
             "prediction_sha256": {arm: record["latency"]["predictions"][arm]["sha256"] for arm in ARMS},
-            "operators": {arm: evidence[arm]["operator_id"] for arm in ARMS},
             "critical_statement_sha256": sha256(statement_bytes(critical["custody_statement"])).hexdigest(),
         }
     sealed = trusted_signers is not None and "custody_seal" in record

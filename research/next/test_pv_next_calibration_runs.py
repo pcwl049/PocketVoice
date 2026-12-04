@@ -56,6 +56,7 @@ class CalibrationRunTests(unittest.TestCase):
             identity = dict(id=arm, configuration_sha256=sha(arm))
             self.prereg[arm] = identity.copy()
             self.evidence[arm] = dict(**identity, run_id=arm, kind="measured", environment=self.environment.copy(),
+                                      operator_id="fixture-operator",
                                       started_at="2026-01-03T00:00:00Z", completed_at="2026-01-03T00:06:00Z",
                                       calibration_budget_ms=180000 if arm == "candidate" else 0,
                                       state_reset=dict(run_id=arm, source="observed_state_reset", profiles_cleared=True,
@@ -166,6 +167,30 @@ class CalibrationRunTests(unittest.TestCase):
         self.wizard[-1]["events"][-1]["monotonic_ms"] = 803200
         with self.assertRaisesRegex(ValueError, "seal does not match"):
             self.report(trust)
+
+    def test_both_routes_require_independent_run_operators(self):
+        for route in ("accuracy", "latency"):
+            self.prereg["g08"]["primary_route"] = route
+            for arm in ("baseline", "candidate"):
+                for operator in (None, " ", self.prereg["g08"]["custodian_id"]):
+                    with self.subTest(route=route, arm=arm, operator=operator):
+                        if operator is None:
+                            del self.evidence[arm]["operator_id"]
+                        else:
+                            self.evidence[arm]["operator_id"] = operator
+                        with self.assertRaisesRegex(ValueError, "independent of the identified run operators"):
+                            self.report()
+                        self.evidence[arm]["operator_id"] = "fixture-operator"
+
+    def test_seal_binds_both_run_operators(self):
+        pending = self.report()
+        trust = self.seal(pending)
+        for arm in ("baseline", "candidate"):
+            with self.subTest(arm=arm):
+                self.evidence[arm]["operator_id"] = "different-operator"
+                with self.assertRaisesRegex(ValueError, "seal does not match"):
+                    self.report(trust)
+                self.evidence[arm]["operator_id"] = "fixture-operator"
 
     def test_gate_uses_acoustic_accuracy_only_after_custodian_seals_the_pair(self):
         from pv_next_targeted import ACOUSTIC
