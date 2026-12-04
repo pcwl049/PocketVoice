@@ -54,6 +54,13 @@ static bool isCpuFallbackBackend(const std::string& backendName) {
 
 using TimingClock = std::chrono::steady_clock;
 
+static uint32_t senseVoiceTrialCapacity([[maybe_unused]] const stt::SttEngine& engine) noexcept {
+#if STT_SENSEVOICE_CAPACITY_TRIAL
+    if (engine.backendType() == stt::BackendType::SenseVoiceQnn) return 160000;
+#endif
+    return 0;
+}
+
 static void logSegmentTiming(const stt::AudioData& audio, TimingClock::time_point engineRun,
                              const char* stage, TimingClock::time_point timestamp,
                              const char* path = "none", const char* configuredBackend = "unknown") {
@@ -90,6 +97,12 @@ static void recognizeOneAudio(stt::SttEngine& engine, stt::NetworkServer& server
         timing("no_reply_too_short");
         LOGI("  Too short, skipping");
         if (!audio.samples.empty()) server.rejectAudio(audio, stt::wire::AudioFailure::InvalidAudio);
+        return;
+    }
+
+    if (const auto limit = senseVoiceTrialCapacity(engine); limit && audio.samples.size() > limit) {
+        timing("no_reply_trial_capacity");
+        server.rejectAudio(audio, stt::wire::AudioFailure::Capacity);
         return;
     }
 
@@ -298,14 +311,9 @@ static void runEngine() {
 
     stt::NetworkServer server;
     const auto budget = engine.tokenBudget();
-    uint32_t capacity = engine.maxAudioSamples();
-#if STT_SENSEVOICE_CAPACITY_TRIAL
-    if (engine.backendType() == stt::BackendType::SenseVoiceQnn) {
-        capacity = 160000;
-        LOGI("SenseVoice capacity trial: %u samples", capacity);
-    }
-#endif
-    server.setAudioCapacity(capacity, budget.preferredSamples);
+    const auto trialCapacity = senseVoiceTrialCapacity(engine);
+    if (trialCapacity) LOGI("SenseVoice capacity trial: %u samples", trialCapacity);
+    server.setAudioCapacity(trialCapacity ? trialCapacity : engine.maxAudioSamples(), budget.preferredSamples);
 #if STT_STAGE_AUDIO_TRIAL
     std::error_code markerError;
     server.setStagedAudioEnabled(std::filesystem::is_regular_file(
