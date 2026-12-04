@@ -184,7 +184,8 @@ def require_distinct_arms(policy, evidence):
             "baseline and candidate identities are not distinct")
 
 
-def final_publications(policy, evidence, root, prereg, frozen, rows, trace):
+def final_publications(policy, evidence, root, prereg, frozen, rows, trace, *,
+                       publication_key="final_publication"):
     """Check per-arm display observations, including explicit no-publication outcomes."""
     require_distinct_arms(policy, evidence)
     publications, endings, paths = {}, [], []
@@ -194,7 +195,7 @@ def final_publications(policy, evidence, root, prereg, frozen, rows, trace):
         require(end > utc_time(run["started_at"]), f"{arm}: invalid capture interval")
         require(run["publication_source"] == "observed_display", f"{arm}: displayed text capture required")
         endings.append(end)
-        publication = run["final_publication"]
+        publication = run[publication_key]
         source = receipt(root, publication)
         paths.append(source)
         values = {}
@@ -208,7 +209,7 @@ def final_publications(policy, evidence, root, prereg, frozen, rows, trace):
                      (item["outcome"] == "not_published" and visible == "")),
                     f"{arm}: expected displayed text or explicit no-publication outcome")
             values[uid] = item
-        require(set(values) == set(rows), f"{arm}: expected final publication for every D-core input")
+        require(set(values) == set(rows), f"{arm}: expected final publication for every selected input")
         trace[arm] = dict(run_id=run["run_id"], id=run["id"],
                           configuration_sha256=run["configuration_sha256"],
                           started_at=run["started_at"], completed_at=run["completed_at"],
@@ -377,6 +378,19 @@ def decide(gates_path, evidence_path=None, trusted_signers=None, *, include_cust
                                      include_custody_statement=include_custody_statement)
                 except (KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
                     result["missing"].append(f"G06 evidence incomplete or invalid: {exc}")
+        elif gate_id == "G07":
+            if policy["status"] != "frozen":
+                result["missing"].append("frozen gate policy")
+            if evidence is None or evidence["scope"] != "D-core" or "targeted" not in evidence:
+                result["missing"].append("frozen targeted D-core inputs and sealed paired results")
+            if not result["missing"]:
+                from pv_next_targeted import decide_targeted
+                try:
+                    decide_targeted(gate, policy, policy_sha, evidence, evidence_path.resolve().parent,
+                                    result, trusted_signers=trusted_signers,
+                                    include_custody_statement=include_custody_statement)
+                except (KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
+                    result["missing"].append(f"G07 evidence incomplete or invalid: {exc}")
         elif gate_id == "G10":
             if policy["status"] != "frozen":
                 result["missing"].append("frozen gate policy")

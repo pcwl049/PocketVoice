@@ -167,6 +167,89 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(find(failed, "G06")["status"], "fail")
         self.assertEqual(find(failed, "G01")["status"], "fail")
 
+    @patch.object(decisions, "validate_core_cohort", return_value={})
+    def test_targeted_routes_bind_frozen_inputs_and_signatures(self, _cohort):
+        from pv_next_confirmation_blind import statement_bytes
+        from pv_next_targeted import ACOUSTIC, METHOD, TERMINOLOGY
+
+        ids = [uid for uid, _, _ in self.ref_rows]
+        rights = self.put("target-rights.json", dict(
+            scope="G07 confirmation", custodian_id="fixture-steward", authorized_at=self.prereg["frozen_at"],
+            audio_sha256=[sha(uid) for uid in ids]))
+        settings = self.prereg["g07"] = dict(target=ACOUSTIC, method=METHOD, min_baseline_errors=3,
+                                            utterance_ids=ids, rights=self.receipt(rights))
+        self.predictions("baseline", dict.fromkeys(ids, ""))
+        for arm in ("baseline", "candidate"):
+            self.evidence[arm]["targeted_predictions"] = self.evidence[arm]["predictions"].copy()
+        record = self.evidence["targeted"] = {}
+
+        def report(signers=None):
+            self.evidence["preregistration"] = self.receipt(self.put("prereg.json", self.prereg))
+            result = decisions.decide(self.gates, self.put("evidence.json", self.evidence),
+                                      trusted_signers=signers, include_custody_statement=True)
+            return next(gate for gate in result["gates"] if gate["id"] == "G07")
+
+        def seal(label):
+            statement = self.root / label
+            statement.write_bytes(statement_bytes(report()["custody_statement"]))
+            subprocess.run(["ssh-keygen", "-Y", "sign", "-n", "pocketvoice-g07", "-f", str(key), str(statement)],
+                           check=True, capture_output=True)
+            record["custody_seal"] = dict(statement=self.receipt(statement),
+                                           signature=self.receipt(statement.with_suffix(".sig")))
+
+        unsigned = report()
+        self.assertEqual(unsigned["status"], "undetermined")
+        self.assertEqual(unsigned["measurement"]["relative_error_reduction"], 1)
+        self.assertTrue(unsigned["measurement"]["below_recommended_screening_floor"])
+        key, trust = self.root / "target-steward", self.root / "target-allowed"
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+        trust.write_text("fixture-steward " + key.with_suffix(".pub").read_text(encoding="utf-8"), encoding="utf-8")
+        seal("acoustic")
+        self.assertEqual(report(trust)["status"], "pass")
+        settings["utterance_ids"] = ["unknown"]
+        self.assertIn("distinct frozen D-core", report(trust)["missing"][0])
+        settings["utterance_ids"] = ids
+
+        settings["target"] = TERMINOLOGY
+        opportunities = [dict(utterance_id=uid, audio_sha256=sha(uid), opportunity_id=uid,
+                              category="entities", span=[0, 1]) for uid in ids]
+        settings["opportunities"] = self.receipt(self.jsonl("entity-opportunities.jsonl", opportunities))
+        for arm in ("baseline", "candidate"):
+            run = self.evidence[arm]
+            run.update(completed_at="2026-01-02T00:05:00Z", publication_source="observed_display",
+                       critical_rating_source="blinded_semantic_adjudication")
+            run["targeted_publication"] = self.receipt(self.jsonl(f"entity-display-{arm}.jsonl", [
+                dict(utterance_id=uid, audio_sha256=sha(uid), outcome="published", published_text=raw)
+                for uid, _, raw in self.ref_rows]))
+            run["targeted_ratings"] = self.receipt(self.jsonl(f"entity-ratings-{arm}.jsonl", [
+                dict(opportunity_id=uid, correct=arm == "candidate",
+                     publication_sha256=run["targeted_publication"]["sha256"],
+                     opportunities_sha256=settings["opportunities"]["sha256"]) for uid in ids]))
+
+        self.assertIn("seal does not match", report(trust)["missing"][0])
+        seal("terminology")
+        qualified = report(trust)
+        self.assertEqual(qualified["status"], "pass")
+        self.assertEqual(qualified["measurement"]["metric"], "entity opportunity error rate")
+        self.assertEqual(qualified["measurement"]["baseline_errors"], 3)
+        (self.root / "entity-ratings-candidate.jsonl").write_text("", encoding="utf-8")
+        self.assertIn("SHA-256 mismatch", report(trust)["missing"][0])
+
+    def test_targeted_point_interval_and_sample_requirements(self):
+        from pv_next_targeted import targeted_measurement
+
+        def decide_cells(cells, min_baseline_errors=10):
+            return targeted_measurement(dict(zip("zem", cells)), self.prereg, 0.95, 0.2, 50,
+                                        min_baseline_errors)
+
+        self.assertEqual(decide_cells([(10, 8, 20)] * 3)[0], "pass")
+        self.assertEqual(decide_cells([(10, 9, 20)] * 3)[0], "fail")
+        self.assertEqual(decide_cells([(10, 0, 20), (10, 9, 20), (10, 11, 20)])[0], "undetermined")
+        self.assertEqual(decide_cells([(10, 0, 20)] * 3, min_baseline_errors=31)[0], "undetermined")
+        self.assertIsNone(decide_cells([(0, 0, 20)] * 3)[2]["relative_error_reduction"])
+        with self.assertRaisesRegex(ValueError, "at least 3 independent clusters"):
+            decide_cells([(10, 0, 20)] * 2)
+
     def test_zero_calibration_requires_all_same_report_dependencies(self):
         indexed = {f"G{i:02}": {"status": "pass"} for i in range(2, 7)}
         indexed["G06"].update(measurement=dict(custody_seal_verified=True, calibration_seconds=0,

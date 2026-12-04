@@ -28,17 +28,14 @@ def bound(rows, tail):
     return bounded_cluster_ratio_interval(((yes, 0, total) for yes, total in rows), tail_probability=tail)
 
 
-def critical_opportunities(gate, settings, root, rows, publications, evidence, trace, confidence):
-    categories = gate["critical_subsets"]["separate_scoring_opportunities"]
-    required = {"numbers/units", "negation", "entities", "leading/trailing omissions"}
-    require(set(categories) == required and len(categories) == len(required), "Invalid critical-subset policy")
+def paired_opportunity_verdicts(settings, root, rows, publications, evidence, trace, categories,
+                                *, ratings_key="critical_ratings"):
     opportunities = indexed(load_jsonl(receipt(root, settings["opportunities"])), "opportunity_id")
     trace["opportunities_sha256"] = settings["opportunities"]["sha256"]
     distinct = set()
-    cluster_ids = clusters(rows)
     for item in opportunities.values():
         uid, category = item["utterance_id"], item["category"]
-        require(uid in rows and category in required, "Opportunity outside frozen critical categories or D-core")
+        require(uid in rows and category in categories, "Opportunity outside frozen critical categories or D-core")
         source = rows[uid]
         start, end = interval(item["span"], source["end_sample"] - source["start_sample"])
         require(item["audio_sha256"] == source["audio_sha256"], "Critical opportunity audio does not match D-core")
@@ -49,23 +46,33 @@ def critical_opportunities(gate, settings, root, rows, publications, evidence, t
     for arm in ARMS:
         run = evidence[arm]
         require(run["critical_rating_source"] == "blinded_semantic_adjudication", "Critical verdicts must be blinded semantic judgments")
-        grades = indexed(load_jsonl(receipt(root, run["critical_ratings"])), "opportunity_id")
+        grades = indexed(load_jsonl(receipt(root, run[ratings_key])), "opportunity_id")
         require(set(grades) == set(opportunities), "Critical verdicts must cover all frozen opportunities")
         for key, grade in grades.items():
             require(type(grade["correct"]) is bool
                     and grade["publication_sha256"] == trace[arm]["final_publication_sha256"]
                     and grade["opportunities_sha256"] == trace["opportunities_sha256"],
                     "Critical verdict missing or bound to a different publication")
-        trace[arm]["critical_ratings_sha256"] = run["critical_ratings"]["sha256"]
+        trace[arm][f"{ratings_key}_sha256"] = run[ratings_key]["sha256"]
         checks[arm] = grades
 
-    # All rates share the source dependency components. Keep the counts paired.
-    grouped = {category: defaultdict(lambda: [0, 0, 0, 0, 0, 0]) for category in categories}
-    harm_by_cluster = defaultdict(lambda: [0, 0])
     for key, item in opportunities.items():
         uid = item["utterance_id"]
         baseline, candidate = (checks[arm][key]["correct"] and
                                publications[arm][uid]["outcome"] == "published" for arm in ARMS)
+        yield item, baseline, candidate
+
+
+def critical_opportunities(gate, settings, root, rows, publications, evidence, trace, confidence):
+    categories = gate["critical_subsets"]["separate_scoring_opportunities"]
+    required = {"numbers/units", "negation", "entities", "leading/trailing omissions"}
+    require(set(categories) == required and len(categories) == len(required), "Invalid critical-subset policy")
+    cluster_ids = clusters(rows)
+    grouped = {category: defaultdict(lambda: [0, 0, 0, 0, 0, 0]) for category in categories}
+    harm_by_cluster = defaultdict(lambda: [0, 0])
+    for item, baseline, candidate in paired_opportunity_verdicts(
+            settings, root, rows, publications, evidence, trace, required):
+        uid = item["utterance_id"]
         totals = grouped[item["category"]][cluster_ids[uid]]
         totals[0] += 1
         totals[1] += not baseline
