@@ -8,6 +8,7 @@ import sys
 import tarfile
 
 from import_librispeech_dev import SHA256 as DEV_SHA256, flac_stream_info
+from pv_next_ascend_audio_identity import ANCHOR_SAMPLES, active_anchors, shared_spans
 from pv_next_eval import duplicate_keys, invalid_constant, require
 from pv_next_librispeech_packet import (ARCHIVE_BYTES, ARCHIVE_SHA256, FLAC_NAME, LICENSE_SHA256,
                                          select, used_utterances)
@@ -37,10 +38,10 @@ def canonical_pcm_identity(audio):
         input=audio, capture_output=True, check=True, timeout=30).stdout
     require(len(decoded) == channels * 2 * samples, "Decoded sample count does not match FLAC")
     return dict(audio_sha256=sha256(audio).hexdigest(), pcm_s16le_sha256=sha256(decoded).hexdigest(),
-                sample_rate=rate, samples=samples)
+                sample_rate=rate, samples=samples), decoded
 
 
-def archive_identities(stream, split, wanted):
+def archive_identities(stream, split, wanted, pcm=None):
     length, expected = (ARCHIVE_BYTES, ARCHIVE_SHA256) if split == "test-clean" else (DEV_BYTES, DEV_SHA256)
     source = ArchiveStream(stream, length)
     found, inventory = {}, {}
@@ -78,7 +79,31 @@ def archive_identities(stream, split, wanted):
     require(not source.remaining and source.digest.hexdigest() == expected and license_seen,
             "Publisher archive identity changed")
     require(found.keys() == wanted, "Requested utterance missing from publisher archive")
-    return {uid: canonical_pcm_identity(audio) for uid, audio in found.items()}, inventory
+    identities = {}
+    for uid, audio in found.items():
+        identity, decoded = canonical_pcm_identity(audio)
+        if pcm is not None:
+            require(identity["sample_rate"] == 16000 and len(decoded) == 2 * identity["samples"],
+                    "Shared-span audit requires 16 kHz mono PCM")
+            pcm[uid] = decoded
+        identities[uid] = identity
+    return identities, inventory
+
+
+def shared_audio(history, candidates):
+    anchors = {uid: active_anchors(pcm) for uid, pcm in candidates.items()}
+    historical_matches = {}
+    for uid, pcm in history.items():
+        shared_spans(pcm, anchors, historical_matches, uid)
+    internal_matches = {}
+    for uid, pcm in candidates.items():
+        shared_spans(pcm, anchors, internal_matches, uid, within_candidate=True)
+    quarantine = historical_matches.keys() | internal_matches.keys()
+    quarantine.update(match["source_row"] for match in internal_matches.values())
+    return dict(anchor_samples=ANCHOR_SAMPLES, stride_samples=ANCHOR_SAMPLES, tail_anchor=True,
+                candidates_with_active_anchors=sum(bool(chunks) for chunks in anchors.values()),
+                historical_matches=historical_matches, internal_matches=internal_matches,
+                quarantined_utterances=sorted(quarantine))
 
 
 def decode_json(text):
@@ -90,6 +115,7 @@ def main():
     parser.add_argument("--used-manifest", type=Path, action="append", required=True)
     parser.add_argument("--used-timeline", type=Path, action="append", default=[])
     parser.add_argument("--membership", type=Path, required=True, help="Previously staged English test membership")
+    parser.add_argument("--check-shared-spans", action="store_true", help="Check sample-aligned active PCM spans")
     args = parser.parse_args()
     logs = args.used_manifest + args.used_timeline
     require(len(set(logs)) == len(logs), "Duplicate history input path")
@@ -103,8 +129,10 @@ def main():
     staged = [decode_json(line) for line in membership.decode("utf-8").splitlines()]
     wanted = {row["utterance_id"].rsplit(":", 1)[-1] for row in staged}
     source = sys.stdin.buffer
-    history, _ = archive_identities(source, "dev-clean", known)
-    found, inventory = archive_identities(source, "test-clean", wanted)
+    history_pcm = {} if args.check_shared_spans else None
+    candidate_pcm = {} if args.check_shared_spans else None
+    history, _ = archive_identities(source, "dev-clean", known, pcm=history_pcm)
+    found, inventory = archive_identities(source, "test-clean", wanted, pcm=candidate_pcm)
     require(not source.read(1), "Extra bytes after the two publisher archives")
     require(len(inventory) == 2620 and len(staged) == 200 and staged == select(inventory),
             "Staged membership does not match the fixed publisher cohort")
@@ -124,7 +152,9 @@ def main():
         require(len(unique) == len(found) and not unique & used, "Exact English audio identity collision")
     decoder = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True,
                              check=True, timeout=5).stdout.splitlines()[0]
-    print(json.dumps(dict(status="exact_audio_isolation_checked", archive_sha256=ARCHIVE_SHA256,
+    spans = shared_audio(history_pcm, candidate_pcm) if args.check_shared_spans else None
+    print(json.dumps(dict(status="shared_audio_requires_quarantine" if spans and spans["quarantined_utterances"]
+                          else "exact_audio_isolation_checked", archive_sha256=ARCHIVE_SHA256,
                           dev_archive_sha256=DEV_SHA256,
                           membership_sha256=sha256(membership).hexdigest(), history=historical_inputs,
                           decoder=decoder,
@@ -132,7 +162,7 @@ def main():
                           historical_readers=len(history_readers), holdout_utterances=len(found),
                           holdout_readers=len(holdout_readers), exact_identity_collisions=0,
                           transcript_members_opened=0, model_runs=0, formally_admitted=0,
-                          identities=found), sort_keys=True))
+                          identities=found, shared_pcm_spans=spans), sort_keys=True))
 
 
 if __name__ == "__main__":
