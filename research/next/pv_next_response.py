@@ -109,9 +109,12 @@ def validate_display(view, entry, fragments, publication):
     stamps = []
     for identifier, shown in visible.items():
         tick = timestamp(shown["observed_ns"])
-        require(shown["packet_sha256"] == fragments[identifier]["packet_sha256"]
+        sent = fragments[identifier]
+        require(shown["packet_sha256"] == sent["packet_sha256"]
                 and (not stamps or tick >= stamps[-1]),
                 "VRChat observation differs from the sent packet order")
+        require(shown.get("rendered_fragment_sha256") == sent["text_sha256"],
+                "VRChat fragment observation does not match the text in the actual UDP packet")
         stamps.append(tick)
     # Remote timestamps remain in the receiving clock. No cross-clock latency
     # is inferred from a valid display order.
@@ -128,6 +131,7 @@ def verify_packet(packet):
     raw, null, trailer = data[len(prefix):].partition(b"\x00")
     require(null and bool(raw.decode("utf-8").strip()) and len(trailer) <= 3 and not any(trailer),
             "Captured ChatBox payload is empty or malformed")
+    return hashlib.sha256(raw).hexdigest()
 
 
 def source_ledgers(root, run, cases, trace):
@@ -267,11 +271,11 @@ def load_arm(evidence, root, arm, cases, rows, publications, trace, caps, stream
                 text_failures += 1
                 violations += fragment["terminal_ns"] - queued > caps["text_ns"]
                 continue
-            verify_packet(fragment)
+            text_sha256 = verify_packet(fragment)
             sent = timestamp(fragment["sent_ns"])
             require(queued <= eligible <= sent and (not times or times[-1] <= sent), "Local send order is invalid")
             times.append(sent)
-            successful[identifier] = fragment
+            successful[identifier] = dict(packet_sha256=fragment["packet_sha256"], text_sha256=text_sha256)
             lag = (sent - eligible) / 1_000_000
             last_send[uid] = max(last_send[uid], lag)
             violations += sent - queued > caps["text_ns"]

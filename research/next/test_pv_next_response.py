@@ -115,6 +115,7 @@ class ResponseTests(unittest.TestCase):
                 tables["vrchat_display_timing"].append(dict(**fields, surface="VRChat", observer_id="synthetic-observer",
                     publication_id=uid, rendered_text_sha256=sha(uid), receiver_clock_id="other-clock",
                     fragments=[dict(fragment_id=fragment["fragment_id"], packet_sha256=fragment["packet_sha256"],
+                                    rendered_fragment_sha256=sha(fragment["fragment_id"]),
                                     observed_ns=j + 1) for j, fragment in enumerate(fragments)]))
             for name, entries in tables.items():
                 run[name] = write(f"{arm}-{name}.jsonl", entries, jsonl=True)
@@ -213,6 +214,14 @@ class ResponseTests(unittest.TestCase):
         self.assertIn("UDP bytes differ", result()["missing"][0])
         sent["udp_payload_hex"] = correct_bytes
         update("pc_publication_timing", "sender_capture")
+
+        shown = view["fragments"][0]
+        correct_text = shown["rendered_fragment_sha256"]
+        shown["rendered_fragment_sha256"] = sha("different rendered fragment")
+        update("vrchat_display_timing", "receiver_capture")
+        self.assertIn("text in the actual UDP packet", result()["missing"][0])
+        shown["rendered_fragment_sha256"] = correct_text
+        update("vrchat_display_timing", "receiver_capture")
 
         dropped = physical_sends[1]
         dropped.update(outcome="expired", terminal_ns=dropped["sent_ns"] + 7_000_000_000)
