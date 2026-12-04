@@ -55,6 +55,7 @@ private:
     bool sendNextAudioLocked();
     void finishQueuedAudio(uint32_t segmentId, const char* outcome, const char* failure = nullptr);
     void discardExpiredAudioLocked(std::chrono::steady_clock::time_point now);
+    bool expireInFlightAudioLocked(std::chrono::steady_clock::time_point now);
     void traceAudioFlow(const char* event, uint32_t id, size_t samples,
                         std::chrono::steady_clock::time_point now, std::chrono::steady_clock::time_point queued);
     void auditAudioFlow(const char* event, uint32_t id, size_t samples);

@@ -20,7 +20,7 @@ if errorlevel 1 (
   popd
   exit /b 2
 )
-network_capacity_test.exe
+network_capacity_test.exe %*
 set "TEST_RESULT=%ERRORLEVEL%"
 popd
 exit /b %TEST_RESULT%

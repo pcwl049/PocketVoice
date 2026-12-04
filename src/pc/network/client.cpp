@@ -320,6 +320,7 @@ void NetworkClient::finishQueuedAudio(uint32_t segmentId, const char* outcome, c
         std::lock_guard lock(m_audioMutex);
         if (!m_connected || m_inFlightAudio != segmentId || (failure && !m_requestedTerminalDetails)) return;
         const auto now = SteadyClock::now();
+        if (expireInFlightAudioLocked(now)) return;
         traceAudioFlow(outcome, segmentId, 0, now, now);
         if (failure) {
             m_audioDropped = true;
@@ -364,10 +365,7 @@ const char* NetworkClient::checkAudioProblem() {
     std::lock_guard lock(m_audioMutex);
     const auto now = std::chrono::steady_clock::now();
     discardExpiredAudioLocked(now);
-    if (m_connected && m_inFlightAudio && now >= m_audioDeadline) {
-        traceAudioFlow("timeout", *m_inFlightAudio, 0, now, now);
-        m_connected = false;
-        shutdown(m_impl->socket, SD_BOTH);
+    if (expireInFlightAudioLocked(now)) {
         return "Phone did not complete the audio request";
     }
     if (m_expiredAudio) {
@@ -375,6 +373,15 @@ const char* NetworkClient::checkAudioProblem() {
         return "Audio expired while waiting for the phone";
     }
     return std::exchange(m_audioFailure, nullptr);
+}
+
+bool NetworkClient::expireInFlightAudioLocked(SteadyClock::time_point now) {
+    if (!m_connected || !m_inFlightAudio || now < m_audioDeadline) return false;
+    traceAudioFlow("timeout", *m_inFlightAudio, 0, now, now);
+    m_connected = false;
+    shutdown(m_impl->socket, SD_BOTH);
+    m_audioCv.notify_all();
+    return true;
 }
 
 void NetworkClient::setTextCallback(TextCallback callback) {
@@ -455,6 +462,7 @@ void NetworkClient::receiveThread() {
                 finishQueuedAudio(control->value, "no_text");
             } else if (control && control->kind == wire::ControlKind::Accepted) {
                 std::lock_guard lock(m_audioMutex);
+                if (expireInFlightAudioLocked(SteadyClock::now())) break;
                 if (m_connected && m_requestedTerminalDetails && m_inFlightAudio == control->value && !m_inFlightAccepted) {
                     m_inFlightAccepted = true;
                     const auto now = SteadyClock::now();
@@ -481,8 +489,13 @@ void NetworkClient::receiveThread() {
         if (!message) break;
         {
             std::lock_guard lock(m_audioMutex);
+            if (!m_connected || expireInFlightAudioLocked(SteadyClock::now())) break;
             if (m_audioCapacity && (!message->hasSegmentId() || m_inFlightAudio != message->segment_id)) {
                 continue;
+            }
+            if (m_audioCapacity) {
+                // The on-time reply owns this request through the publication callback.
+                m_audioDeadline = (SteadyClock::time_point::max)();
             }
             if (message->hasSegmentId()) auditAudioFlow("reply_available", message->segment_id, 0);
         }

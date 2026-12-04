@@ -348,11 +348,59 @@ void runCase(bool negotiated, bool expires = false, bool rejects = false,
     }
     peer.get();
 }
+
+void runLateTerminalCase() {
+    Socket listener(socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    expect(bind(listener.handle, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) == 0, "bind loopback");
+    expect(listen(listener.handle, 1) == 0, "listen for late terminal case");
+    int addrSize = sizeof(addr);
+    expect(getsockname(listener.handle, reinterpret_cast<sockaddr*>(&addr), &addrSize) == 0, "get ephemeral port");
+    const std::vector<float> samples{0.25f, 0.5f};
+    auto peer = std::async(std::launch::async, [&] {
+        expect(readable(listener.handle, 5000), "late-terminal client connect timed out");
+        Socket socket(accept(listener.handle, nullptr, nullptr));
+        const DWORD timeout = 5000;
+        expect(setsockopt(socket.handle, SOL_SOCKET, SO_RCVTIMEO,
+                          reinterpret_cast<const char*>(&timeout), sizeof(timeout)) == 0,
+               "set bounded peer reads");
+        receiveProbe(socket.handle);
+        sendAll(socket.handle, wire::encodeControl(wire::ControlKind::CapacityReply, 4));
+        receiveFrame(socket.handle); // Profile request
+        receiveFrame(socket.handle); // Terminal details request
+        receiveAudio(socket.handle, 301, samples);
+        std::this_thread::sleep_for(30500ms);
+        sendText(socket.handle, 301, "late final");
+        expectClose(socket.handle);
+    });
+    size_t publications = 0;
+    size_t timeouts = 0;
+    NetworkClient client;
+    client.setTextCallback([&](const TextResult&) { ++publications; });
+    client.setAudioFlowObserver([&](const char* event, uint64_t, uint32_t id, size_t) {
+        if (std::string_view(event) == "timeout" && id == 301) ++timeouts;
+    });
+    expect(client.connect("127.0.0.1", ntohs(addr.sin_port)), "connect late-terminal client");
+    expect(client.sendFinalAudio({samples}, 301), "send final audio for late-terminal case");
+    // Deliberately leave the capture poll idle. The receiver must enforce the deadline itself.
+    const bool complete = client.waitForQueuedAudio(35s);
+    client.disconnect();
+    peer.get();
+    expect(!complete && publications == 0 && timeouts == 1,
+           "late final must time out without producing a publishable callback");
+}
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     try {
         Winsock winsock;
+        if (argc == 2 && std::string_view(argv[1]) == "--late-terminal") {
+            runLateTerminalCase();
+            std::puts("Late negotiated final timed out without publication");
+            return 0;
+        }
         runCase(true);
         std::puts("Negotiated capacity: Accepted keeps pacing, matching NoText/Text complete ordered chunks");
         runCase(false);
