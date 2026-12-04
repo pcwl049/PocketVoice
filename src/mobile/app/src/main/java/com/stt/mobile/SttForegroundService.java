@@ -169,7 +169,8 @@ public class SttForegroundService extends Service {
             completeStop("error: 本机识别引擎不可用");
             return START_NOT_STICKY;
         }
-        prepareRecognition(intent, intent != null && intent.getBooleanExtra(EXTRA_ORDINARY, false));
+        // START_STICKY can recreate the service without the original intent.
+        prepareRecognition(intent, intent == null || intent.getBooleanExtra(EXTRA_ORDINARY, false));
         return START_STICKY;
     }
 
