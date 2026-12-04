@@ -55,6 +55,7 @@ def reconcile(lines, pid, run):
 
     pending, events, rejected = deque(), [], []
     last_ns, last_job, peak = run * 1000, 0, 0
+    cancelling = False
     for sequence in ordered:
         job, connection, segment, final, kind, depth, ns = rows[sequence]
         job, depth, ns = int(job), int(depth), int(ns)
@@ -64,6 +65,9 @@ def reconcile(lines, pid, run):
         row = dict(ns=ns, queue="android_audio_jobs", id=f"{pid}:{run}:{job}",
                    sequence=sequence, connection=identity[1], segment=identity[2], final=identity[3],
                    raw_event=kind, pending=depth)
+        require(not cancelling or kind in {"cancelled", "rejected"},
+                "Android queue changed after cancellation")
+        cancelling = cancelling or kind == "cancelled"
         if kind in {"enqueued", "rejected"}:
             require(job == last_job + 1, "Android queue job sequence is inconsistent")
             last_job = job

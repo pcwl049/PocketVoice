@@ -43,6 +43,7 @@ class AndroidQueueTests(unittest.TestCase):
             (self.rows[:3] + self.rows[4:-1] + [log("PV_QUEUE_END run_us=100 events=4 pending=0")],
              "Gap in Android queue sequence"),
             (self.rows + [self.rows[1]], "follows its closing marker"),
+            (self.rows + [log("PV_QUEUE run_us=100 seq=broken")], "follows its closing marker"),
         ):
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                 reconcile(rows, 42, 100)
@@ -56,6 +57,17 @@ class AndroidQueueTests(unittest.TestCase):
         ):
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                 reconcile(self.rows[:3] + [replacement] + self.rows[4:], 42, 100)
+
+    def test_inactive_job_can_leave_from_middle_and_cancellation_prevents_admission(self):
+        begin = log("PV_QUEUE_BEGIN run_us=100 capacity=2")
+        rows = [begin, event(1, 1, "enqueued", 1), event(2, 2, "enqueued", 2),
+                event(3, 2, "inactive", 1), event(4, 3, "enqueued", 2),
+                event(5, 1, "cancelled", 1), event(6, 3, "cancelled", 0),
+                event(7, 4, "rejected", 0), log("PV_QUEUE_END run_us=100 events=7 pending=0")]
+        self.assertEqual(reconcile(rows, 42, 100)["peak_pending"], 2)
+        rows[7] = event(7, 4, "enqueued", 1)
+        with self.assertRaisesRegex(ValueError, "changed after cancellation"):
+            reconcile(rows, 42, 100)
 
 
 if __name__ == "__main__":
