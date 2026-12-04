@@ -9,7 +9,7 @@ import sys
 import time
 from unittest.mock import patch
 
-from ordinary_context_rollback import DAILY, PACKAGE, PRIVATE_CONTEXT, transfer
+from ordinary_context_rollback import DAILY, PACKAGE, PRIVATE_CONTEXT, require_daily, transfer
 from verify_ordinary_readiness import require
 
 
@@ -27,6 +27,67 @@ def app_shell(command):
 
 def metadata():
     return app_shell(f"stat -c '%u:%g %a' {PRIVATE_CONTEXT}; ls -Z {PRIVATE_CONTEXT}")
+
+
+def staged_restore_fixture(backup, context):
+    external = f"/sdcard/Android/data/{PACKAGE}/files"
+    marker = f"{external}/keep-staged-transport-fixture"
+    adb("shell", f"set -eu; mkdir -p {external}; printf keep > {marker}")
+    app_shell(f"umask 077; printf before-staged-restore > {PRIVATE_CONTEXT}")
+    original_metadata = metadata()
+    receipt = dict(endpoint=SERIAL, installed_sha256=DAILY, private_context=context)
+    run = subprocess.run
+
+    def guard(adb_name, serial, shell, _physical):
+        require_daily(adb_name, serial, shell, rehearsal=True)
+
+    def emulator_shell_factory(adb_name, serial):
+        require(adb_name == "adb" and serial == SERIAL, "Expected the disposable rollback emulator")
+        return lambda *args: adb("shell", *args).decode().strip()
+
+    for after_publication in (False, True):
+        app_shell(f"printf before-staged-restore > {PRIVATE_CONTEXT}")
+
+        def interrupt(args, **kwargs):
+            if args[1] == "-t" and args[3] == "shell":
+                command = args[4]
+                if " | run-as " in command:
+                    if after_publication:
+                        run(args, **kwargs)
+                    raise subprocess.CalledProcessError(1, "simulated-publish-disconnect")
+                if "rmdir" in command:
+                    raise subprocess.CalledProcessError(1, "simulated-cleanup-disconnect")
+            return run(args, **kwargs)
+
+        with (patch("ordinary_context_rollback.require_daily", side_effect=guard),
+              patch("ordinary_context_rollback.adb_shell", side_effect=emulator_shell_factory)):
+            with patch("ordinary_context_rollback.subprocess.run", side_effect=interrupt):
+                try:
+                    transfer("adb", SERIAL, "restore", receipt, backup)
+                except subprocess.CalledProcessError as error:
+                    require(error.cmd == "simulated-publish-disconnect"
+                            and "cleanup is pending" in " ".join(getattr(error, "__notes__", ())),
+                            "Restore lost the primary transport error")
+                else:
+                    raise RuntimeError("Simulated transport break was not observed")
+            journal = backup.with_name(backup.name + ".restore-stage.json")
+            token = json.loads(journal.read_bytes())["token"]
+            path = f"{external}/.pv-context-rollback-{token}"
+            require(adb("shell", "cat", path + "/owner").decode().strip() == token,
+                    "Journal does not name the actual Android stage")
+            before_retry = adb("exec-out", "run-as", PACKAGE, "cat", PRIVATE_CONTEXT)
+            expected = backup.read_bytes()
+            require(before_retry == (expected if after_publication else b"before-staged-restore"),
+                    "Simulated disconnect left an unexpected private model")
+            transfer("adb", SERIAL, "restore", receipt, backup)
+        adb("shell", f'test ! -e {path}; test -z "$(find {external} -maxdepth 1 -name \'.pv-context-rollback-*\' -print -quit)"')
+        require(not journal.exists() and adb("shell", "cat", marker).strip() == b"keep"
+                and adb("exec-out", "run-as", PACKAGE, "cat", PRIVATE_CONTEXT) == expected
+                and metadata() == original_metadata,
+                "Retry did not restore the exact file or changed unrelated data")
+    return dict(scope="real Android emulator ADB transfer and filesystem; injected host-side disconnect",
+                recovery_after_pre_publish_error=True, recovery_after_post_publish_error=True,
+                primary_error_preserved=True, external_marker_retained=True, final_private_metadata=metadata())
 
 
 def main(out, daily, candidate):
@@ -113,6 +174,7 @@ def main(out, daily, candidate):
                   backup_verified=True, refused_candidate_phase=True, refused_corruption=True,
                   refused_incomplete_upload=True, refused_same_size_corrupt_upload=True,
                   repeat_restore_verified=True, restored_metadata=after, model_marker_retained=True)
+    result["staged_transport_fixture"] = staged_restore_fixture(backup, receipt["private_context"])
     (out / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(result))
 
