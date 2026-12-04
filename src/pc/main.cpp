@@ -930,6 +930,16 @@ static int runWavVadMode(const std::string& wavPath, bool simulateLivePadding, b
     const auto replayStart = std::chrono::steady_clock::now();
     std::chrono::milliseconds maxReplayLag{};
     const size_t samplesPerMinute = static_cast<size_t>(sampleRate) * 60;
+    size_t replayedSamples = 0;
+    const auto abortReplay = [&] {
+        printf("[Replay] aborted=phone_disconnected processed_samples=%zu planned_samples=%zu\n",
+               replayedSamples, samples.size());
+        g_networkClient.disconnect();
+        g_runtime.setPhoneConnected(false);
+        clearVadPaddingSource();
+        drainChatBoxQueue("WAV mode");
+        return 1;
+    };
     for (size_t offset = 0; offset < samples.size(); offset += chunkSize) {
         size_t remaining = samples.size() - offset;
         size_t n = remaining < chunkSize ? remaining : chunkSize;
@@ -937,6 +947,7 @@ static int runWavVadMode(const std::string& wavPath, bool simulateLivePadding, b
             const auto elapsed = std::chrono::duration<double>((offset + n) / double(sampleRate));
             const auto due = replayStart + elapsed;
             std::this_thread::sleep_until(due);
+            if (!g_networkClient.isConnected()) break;
             const auto lag = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - due);
             maxReplayLag = (std::max)(maxReplayLag, lag);
@@ -949,15 +960,19 @@ static int runWavVadMode(const std::string& wavPath, bool simulateLivePadding, b
             flushPendingLiveSegments(false, true);
         }
         if (realtime) {
+            replayedSamples = offset + n;
             sendBufferedAudio();
-            const size_t played = offset + n;
-            if (played == samples.size() || offset / samplesPerMinute != played / samplesPerMinute) {
+            if (!g_networkClient.isConnected()) break;
+            if (replayedSamples == samples.size() || offset / samplesPerMinute != replayedSamples / samplesPerMinute) {
                 printf("[Replay] progress_samples=%zu mono_ms=%lld\n",
-                       played, static_cast<long long>(nowMillis()));
+                       replayedSamples, static_cast<long long>(nowMillis()));
             }
         }
     }
     if (realtime) {
+        if (replayedSamples != samples.size() || !g_networkClient.isConnected()) {
+            return abortReplay();
+        }
         const auto wallMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - replayStart).count();
         const auto startMs = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -970,6 +985,7 @@ static int runWavVadMode(const std::string& wavPath, bool simulateLivePadding, b
     flushPendingLiveSegments(true);
 
     sendBufferedAudio(true);
+    if (realtime && !g_networkClient.isConnected()) return abortReplay();
 
     if (nonTargetInput) {
         const bool complete = g_networkClient.audioCapacity().value_or(0) > 0 &&

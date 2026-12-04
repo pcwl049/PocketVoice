@@ -401,6 +401,8 @@ void NetworkClient::setAudioFlowObserver(AudioFlowObserver observer) {
 
 void NetworkClient::receiveThread() {
     uint8_t headerBuf[wire::headerSize];
+    const char* disconnectReason = "receiver stopped";
+    int socketError = 0;
     const auto readAll = [&](std::span<uint8_t> out) {
         while (!out.empty()) {
             if (!m_running || !m_connected) return false;
@@ -410,10 +412,23 @@ void NetworkClient::receiveThread() {
             timeval idleWait{0, 250000};
             const int ready = select(0, &readable, nullptr, nullptr, &idleWait);
             if (ready == 0) continue;
-            if (ready == SOCKET_ERROR || !m_running || !m_connected) return false;
+            if (ready == SOCKET_ERROR) {
+                socketError = WSAGetLastError();
+                disconnectReason = "select failed";
+                return false;
+            }
+            if (!m_running || !m_connected) return false;
             const int n = recv(m_impl->socket, reinterpret_cast<char*>(out.data()),
                                static_cast<int>(out.size()), 0);
-            if (n <= 0) return false;
+            if (n == 0) {
+                disconnectReason = "peer closed the connection";
+                return false;
+            }
+            if (n == SOCKET_ERROR) {
+                socketError = WSAGetLastError();
+                disconnectReason = "recv failed";
+                return false;
+            }
             out = out.subspan(static_cast<size_t>(n));
         }
         return true;
@@ -422,7 +437,10 @@ void NetworkClient::receiveThread() {
         if (!readAll(headerBuf)) break;
         const auto header = wire::decodeHeader(wire::asBytes(headerBuf));
         if (!header || header->type == static_cast<uint8_t>(MessageType::Audio) ||
-            header->type == static_cast<uint8_t>(MessageType::StagedAudio)) break;
+            header->type == static_cast<uint8_t>(MessageType::StagedAudio)) {
+            disconnectReason = "invalid inbound header";
+            break;
+        }
         std::vector<uint8_t> payload(header->length);
         if (!readAll(payload)) break;
         if (header->type == static_cast<uint8_t>(MessageType::Config)) {
@@ -486,7 +504,10 @@ void NetworkClient::receiveThread() {
         }
         if (header->type != static_cast<uint8_t>(MessageType::Text)) continue;
         auto message = wire::decodeText(*header, wire::asBytes(payload));
-        if (!message) break;
+        if (!message) {
+            disconnectReason = "invalid inbound text";
+            break;
+        }
         {
             std::lock_guard lock(m_audioMutex);
             if (!m_connected || expireInFlightAudioLocked(SteadyClock::now())) break;
@@ -515,7 +536,8 @@ void NetworkClient::receiveThread() {
     if (m_running) {
         ErrorCallback callback;
         { std::lock_guard lock(m_callbackMutex); callback = m_errorCallback; }
-        pcLog(PcLogLevel::Warning, "Network", "Connection lost or invalid frame");
+        pcLogf(PcLogLevel::Warning, "Network", "Connection lost or invalid frame: %s (socket error %d)",
+               disconnectReason, socketError);
         if (callback) callback("Connection lost");
     }
 }
