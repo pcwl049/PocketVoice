@@ -211,6 +211,23 @@
       ]
     },
     {
+      "id": "clotho_evaluation_environment",
+      "entry": "https://zenodo.org/records/4783391",
+      "revision": "Clotho v2.1 evaluation metadata",
+      "material": "CC0 clip candidates disjoint by original Freesound ID from both official FSD50K splits and Clotho development and validation.",
+      "license": "Verify original per-clip audio terms. The published caption-license file does not determine audio rights.",
+      "purposes": {
+        "sealed_confirmation_eval": "Provisional additional listening material after original source and exact interval checks",
+        "training_distillation": "excluded for the confirmation cohort",
+        "product_distribution": "excluded",
+        "audio_or_reference_redistribution": "excluded"
+      },
+      "metadata_gaps": [
+        "Different Freesound IDs can contain copies or alternate crops of the same audio.",
+        "No Clotho caption or audio is needed for this inventory. Eligibility and duration require independent listening to the exact admitted audio."
+      ]
+    },
+    {
       "id": "approved_capture",
       "entry": "For locally collected material, use urn:pocketvoice:capture:<opaque-batch-id> as upstream_url. The custodian keeps its local source and consent records.",
       "revision": null,
@@ -301,6 +318,7 @@
       "sources": [
         "fsd50k_eval_environment",
         "demand_environment_reserve",
+        "clotho_evaluation_environment",
         "approved_capture"
       ],
       "targets": {

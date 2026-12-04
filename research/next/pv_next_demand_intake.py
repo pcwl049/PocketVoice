@@ -11,6 +11,7 @@ import wave
 from zipfile import ZipFile
 
 import requests
+from urllib3.exceptions import ReadTimeoutError
 
 from pv_next_eval import require
 
@@ -23,7 +24,7 @@ RATE = 16000
 
 
 class RemoteZip(RawIOBase):
-    block_size = 2 * 1024 * 1024
+    block_size = 1024 * 1024
     transfer_limit = 25 * 1024 * 1024
 
     def __init__(self, session, url, size):
@@ -45,12 +46,18 @@ class RemoteZip(RawIOBase):
     def read_range(self, start, stop):
         count = stop - start + 1
         require(self.transfer_bytes + count <= self.transfer_limit, "One-channel transfer budget exceeded")
-        with self.session.get(self.url, headers={"Range": f"bytes={start}-{stop}"},
-                              timeout=(10, 30), stream=True) as response:
-            require(response.status_code == 206 and
-                    response.headers.get("Content-Range") == f"bytes {start}-{stop}/{self.size}",
-                    "Unexpected DEMAND archive range")
-            data = response.raw.read(count)
+        for attempt in range(2):
+            try:
+                with self.session.get(self.url, headers={"Range": f"bytes={start}-{stop}"},
+                                      timeout=(15, 45), stream=True) as response:
+                    require(response.status_code == 206 and
+                            response.headers.get("Content-Range") == f"bytes {start}-{stop}/{self.size}",
+                            "Unexpected DEMAND archive range")
+                    data = response.raw.read(count)
+                break
+            except (ReadTimeoutError, requests.exceptions.Timeout):
+                if attempt:
+                    raise
         self.transfer_bytes += len(data)
         require(len(data) == count, "Incomplete DEMAND archive range")
         return data
