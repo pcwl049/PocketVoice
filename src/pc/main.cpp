@@ -763,7 +763,8 @@ static uint32_t readU32LE(const std::vector<uint8_t>& data, size_t offset) {
            ((uint32_t)data[offset + 3] << 24);
 }
 
-static bool readWav16Mono(const std::string& path, std::vector<float>& samples, int& sampleRate) {
+static bool readWav16Mono(const std::string& path, std::vector<float>& samples, int& sampleRate,
+                         bool auditReplaySource = false) {
     std::ifstream file(path, std::ios::binary);
     if (!file.is_open()) {
         printf("[WAV] Failed to open: %s\n", path.c_str());
@@ -812,6 +813,7 @@ static bool readWav16Mono(const std::string& path, std::vector<float>& samples, 
         int16_t sample = (int16_t)readU16LE(data, dataOffset + i * 2);
         samples[i] = sample / 32768.0f;
     }
+    if (auditReplaySource) g_captureTiming.replaySource(data, count);
     return true;
 }
 
@@ -876,7 +878,7 @@ static int runWavVadMode(const std::string& wavPath, bool simulateLivePadding, b
     const char* mode = realtime ? "realtime-wav-vad" : simulateLivePadding ? "simulate-wav-vad" : "wav-vad";
     std::vector<float> samples;
     int sampleRate = 0;
-    if (!readWav16Mono(wavPath, samples, sampleRate)) {
+    if (!readWav16Mono(wavPath, samples, sampleRate, realtime && g_captureTiming.enabled())) {
         return 1;
     }
     if (realtime && samples.empty()) {
@@ -940,6 +942,7 @@ static int runWavVadMode(const std::string& wavPath, bool simulateLivePadding, b
     if (realtime && g_captureTiming.enabled()) g_captureTiming.replayProgress(0);
     std::chrono::milliseconds maxReplayLag{};
     const size_t samplesPerMinute = static_cast<size_t>(sampleRate) * 60;
+    const size_t auditIntervalSamples = static_cast<size_t>(sampleRate) * 30;
     size_t replayedSamples = 0;
     size_t lastAuditedSamples = 0;
     const auto abortReplay = [&] {
@@ -974,13 +977,14 @@ static int runWavVadMode(const std::string& wavPath, bool simulateLivePadding, b
         }
         if (realtime) {
             replayedSamples = offset + n;
+            if (g_captureTiming.enabled() && (replayedSamples == samples.size() ||
+                    offset / auditIntervalSamples != replayedSamples / auditIntervalSamples)) {
+                g_captureTiming.replayProgress(replayedSamples);
+                lastAuditedSamples = replayedSamples;
+            }
             sendBufferedAudio();
             if (!g_networkClient.isConnected()) break;
             if (replayedSamples == samples.size() || offset / samplesPerMinute != replayedSamples / samplesPerMinute) {
-                if (g_captureTiming.enabled()) {
-                    g_captureTiming.replayProgress(replayedSamples);
-                    lastAuditedSamples = replayedSamples;
-                }
                 printf("[Replay] progress_samples=%zu mono_ms=%lld\n",
                        replayedSamples, static_cast<long long>(nowMillis()));
             }

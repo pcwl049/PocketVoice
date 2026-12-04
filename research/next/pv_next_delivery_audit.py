@@ -108,6 +108,7 @@ def reconcile(records, received=None, received_audio=None):
     datagrams, packets, plans, windows = [], [], {}, {}
     replay_progress = []
     replay_resources = []
+    replay_source = None
     for row in records[1:-1]:
         kind = row["type"]
         if kind == "packet":
@@ -121,6 +122,13 @@ def reconcile(records, received=None, received_audio=None):
                      and row["qpc_ticks"] > replay_progress[-1]["qpc_ticks"])
                     or (not replay_progress and row["samples"] == 0), "Unordered replay progress")
             replay_progress.append(row)
+            continue
+        if kind == "replay_source":
+            require(header.get("input") == "realtime_wav" and replay_source is None and not replay_progress
+                    and type(row.get("samples")) is int and row["samples"] > 0,
+                    "Invalid replay source observation")
+            check_digest(row["wav_sha256"], digesting, True)
+            replay_source = row
             continue
         if kind == "replay_resource":
             expected = ("opening", "closing")
@@ -185,6 +193,8 @@ def reconcile(records, received=None, received_audio=None):
     if header.get("input") == "realtime_wav":
         require(len(replay_progress) >= 2 and not packets and not provenance,
                 "Replay audit lacks measured progress or contains WASAPI provenance")
+        if replay_source is not None:
+            require(replay_source["samples"] == replay_progress[-1]["samples"], "Replay source was not fully consumed")
         if replay_resources:
             require(len(replay_resources) == 2
                     and records[-2] is replay_resources[1]

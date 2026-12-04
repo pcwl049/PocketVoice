@@ -49,6 +49,13 @@ public:
         return m_replayResourceOpened;
     }
 
+    void replaySource(std::span<const uint8_t> bytes, size_t samples) {
+        std::lock_guard lock(m_mutex);
+        const auto hash = sha256(bytes);
+        std::fprintf(m_file, "{\"type\":\"replay_source\",\"samples\":%zu,\"wav_sha256\":\"%s\"}\n",
+                     samples, hash.data());
+    }
+
     void replayProgress(size_t samples) {
         LARGE_INTEGER time{};
         if (!QueryPerformanceCounter(&time)) return;
