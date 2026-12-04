@@ -45,5 +45,39 @@ int main() {
     bad = audio; bad[12] = bad[13] = 0; assert(!decodeAudio(*header,asBytes(bad).subspan(8)));
     bad = text; bad[11] = 4; assert(!decodeText(th,asBytes(bad).subspan(8)));
     bad = text; bad[11] = 2; assert(!decodeText(th,asBytes(bad).subspan(8)));
+    const Packet capacity{0x53,0x54,5,0,0,0,0,8, 'P','V',1,2,0,1,0xf4,0};
+    assert(encodeControl(ControlKind::CapacityReply, 128000) == capacity);
+    auto ctrl = decodeControl(decodeHeader(asBytes(capacity).first(8)).value(), asBytes(capacity).last(8));
+    assert(ctrl && ctrl->kind == ControlKind::CapacityReply && ctrl->value == 128000);
+    const Packet accepted{0x53,0x54,5,0,0,0,0,8, 'P','V',1,8,0x10,0x20,0x30,0x40};
+    assert(encodeControl(ControlKind::Accepted, 0x10203040) == accepted);
+    ctrl = decodeControl(decodeHeader(asBytes(accepted).first(8)).value(), asBytes(accepted).last(8));
+    assert(ctrl && ctrl->kind == ControlKind::Accepted && ctrl->value == 0x10203040);
+    const Packet preferred{0x53,0x54,5,0,0,0,0,8, 'P','V',1,10,0,1,0x86,0x9f};
+    assert(encodeControl(ControlKind::PreferredCapacityReply, 99999) == preferred);
+    ctrl = decodeControl(decodeHeader(asBytes(preferred).first(8)).value(), asBytes(preferred).last(8));
+    assert(ctrl && ctrl->kind == ControlKind::PreferredCapacityReply && ctrl->value == 99999);
+    for (const auto& invalid : {encodeControl(ControlKind::CapacityRequest, 1),
+                                encodeControl(ControlKind::ProfileRequest, 1),
+                                encodeControl(ControlKind::PreferredCapacityRequest, 1),
+                                encodeControl(ControlKind::PreferredCapacityReply, 4799),
+                                encodeControl(ControlKind::CapacityReply, maxFinalSamples + 1)}) {
+        assert(!decodeControl(decodeHeader(asBytes(invalid).first(8)).value(), asBytes(invalid).last(8)));
+    }
+    const auto profile = encodeProfileOffer({"qwen3_asr_ar1_qnn", 2048, 256, 64});
+    assert(profile);
+    const auto profileHeader = decodeHeader(asBytes(*profile).first(8)).value();
+    const auto configured = decodeProfileOffer(profileHeader, asBytes(*profile).subspan(8));
+    assert(configured && configured->backend == "qwen3_asr_ar1_qnn" &&
+           configured->modelWidth == 2048 && configured->contextTokens == 256 && configured->maxNewTokens == 64);
+    assert(!decodeProfileOffer(profileHeader, asBytes(*profile).subspan(9)));
+    assert(!encodeProfileOffer({"invalid/path", 0, 0, 0}));
+    assert(!encodeProfileOffer({"qwen3_asr_ar1_qnn", 1024, 64, 128}));
+    auto rejected = encodeAudioRejection({0x10203040, AudioFailure::Capacity});
+    const auto rejectionHeader = decodeHeader(asBytes(rejected).first(8)).value();
+    const auto outcome = decodeAudioRejection(rejectionHeader, asBytes(rejected).subspan(8));
+    assert(outcome && outcome->segmentId == 0x10203040 && outcome->reason == AudioFailure::Capacity);
+    rejected.back() = 99;
+    assert(!decodeAudioRejection(rejectionHeader, asBytes(rejected).subspan(8)));
     std::puts("wire_codec_test passed");
 }

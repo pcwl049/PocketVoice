@@ -18,6 +18,7 @@ public:
 
     bool init(const std::string& modelDir, float speechThreshold);
     std::vector<FireRedVadFrame> process(const float* samples, size_t numSamples);
+    size_t evaluatedSamples() const;
     void reset();
 
 private:

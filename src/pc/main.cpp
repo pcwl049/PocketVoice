@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <cstdio>
 #include <string>
+#include <string_view>
 #include <atomic>
 #include <thread>
 #include <mutex>
@@ -20,6 +21,7 @@
 #include "audio/vad.h"
 #include "audio/buffer.h"
 #include "audio/pre_roll_buffer.h"
+#include "audio/capture_timing_audit.h"
 #include "audio/wasapi_capture.h"
 #include "osc/sender.h"
 #include "network/client.h"
@@ -38,18 +40,23 @@
 using stt::PcLogLevel;
 
 static std::atomic<bool> g_running(true);
+static std::atomic<bool> g_finishingLiveSession(false);
 static std::mutex g_mutex;
 
 static constexpr int kSampleRate = 16000;
-static constexpr float kVadPreRollSeconds = 0.35f;
-static constexpr float kVadPostRollSeconds = 0.35f;
-static constexpr float kLiveRingBufferSeconds = kVadPreRollSeconds + 12.0f + kVadPostRollSeconds;
+static constexpr size_t kVadPreRollSamples = kSampleRate * 350 / 1000;
+static constexpr size_t kVadPostRollSamples = kSampleRate * 350 / 1000;
+static constexpr float kLiveRingBufferSeconds =
+    12.0f + static_cast<float>(kVadPreRollSamples + kVadPostRollSamples) / kSampleRate;
 
 static stt::Config g_config;
 static stt::Vad g_vad;
 static stt::AudioBuffer g_buffer;
+static std::mutex g_liveCaptureMutex;
+static std::atomic<uint64_t> g_captureGeneration{0};
 static stt::PreRollBuffer g_preRollBuffer(kSampleRate);
 static stt::WasapiCapture g_wasapiCapture;
+static stt::CaptureTimingAudit g_captureTiming;
 static stt::OscSender g_oscSender;
 static stt::NetworkClient g_networkClient;
 static stt::ChatBoxFormatter g_chatboxFormatter;
@@ -70,9 +77,11 @@ static bool g_applyVadPadding = false;
 static bool g_chatboxDryRun = false;
 static bool g_oscReady = false;
 static bool g_typingActive = false;
+static std::mutex g_typingMutex;
 static std::thread g_chatboxThread;
 static std::atomic<bool> g_chatboxThreadRunning(false);
 static stt::ChatBoxQueue* g_chatboxQueue = nullptr;
+static bool g_chatboxSessionClosed = false; // Protected by g_chatboxQueueMutex.
 static std::mutex g_chatboxQueueMutex;
 static std::mutex g_audioInputMutex;
 static std::string g_selectedAudioDeviceId;
@@ -82,27 +91,31 @@ static bool g_audioLoopbackMode = false;
 struct PendingLiveSegment {
     stt::SpeechSegment segment;
     std::vector<float> preRoll;
-    float paddedStart = 0.0f;
-    float paddedEnd = 0.0f;
+    size_t paddedEnd = 0;
+    std::chrono::steady_clock::time_point postRollDeadline;
 };
 
 static std::deque<PendingLiveSegment> g_pendingLiveSegments;
 
 void onSpeechSegment(const stt::SpeechSegment& segment);
 void onTextReceived(const stt::TextResult& result);
-void flushPendingLiveSegments(bool force);
+void flushPendingLiveSegments(bool force, bool recordedInput = false);
 void addPaddedSegmentToBuffer(const stt::SpeechSegment& segment, const float* samples, size_t numSamples,
-                              float paddedStart, float paddedEnd);
+                              size_t sourceStart);
 void setColor(int color);
 static void setTyping(bool typing);
-static void sendChatBoxText(const std::string& text, const std::string& emotion);
+static void sendChatBoxText(const std::string& text, const std::string& emotion, uint32_t segmentId);
 static int64_t nowMillis();
 static void startChatBoxQueue();
 static void stopChatBoxQueue();
 static void chatBoxQueueLoop();
 static void prepareWavModeOutputs();
-static void drainChatBoxQueueForWavMode();
+static void drainChatBoxQueue(const char* context);
 static void configureAudioBuffer();
+static void sendBufferedAudio(bool force = false);
+static void finishLiveInputWindowLocked();
+static void processLiveSamples(const float* samples, size_t sampleCount,
+                               const stt::WasapiCapture::PacketTiming* timing = nullptr, uint64_t stream = 0);
 static void printRuntimeSnapshot(const char* label);
 static void startStatusServer();
 static void stopStatusServer();
@@ -133,6 +146,14 @@ static int64_t nowMillis() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
 }
 
+static void traceSegment(const char* event, uint32_t segmentId) {
+    if (segmentId != 0) {
+        if (g_captureTiming.enabled()) g_captureTiming.stage(event, segmentId);
+        stt::pcLogf(PcLogLevel::Info, "Timeline", "event=%s segment=%u mono_ms=%lld",
+                   event, segmentId, static_cast<long long>(nowMillis()));
+    }
+}
+
 static void startChatBoxQueue() {
     if (g_chatboxQueue) return;
     g_chatboxFormatter.loadWordList("models/chat_filter_words.txt");
@@ -142,12 +163,20 @@ static void startChatBoxQueue() {
             bool ok = g_oscSender.sendChatBox(text, true);
             if (ok) {
                 setColor(10);
-                stt::pcLog(PcLogLevel::Info, "ChatBox", text);
+                stt::pcLog(PcLogLevel::Info, "ChatBox", "Sent message");
                 setColor(7);
             }
             return ok;
         },
-        nowMillis
+        nowMillis,
+        [](uint32_t segmentId, bool sent) {
+            traceSegment(sent ? "osc_sent" : "osc_send_failed", segmentId);
+        },
+        [](uint32_t segmentId, const char* reason) {
+            traceSegment("osc_dropped", segmentId);
+            stt::pcLogf(PcLogLevel::Warning, "ChatBox", "%s (segment %u)", reason, segmentId);
+        },
+        [] { return g_oscSender.canSendChatBox(); }
     );
     g_chatboxQueue->setIntervalMs(1500);
     g_chatboxQueue->setAutoClearDelayMs(g_config.display.chatbox_clear_delay_ms);
@@ -184,6 +213,22 @@ static void chatBoxQueueLoop() {
     }
 }
 
+static void closePhonePublication() {
+    std::lock_guard<std::mutex> lock(g_chatboxQueueMutex);
+    g_chatboxSessionClosed = true;
+    g_chatboxFormatter.resetDuplicates();
+    if (g_chatboxQueue) {
+        g_chatboxQueue->endSession();
+        g_runtime.setChatBoxSnapshot(g_chatboxQueue->snapshot());
+    }
+}
+
+static void onPhoneError(const std::string& error) {
+    if (!g_finishingLiveSession) closePhonePublication();
+    g_runtime.setPhoneConnected(false);
+    g_runtime.setLastError(error);
+}
+
 static void prepareWavModeOutputs() {
     g_chatboxFormatter.setMaxChars((size_t)g_config.display.max_text_length);
     if (!g_chatboxDryRun) {
@@ -198,7 +243,7 @@ static void prepareWavModeOutputs() {
     startChatBoxQueue();
 }
 
-static void drainChatBoxQueueForWavMode() {
+static void drainChatBoxQueue(const char* context) {
     if (g_chatboxDryRun) return;
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(6);
@@ -212,6 +257,7 @@ static void drainChatBoxQueueForWavMode() {
         if (snapshot.pending_count == 0 && !snapshot.sending) {
             return;
         }
+        if (snapshot.paused) break;
         Sleep(50);
     }
 
@@ -221,8 +267,8 @@ static void drainChatBoxQueueForWavMode() {
         if (snapshot.pending_count > 0) {
             stt::pcLogf(PcLogLevel::Warning,
                         "ChatBox",
-                        "WAV mode exited with %zu queued message(s) still pending",
-                        snapshot.pending_count);
+                        "%s exited with %zu queued message(s) still pending",
+                        context, snapshot.pending_count);
         }
     }
 }
@@ -290,7 +336,6 @@ static void startPcWebView(bool enabled) {
     g_webViewWindow.setCloseCallback([] {
         stt::pcLog(PcLogLevel::Info, "UI", "Window close requested");
         g_running = false;
-        g_wasapiCapture.stop();
     });
     if (!g_webViewWindow.startDetached(url)) {
         stt::pcLog(PcLogLevel::Error, "UI", "Failed to start WebView2 window");
@@ -430,14 +475,23 @@ static int listAudioDevicesAndExit() {
 static std::string handleControlRequest(const std::string& path, const std::string& body) {
     const std::string basePath = path.substr(0, path.find('?'));
     if (basePath == "/control/listen/start") {
+        std::lock_guard<std::mutex> lock(g_liveCaptureMutex);
+        if (!g_running) return controlJson(false, "listen.start", "application stopping");
+        const bool wasListening = g_runtime.snapshot().listening_active;
+        auto result = g_controller.startListening();
+        if (!wasListening) ++g_captureGeneration;
         stt::pcLog(PcLogLevel::Info, "Control", "Listening started");
-        return stt::toControlJson(g_controller.startListening());
+        return stt::toControlJson(result);
     }
 
     if (basePath == "/control/listen/stop") {
+        std::lock_guard<std::mutex> lock(g_liveCaptureMutex);
+        const bool wasListening = g_runtime.snapshot().listening_active;
+        auto result = g_controller.stopListening();
+        if (wasListening) finishLiveInputWindowLocked();
         setTyping(false);
         stt::pcLog(PcLogLevel::Info, "Control", "Listening stopped");
-        return stt::toControlJson(g_controller.stopListening());
+        return stt::toControlJson(result);
     }
 
     if (basePath == "/control/phone/reconnect") {
@@ -481,7 +535,10 @@ static std::string handleControlRequest(const std::string& path, const std::stri
             stt::pcLog(PcLogLevel::Warning, "ChatBox", "ChatBox clear unavailable");
             return controlJson(false, "chatbox.clear", "chatbox clear unavailable");
         }
-        g_oscSender.clearChatBox();
+        {
+            std::lock_guard<std::mutex> lock(g_chatboxQueueMutex);
+            g_oscSender.clearChatBox();
+        }
         stt::pcLog(PcLogLevel::Info, "ChatBox", "ChatBox cleared");
         return controlJson(true, "chatbox.clear", "chatbox cleared");
     }
@@ -490,11 +547,26 @@ static std::string handleControlRequest(const std::string& path, const std::stri
 }
 
 static bool reconnectPhone() {
+    std::lock_guard<std::mutex> captureLock(g_liveCaptureMutex);
+    if (g_finishingLiveSession) return false;
     stt::pcLog(PcLogLevel::Info, "Network", "Reconnect requested");
-    prepareAdbForward();
+    closePhonePublication();
     g_networkClient.disconnect();
     g_runtime.setPhoneConnected(false);
-    bool ok = g_networkClient.connect(g_config.network.host, g_config.network.port);
+    setTyping(false);
+    g_vad.reset();
+    g_buffer.clear();
+    g_preRollBuffer.clear();
+    clearVadPaddingSource();
+    prepareAdbForward();
+    bool ok = g_networkClient.connect(g_config.network.host, g_config.network.port, true,
+                                      g_config.network.use_preferred_audio_capacity, g_config.network.stage_audio);
+    ++g_captureGeneration;
+    {
+        std::lock_guard<std::mutex> lock(g_chatboxQueueMutex);
+        ok = ok && g_networkClient.isConnected();
+        g_chatboxSessionClosed = !ok;
+    }
     if (ok) {
         g_networkClient.setTextCallback(onTextReceived);
         g_runtime.setPhoneConnected(true);
@@ -509,6 +581,7 @@ static bool reconnectPhone() {
 }
 
 static bool prepareAdbForward() {
+    if (g_config.network.mode == "wifi") return true;
     auto adb = stt::ensureAdbForward(g_config.network.port);
     if (adb.ok) return true;
     if (!adb.message.empty()) {
@@ -569,6 +642,7 @@ BOOL WINAPI consoleHandler(DWORD fdwCtrlType) {
 }
 
 void onTextReceived(const stt::TextResult& result) {
+    if (result.success) traceSegment("text_received", result.segment_id);
     if (!result.success || result.text.empty()) return;
     setTyping(false);
     const std::string sanitizedText = g_chatboxFormatter.sanitizeText(result.text);
@@ -581,6 +655,9 @@ void onTextReceived(const stt::TextResult& result) {
         g_receivedText = true;
     }
     g_runtime.setLastText(sanitizedText, result.emotion);
+    if (sanitizedText.find_first_not_of(" \t\r\n\f\v") != std::string::npos) {
+        traceSegment("text_committed", result.segment_id);
+    }
     g_textCv.notify_all();
     
     {
@@ -589,10 +666,11 @@ void onTextReceived(const stt::TextResult& result) {
         g_currentEmotion = result.emotion;
     }
 
-    sendChatBoxText(sanitizedText, result.emotion);
+    sendChatBoxText(sanitizedText, result.emotion, result.segment_id);
 }
 
 static void setTyping(bool typing) {
+    std::lock_guard<std::mutex> lock(g_typingMutex);
     if (!g_oscReady || g_chatboxDryRun) return;
     if (g_typingActive == typing) return;
     if (g_oscSender.sendTyping(typing)) {
@@ -601,13 +679,15 @@ static void setTyping(bool typing) {
     }
 }
 
-static void sendChatBoxText(const std::string& text, const std::string& emotion) {
+static void sendChatBoxText(const std::string& text, const std::string& emotion, uint32_t segmentId) {
+    std::lock_guard<std::mutex> lock(g_chatboxQueueMutex);
+    if (g_chatboxSessionClosed) return;
     std::string emoji = stt::emotionToEmoji(stt::parseEmotion(emotion));
     auto chunks = g_chatboxFormatter.splitText(text);
     std::vector<std::string> finalTexts;
     for (const auto& chunk : chunks) {
         if (!g_chatboxFormatter.shouldSend(chunk)) {
-            printf("[ChatBox] Skipped duplicate: %s\n", chunk.c_str());
+            printf("[ChatBox] Skipped duplicate\n");
             continue;
         }
         std::string finalText = chunk;
@@ -623,9 +703,24 @@ static void sendChatBoxText(const std::string& text, const std::string& emotion)
     }
 
     if (!finalTexts.empty()) {
-        std::lock_guard<std::mutex> lock(g_chatboxQueueMutex);
         if (g_chatboxQueue) {
-            g_chatboxQueue->enqueue(finalTexts);
+            std::string packedPair;
+            if (g_config.display.pack_expiring_chatbox && chunks.size() == 2 && finalTexts.size() == 2
+                && (emoji.empty() || !g_config.display.show_emotion_icon)
+                && text.find_first_of("\r\n\0", 0, 3) == std::string::npos
+                && finalTexts[0].size() > chunks[0].size() && finalTexts[0].ends_with(chunks[0])
+                && finalTexts[1].size() > chunks[1].size() && finalTexts[1].ends_with(chunks[1])) {
+                auto candidate = g_chatboxFormatter.formatMessage(text);
+                const int limit = (std::min)(144, g_config.display.max_text_length);
+                if (candidate.size() <= static_cast<size_t>(4 * limit)) {
+                    const int units = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, candidate.data(),
+                                                          static_cast<int>(candidate.size()), nullptr, 0);
+                    if (units > 0 && units <= limit) packedPair = std::move(candidate);
+                }
+            }
+            const auto before = g_chatboxQueue->snapshot().pending_count;
+            g_chatboxQueue->enqueue(finalTexts, segmentId, std::move(packedPair));
+            if (g_chatboxQueue->snapshot().pending_count > before) traceSegment("osc_queued", segmentId);
             g_runtime.setChatBoxSnapshot(g_chatboxQueue->snapshot());
         }
     }
@@ -713,7 +808,7 @@ static int runWavMode(const std::string& wavPath) {
            samples.size(), (float)samples.size() / sampleRate, wavPath.c_str());
 
     printf("[Network] Connecting to %s:%d...\n", g_config.network.host.c_str(), g_config.network.port);
-    if (!g_networkClient.connect(g_config.network.host, g_config.network.port)) {
+    if (!g_networkClient.connect(g_config.network.host, g_config.network.port, false)) {
         printf("[Error] Failed to connect to phone\n");
         g_runtime.setPhoneConnected(false);
         g_runtime.setLastError("Failed to connect to phone");
@@ -723,7 +818,9 @@ static int runWavMode(const std::string& wavPath) {
 
     g_networkClient.setTextCallback(onTextReceived);
     auto sendStart = std::chrono::steady_clock::now();
-    g_networkClient.sendAudio(samples.data(), samples.size(), true, g_nextSegmentId.fetch_add(1));
+    const auto segmentId = g_nextSegmentId.fetch_add(1);
+    traceSegment("audio_send_begin", segmentId);
+    g_networkClient.sendAudio(samples.data(), samples.size(), true, segmentId);
     printf("[Network] Sent WAV audio, waiting for text...\n");
 
     std::unique_lock<std::mutex> lock(g_mutex);
@@ -744,11 +841,17 @@ static int runWavMode(const std::string& wavPath) {
     ).count();
     printf("[Timing] PC send-to-text: %lld ms\n", (long long)elapsedMs);
     printf("[Text] %s\n", text.c_str());
-    drainChatBoxQueueForWavMode();
+    drainChatBoxQueue("WAV mode");
     return 0;
 }
 
-static int runWavVadMode(const std::string& wavPath, bool simulateLivePadding) {
+static int runWavVadMode(const std::string& wavPath, bool simulateLivePadding, bool realtime = false,
+                         bool nonTargetInput = false) {
+    if (nonTargetInput && !g_oscReady) {
+        printf("[Error] Non-target replay requires an active OSC sender\n");
+        return 1;
+    }
+    const char* mode = realtime ? "realtime-wav-vad" : simulateLivePadding ? "simulate-wav-vad" : "wav-vad";
     std::vector<float> samples;
     int sampleRate = 0;
     if (!readWav16Mono(wavPath, samples, sampleRate)) {
@@ -759,9 +862,8 @@ static int runWavVadMode(const std::string& wavPath, bool simulateLivePadding) {
         return 1;
     }
 
-    printf("%s Loaded %zu samples (%.2fs): %s\n",
-           simulateLivePadding ? "[SIMULATE-WAV-VAD]" : "[WAV-VAD]",
-           samples.size(), (float)samples.size() / sampleRate, wavPath.c_str());
+    printf("[%s] Loaded %zu samples (%.2fs): %s\n",
+           mode, samples.size(), (float)samples.size() / sampleRate, wavPath.c_str());
 
     g_preRollBuffer.setCapacitySeconds(kLiveRingBufferSeconds);
 
@@ -778,7 +880,8 @@ static int runWavVadMode(const std::string& wavPath, bool simulateLivePadding) {
         return 1;
     }
 
-    if (!g_networkClient.connect(g_config.network.host, g_config.network.port)) {
+    if (!g_networkClient.connect(g_config.network.host, g_config.network.port, true,
+                                 g_config.network.use_preferred_audio_capacity, g_config.network.stage_audio)) {
         printf("[Error] Failed to connect to phone\n");
         g_runtime.setPhoneConnected(false);
         g_runtime.setLastError("Failed to connect to phone");
@@ -802,27 +905,60 @@ static int runWavVadMode(const std::string& wavPath, bool simulateLivePadding) {
     }
 
     const size_t chunkSize = 1600;
+    const auto replayStart = std::chrono::steady_clock::now();
+    std::chrono::milliseconds maxReplayLag{};
+    const size_t samplesPerMinute = static_cast<size_t>(sampleRate) * 60;
     for (size_t offset = 0; offset < samples.size(); offset += chunkSize) {
         size_t remaining = samples.size() - offset;
         size_t n = remaining < chunkSize ? remaining : chunkSize;
+        if (realtime) {
+            const auto elapsed = std::chrono::duration<double>((offset + n) / double(sampleRate));
+            const auto due = replayStart + elapsed;
+            std::this_thread::sleep_until(due);
+            const auto lag = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - due);
+            maxReplayLag = (std::max)(maxReplayLag, lag);
+        }
         if (simulateLivePadding) {
             g_preRollBuffer.append(samples.data() + offset, n);
         }
         g_vad.process(samples.data() + offset, n);
         if (simulateLivePadding) {
-            flushPendingLiveSegments(false);
+            flushPendingLiveSegments(false, true);
         }
+        if (realtime) {
+            sendBufferedAudio();
+            const size_t played = offset + n;
+            if (played == samples.size() || offset / samplesPerMinute != played / samplesPerMinute) {
+                printf("[Replay] progress_samples=%zu mono_ms=%lld\n",
+                       played, static_cast<long long>(nowMillis()));
+            }
+        }
+    }
+    if (realtime) {
+        const auto wallMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - replayStart).count();
+        const auto startMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            replayStart.time_since_epoch()).count();
+        printf("[Replay] input_samples=%zu sample_rate=%d wall_ms=%lld max_lag_ms=%lld start_mono_ms=%lld\n",
+               samples.size(), sampleRate, static_cast<long long>(wallMs),
+               static_cast<long long>(maxReplayLag.count()), static_cast<long long>(startMs));
     }
     g_vad.flush();
     flushPendingLiveSegments(true);
 
-    if (g_buffer.hasData() && g_networkClient.isConnected()) {
-        auto merged = g_buffer.getMergedAudio();
-        g_networkClient.sendAudio(merged.data(), merged.size(), true, g_nextSegmentId.fetch_add(1));
-        g_sentAudioCount++;
-        g_runtime.incrementSentAudioCount();
-        g_buffer.clear();
-        printf("[Network] Sent final %.2fs buffered audio to phone\n", (float)merged.size() / 16000.0f);
+    sendBufferedAudio(true);
+
+    if (nonTargetInput) {
+        const bool complete = g_networkClient.audioCapacity().value_or(0) > 0 &&
+                              g_networkClient.waitForQueuedAudio(std::chrono::seconds(30));
+        g_networkClient.disconnect();
+        g_runtime.setPhoneConnected(false);
+        clearVadPaddingSource();
+        drainChatBoxQueue("WAV mode");
+        printf("[Replay] firered_evaluated_samples=%zu\n", g_vad.fireRedEvaluatedSamples());
+        printf("[Replay] non_target_transport=%s\n", complete ? "complete" : "failed");
+        return complete ? 0 : 1;
     }
 
     bool sentAnyAudio = false;
@@ -836,6 +972,15 @@ static int runWavVadMode(const std::string& wavPath, bool simulateLivePadding) {
         g_networkClient.disconnect();
         g_runtime.setPhoneConnected(false);
         clearVadPaddingSource();
+        return 1;
+    }
+
+    if (g_networkClient.audioCapacity() && !g_networkClient.waitForQueuedAudio(std::chrono::seconds(30))) {
+        printf("[Error] The phone could not finish all WAV segments\n");
+        g_networkClient.disconnect();
+        g_runtime.setPhoneConnected(false);
+        clearVadPaddingSource();
+        drainChatBoxQueue("WAV mode");
         return 1;
     }
 
@@ -856,53 +1001,75 @@ static int runWavVadMode(const std::string& wavPath, bool simulateLivePadding) {
     auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - sendStart
     ).count();
-    printf("[Timing] PC %s start-to-text: %lld ms\n",
-           simulateLivePadding ? "simulate-wav-vad" : "wav-vad",
-           (long long)elapsedMs);
+    printf("[Timing] PC %s start-to-text: %lld ms\n", mode, (long long)elapsedMs);
     printf("[Text] %s\n", text.c_str());
-    drainChatBoxQueueForWavMode();
+    drainChatBoxQueue("WAV mode");
     return 0;
 }
 
 void addPaddedSegmentToBuffer(const stt::SpeechSegment& segment, const float* samples, size_t numSamples,
-                              float paddedStart, float paddedEnd) {
+                              size_t sourceStart) {
+    if (g_captureTiming.enabled()) {
+        g_captureTiming.vadWindow(g_captureGeneration.load(), segment.start_sample,
+                                  segment.start_sample + segment.samples.size(),
+                                  sourceStart, sourceStart + numSamples);
+    }
     const float segmentEnd = segment.start_time + segment.duration;
 
     printf("[VAD] Speech segment: %.2fs - %.2fs (%.2fs), padded %.2fs - %.2fs (%.2fs)\n",
            segment.start_time,
            segmentEnd,
            segment.duration,
-           paddedStart,
-           paddedStart + (float)numSamples / kSampleRate,
+           static_cast<double>(sourceStart) / kSampleRate,
+           static_cast<double>(sourceStart + numSamples) / kSampleRate,
            (float)numSamples / kSampleRate);
 
-    g_buffer.addSegment(samples, numSamples);
-    
-    if (g_buffer.shouldSend() && g_networkClient.isConnected()) {
-        auto merged = g_buffer.getMergedAudio();
-        g_networkClient.sendAudio(merged.data(), merged.size(), true, g_nextSegmentId.fetch_add(1));
-        g_sentAudioCount++;
-        g_runtime.incrementSentAudioCount();
+    g_buffer.addSegment(samples, numSamples, sourceStart);
+    sendBufferedAudio();
+}
+
+static void sendBufferedAudio(bool force) {
+    if (const auto* problem = g_networkClient.checkAudioProblem()) {
+        g_runtime.setLastError(problem);
+    }
+    if ((force ? g_buffer.hasData() : g_buffer.shouldSend()) && g_networkClient.isConnected()) {
+        const auto capacity = g_networkClient.audioCapacity();
+        const auto preferred = g_networkClient.preferredAudioCapacity();
+        const auto limit = preferred.value_or(capacity.value_or(0));
+        auto chunks = g_buffer.getMergedAudioChunks(limit, limit ? stt::minimumRecognitionSamples : 0);
         g_buffer.clear();
-        
-        printf("[Network] Sent %.2fs audio to phone\n", (float)merged.size() / 16000.0f);
+        if (chunks.empty()) return;
+        const auto count = static_cast<uint32_t>(chunks.size());
+        const auto firstId = g_nextSegmentId.fetch_add(count);
+        if (!capacity) traceSegment("audio_send_begin", firstId);
+        if (!g_networkClient.sendFinalAudio(std::move(chunks), firstId)) {
+            g_runtime.setLastError("Phone audio queue could not accept the buffered segments");
+            stt::pcLog(stt::PcLogLevel::Warning, "Network", "Buffered audio could not be submitted");
+            return;
+        }
+        g_sentAudioCount += count;
+        for (uint32_t i = 0; i < count; ++i) g_runtime.incrementSentAudioCount();
+        printf("[Network] Submitted %u audio segment(s)\n", count);
     }
 }
 
-void flushPendingLiveSegments(bool force) {
+void flushPendingLiveSegments(bool force, bool recordedInput) {
     while (true) {
         PendingLiveSegment pending;
         {
             std::lock_guard<std::mutex> lock(g_mutex);
             if (g_pendingLiveSegments.empty()) return;
             const auto& front = g_pendingLiveSegments.front();
-            if (!force && g_preRollBuffer.currentTimeSeconds() < front.paddedEnd) return;
+            if (!force && g_preRollBuffer.totalSamples() < front.paddedEnd
+                && (recordedInput || std::chrono::steady_clock::now() < front.postRollDeadline)) return;
             pending = front;
             g_pendingLiveSegments.pop_front();
         }
 
-        const float segmentEnd = pending.segment.start_time + pending.segment.duration;
-        auto postRoll = g_preRollBuffer.getRange(segmentEnd, pending.paddedEnd);
+        const size_t segmentEnd = pending.segment.start_sample + pending.segment.samples.size();
+        const auto firstStoredSample = g_preRollBuffer.totalSamples() - g_preRollBuffer.sampleCount();
+        auto postRoll = firstStoredSample <= segmentEnd
+            ? g_preRollBuffer.getRange(segmentEnd, pending.paddedEnd) : std::vector<float>{};
         std::vector<float> paddedSamples;
         paddedSamples.reserve(pending.preRoll.size() + pending.segment.samples.size() + postRoll.size());
         paddedSamples.insert(paddedSamples.end(), pending.preRoll.begin(), pending.preRoll.end());
@@ -910,40 +1077,88 @@ void flushPendingLiveSegments(bool force) {
         paddedSamples.insert(paddedSamples.end(), postRoll.begin(), postRoll.end());
         if (!paddedSamples.empty()) {
             addPaddedSegmentToBuffer(pending.segment, paddedSamples.data(), paddedSamples.size(),
-                                     pending.paddedStart, pending.paddedEnd);
+                                     pending.segment.start_sample - pending.preRoll.size());
         }
     }
 }
 
+static void finishLiveInputWindowLocked() {
+    g_vad.flush();
+    flushPendingLiveSegments(true);
+    sendBufferedAudio(true);
+    if (g_buffer.hasData()) {
+        g_runtime.setLastError("Phone disconnected before buffered audio could be sent");
+        stt::pcLog(PcLogLevel::Warning, "Audio", "Discarding unsent audio at the capture boundary");
+        g_buffer.clear();
+    }
+    g_vad.reset();
+    g_preRollBuffer.clear();
+    ++g_captureGeneration;
+}
+
+static void finishLiveSession() {
+    g_finishingLiveSession = true;
+    const auto before = g_runtime.snapshot().chatbox.sent_count;
+    {
+        std::lock_guard<std::mutex> lock(g_liveCaptureMutex);
+        g_runtime.setListeningActive(false);
+        finishLiveInputWindowLocked();
+    }
+    setTyping(false);
+    const bool negotiated = g_networkClient.audioCapacity().has_value();
+    const bool audioDrained = negotiated && g_networkClient.waitForQueuedAudio(std::chrono::seconds(30), true);
+    if (negotiated && !audioDrained) {
+        g_runtime.setLastError("Phone did not finish queued audio before shutdown");
+        stt::pcLog(PcLogLevel::Warning, "Shutdown", "Phone did not finish queued audio");
+    }
+    g_networkClient.disconnect();
+    drainChatBoxQueue("Shutdown");
+    stopChatBoxQueue();
+    const auto final = g_runtime.snapshot().chatbox;
+    const bool sentFinalText = final.sent_count > before && !final.last_sent_text.empty();
+    if (g_oscReady && !sentFinalText) g_oscSender.clearChatBox();
+    stt::pcLogf(PcLogLevel::Info, "Shutdown", "audio_drain=%s text_pending=%zu final_text_sent=%s",
+                negotiated ? (audioDrained ? "complete" : "incomplete") : "unavailable",
+                final.pending_count, sentFinalText ? "true" : "false");
+}
+
 void onSpeechSegment(const stt::SpeechSegment& segment) {
     setTyping(true);
-    const float segmentEnd = segment.start_time + segment.duration;
-    const float paddedStart = segment.start_time > kVadPreRollSeconds ? segment.start_time - kVadPreRollSeconds : 0.0f;
-    const float paddedEnd = segmentEnd + kVadPostRollSeconds;
+    const size_t segmentEnd = segment.start_sample + segment.samples.size();
+    const bool trim = g_config.vad.trim_forced_split_padding &&
+        segment.samples.size() >= stt::minimumRecognitionSamples;
+    const size_t preRollSamples = trim && segment.continues_forced_split ? 0 : kVadPreRollSamples;
+    const size_t postRollSamples = trim && segment.ends_at_forced_split ? 0 : kVadPostRollSamples;
+    const size_t paddedStart = segment.start_sample - (std::min)(segment.start_sample, preRollSamples);
+    const size_t paddedEnd = segmentEnd + postRollSamples;
 
     std::vector<float> paddedSamples;
     const float* segmentData = segment.samples.data();
     size_t segmentSize = segment.samples.size();
+    size_t sourceStart = segment.start_sample;
     bool deferLiveSegment = false;
 
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         if (g_applyVadPadding && g_vadSourceSamples) {
-            size_t startSample = (size_t)(paddedStart * kSampleRate);
-            size_t endSample = (size_t)(paddedEnd * kSampleRate);
-            if (startSample > g_vadSourceSamples->size()) startSample = g_vadSourceSamples->size();
-            if (endSample > g_vadSourceSamples->size()) endSample = g_vadSourceSamples->size();
+            const size_t startSample = (std::min)(paddedStart, g_vadSourceSamples->size());
+            const size_t endSample = (std::min)(paddedEnd, g_vadSourceSamples->size());
             if (endSample > startSample) {
                 paddedSamples.assign(g_vadSourceSamples->begin() + startSample, g_vadSourceSamples->begin() + endSample);
                 segmentData = paddedSamples.data();
                 segmentSize = paddedSamples.size();
+                sourceStart = startSample;
             }
         } else if (g_applyVadPadding) {
-            auto preRoll = g_preRollBuffer.getRange(paddedStart, segment.start_time);
+            auto preRoll = g_preRollBuffer.getRange(paddedStart, segment.start_sample);
             PendingLiveSegment pending;
             pending.segment = segment;
             pending.preRoll = std::move(preRoll);
-            pending.paddedStart = paddedStart;
+            const size_t available = g_preRollBuffer.totalSamples();
+            const size_t missing = paddedEnd > available ? paddedEnd - available : 0;
+            pending.postRollDeadline = std::chrono::steady_clock::now() +
+                std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    std::chrono::duration<double>(static_cast<double>(missing) / kSampleRate));
             pending.paddedEnd = paddedEnd;
             g_pendingLiveSegments.push_back(std::move(pending));
             deferLiveSegment = true;
@@ -954,7 +1169,7 @@ void onSpeechSegment(const stt::SpeechSegment& segment) {
         return;
     }
 
-    addPaddedSegmentToBuffer(segment, segmentData, segmentSize, paddedStart, paddedEnd);
+    addPaddedSegmentToBuffer(segment, segmentData, segmentSize, sourceStart);
 }
 
 void simulateAudioInput() {
@@ -967,6 +1182,10 @@ void simulateAudioInput() {
     
     while (g_running) {
         if (!g_runtime.snapshot().listening_active) {
+            {
+                std::lock_guard<std::mutex> lock(g_liveCaptureMutex);
+                sendBufferedAudio();
+            }
             Sleep(100);
             continue;
         }
@@ -989,30 +1208,40 @@ void simulateAudioInput() {
             phase = 0.0f;
         }
         
-        g_preRollBuffer.append(samples.data(), chunkSize);
-        g_vad.process(samples.data(), chunkSize);
-        flushPendingLiveSegments(false);
+        processLiveSamples(samples.data(), samples.size());
+        {
+            std::lock_guard<std::mutex> lock(g_liveCaptureMutex);
+            sendBufferedAudio();
+        }
         
         Sleep(100);
     }
 }
 
-static void processLiveSamples(const float* samples, size_t sampleCount) {
-    if (!samples || sampleCount == 0) return;
-    if (!g_runtime.snapshot().listening_active) return;
+static void processLiveSamples(const float* samples, size_t sampleCount,
+                               const stt::WasapiCapture::PacketTiming* timing, uint64_t stream) {
+    if ((!samples || sampleCount == 0) && !timing) return;
+    const auto readGeneration = timing ? timing->generation_at_read : g_captureGeneration.load();
+    std::lock_guard<std::mutex> lock(g_liveCaptureMutex);
+    const auto generation = g_captureGeneration.load();
+    const bool admitted = g_running && readGeneration == generation && g_runtime.snapshot().listening_active;
+    if (timing && g_captureTiming.enabled()) {
+        g_captureTiming.packet(stream, generation, admitted, g_preRollBuffer.totalSamples(), sampleCount, *timing);
+    }
+    if (!admitted) return;
+    if (sampleCount == 0) return;
     g_preRollBuffer.append(samples, sampleCount);
     g_vad.process(samples, sampleCount);
     flushPendingLiveSegments(false);
 }
 
 static bool runWasapiAudioInput(bool loopback) {
-    g_audioLoopbackMode = loopback;
     const auto mode = loopback ? stt::WasapiCapture::Mode::DefaultOutputLoopback
                                : stt::WasapiCapture::Mode::DefaultInput;
     refreshAudioInputSnapshot(loopback ? "loopback" : "capture");
     stt::pcLogf(PcLogLevel::Info, "Audio", "Starting Windows %s through WASAPI", loopback ? "output loopback" : "input");
 
-    bool lastRunOk = true;
+    uint64_t auditStream = 0;
     while (g_running) {
         std::string selectedId;
         {
@@ -1020,7 +1249,11 @@ static bool runWasapiAudioInput(bool loopback) {
             selectedId = g_selectedAudioDeviceId;
         }
 
-        if (!g_wasapiCapture.start(processLiveSamples, mode, loopback ? "" : selectedId)) {
+        const auto stream = ++auditStream;
+        if (!g_wasapiCapture.startWithPacketInfo(
+            [stream](const float* samples, size_t count, const stt::WasapiCapture::PacketTiming& timing) {
+                processLiveSamples(samples, count, &timing, stream);
+            }, [] { return g_captureGeneration.load(); }, g_captureTiming.enabled(), mode, loopback ? "" : selectedId)) {
             g_runtime.setLastError("Failed to start WASAPI capture");
             stt::pcLog(PcLogLevel::Error, "Audio", "Failed to start WASAPI capture");
             return false;
@@ -1029,32 +1262,36 @@ static bool runWasapiAudioInput(bool loopback) {
         bool restartRequested = false;
         while (g_running && g_wasapiCapture.isRunning()) {
             Sleep(100);
+            {
+                std::lock_guard<std::mutex> lock(g_liveCaptureMutex);
+                if (g_runtime.snapshot().listening_active) flushPendingLiveSegments(false);
+                sendBufferedAudio();
+            }
             if (g_restartWasapiCapture.exchange(false)) {
                 stt::pcLog(PcLogLevel::Info, "Audio", "Restarting WASAPI capture with selected input device");
                 restartRequested = true;
-                g_wasapiCapture.stop();
                 break;
-            }
-
-            auto error = g_wasapiCapture.lastError();
-            if (!error.empty()) {
-                stt::pcLog(PcLogLevel::Error, "Audio", error);
-                g_runtime.setLastError(error);
-                lastRunOk = false;
-                g_wasapiCapture.stop();
-                return false;
             }
         }
 
         g_wasapiCapture.stop();
+        if (const auto error = g_wasapiCapture.lastError(); !error.empty() && !restartRequested) {
+            stt::pcLog(PcLogLevel::Error, "Audio", error);
+            g_runtime.setLastError(error);
+            return false;
+        }
         refreshAudioInputSnapshot(loopback ? "loopback" : "capture");
         if (!g_running) break;
+        if (restartRequested) {
+            std::lock_guard<std::mutex> lock(g_liveCaptureMutex);
+            finishLiveInputWindowLocked();
+        }
         if (!restartRequested) {
             break;
         }
     }
 
-    return lastRunOk;
+    return true;
 }
 
 int main(int argc, char* argv[]) {
@@ -1093,7 +1330,9 @@ int main(int argc, char* argv[]) {
     bool useAudioLoopback = false;
     bool listAudioDevices = false;
     bool useWebView = true;
+    bool nonTargetInput = false;
     std::string selectedAudioDeviceId;
+    std::filesystem::path timingAuditPath;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--simulate-input") {
@@ -1108,8 +1347,36 @@ int main(int argc, char* argv[]) {
         if (arg == "--no-webview") {
             useWebView = false;
         }
+        if (arg == "--non-target-input") {
+            nonTargetInput = true;
+        }
+        if (arg == "--timing-audit") {
+            if (i + 1 >= argc || !timingAuditPath.empty() || !*argv[i + 1] ||
+                std::string_view(argv[i + 1]).starts_with("--")) {
+                printf("[Error] --timing-audit requires one new output file\n");
+                return 1;
+            }
+            timingAuditPath = std::filesystem::path(argv[++i]);
+        }
         if (arg == "--audio-device-id" && i + 1 < argc) {
             selectedAudioDeviceId = argv[++i];
+        }
+    }
+
+    const bool realtimeWav = argc >= 3 && std::string_view(argv[1]) == "--realtime-wav-vad";
+    if (nonTargetInput && !realtimeWav) {
+        printf("[Error] --non-target-input requires --realtime-wav-vad\n");
+        return 1;
+    }
+    if (!timingAuditPath.empty()) {
+        const std::string_view input = argc >= 2 ? argv[1] : "";
+        if (useSimulationInput || listAudioDevices || input == "--wav" || input.ends_with("-wav-vad")) {
+            printf("[Error] --timing-audit requires live WASAPI capture\n");
+            return 1;
+        }
+        if (!g_captureTiming.open(timingAuditPath, useAudioLoopback)) {
+            printf("[Error] Could not create the timing audit file\n");
+            return 1;
         }
     }
 
@@ -1144,14 +1411,13 @@ int main(int argc, char* argv[]) {
         return exitCode;
     }
 
-    if (argc >= 3 && std::string(argv[1]) == "--simulate-wav-vad") {
+    if (argc >= 3 && (std::string_view(argv[1]) == "--simulate-wav-vad" ||
+                      std::string_view(argv[1]) == "--realtime-wav-vad")) {
         prepareWavModeOutputs();
-        int exitCode = runWavVadMode(argv[2], true);
+        int exitCode = runWavVadMode(argv[2], true, realtimeWav, nonTargetInput);
         stopChatBoxQueue();
         return exitCode;
     }
-    startStatusServer();
-    startPcWebView(useWebView);
     prepareAdbForward();
     
     std::string vadModelPath = resolveVadModelPath();
@@ -1190,8 +1456,11 @@ int main(int argc, char* argv[]) {
     startChatBoxQueue();
     
     stt::pcLog(PcLogLevel::Info, "Network", "Connecting to phone");
+    g_networkClient.setErrorCallback(onPhoneError);
+    g_networkClient.setTextCallback(onTextReceived);
     
-    if (!g_networkClient.connect(g_config.network.host, g_config.network.port)) {
+    if (!g_networkClient.connect(g_config.network.host, g_config.network.port, true,
+                                 g_config.network.use_preferred_audio_capacity, g_config.network.stage_audio)) {
         stt::pcLog(PcLogLevel::Error, "Network", "Failed to connect to phone");
         g_runtime.setPhoneConnected(false);
         g_runtime.setLastError("Failed to connect to phone");
@@ -1200,8 +1469,9 @@ int main(int argc, char* argv[]) {
         g_runtime.setPhoneConnected(true);
         g_runtime.clearLastError();
     }
-    
-    g_networkClient.setTextCallback(onTextReceived);
+    g_audioLoopbackMode = useAudioLoopback;
+    startStatusServer();
+    startPcWebView(useWebView);
     
     SetConsoleCtrlHandler(consoleHandler, TRUE);
     
@@ -1218,22 +1488,20 @@ int main(int argc, char* argv[]) {
     printf("============================================================\n\n");
     printRuntimeSnapshot("ready");
     
+    bool captureOk = true;
     if (useSimulationInput) {
         simulateAudioInput();
     } else {
-        runWasapiAudioInput(useAudioLoopback);
+        captureOk = runWasapiAudioInput(useAudioLoopback);
     }
     
     stt::pcLog(PcLogLevel::Info, "Shutdown", "Stopping");
-    
-    g_vad.flush();
-    setTyping(false);
-    stopChatBoxQueue();
+    g_finishingLiveSession = true;
     stopPcWebView();
     stopStatusServer();
-    g_networkClient.disconnect();
+
+    finishLiveSession();
     g_runtime.setPhoneConnected(false);
-    g_oscSender.clearChatBox();
     g_runtime.setListeningActive(false);
     g_runtime.setRunning(false);
     printRuntimeSnapshot("shutdown");
@@ -1242,5 +1510,9 @@ int main(int argc, char* argv[]) {
     stt::pcLog(PcLogLevel::Info, "Shutdown", "Complete");
     setColor(7);
     
-    return 0;
+    if (g_captureTiming.enabled() && !g_captureTiming.finish(captureOk)) {
+        stt::pcLog(PcLogLevel::Error, "Audio", "Could not complete the timing audit file");
+        return 1;
+    }
+    return captureOk ? 0 : 1;
 }

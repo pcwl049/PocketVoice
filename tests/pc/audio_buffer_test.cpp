@@ -13,6 +13,9 @@ int main() {
 
     buffer.addSegment(first, 3);
     buffer.addSegment(second, 2);
+    const auto queued = std::chrono::steady_clock::now();
+    assert(!buffer.shouldSend(queued));
+    assert(buffer.shouldSend(queued + std::chrono::seconds(2)));
 
     auto merged = buffer.getMergedAudio();
     assert(merged.size() == 3 + 1600 + 2);
@@ -23,6 +26,83 @@ int main() {
     }
     assert(std::fabs(merged[1603] + 0.1f) < 0.0001f);
     assert(std::fabs(merged[1604] + 0.2f) < 0.0001f);
+    buffer.clear();
+    assert(!buffer.shouldSend(queued + std::chrono::seconds(2)));
+
+    assert(buffer.getMergedAudioChunks(4).empty());
+
+    // Prefer preserving an original speech segment instead of filling a chunk.
+    buffer.setInterSegmentSilence(0.0f);
+    buffer.addSegment(first, 3);
+    buffer.addSegment(second, 2);
+    buffer.addSegment(first, 1);
+    const auto boundaryChunks = buffer.getMergedAudioChunks(4);
+    assert((boundaryChunks == std::vector<std::vector<float>>{
+        {first[0], first[1], first[2]}, {second[0], second[1], first[0]}
+    }));
+    const auto unlimited = buffer.getMergedAudioChunks(0);
+    assert(unlimited.size() == 1 && unlimited.front() == buffer.getMergedAudio());
+    assert(buffer.getSegmentCount() == 3);
+    buffer.clear();
+
+    // Oversized speech and a gap larger than the cap preserve exact PCM order.
+    const float longSegment[] = {1, 2, 3, 4, 5, 6, 7};
+    buffer.setInterSegmentSilence(5.5f / 16000.0f);
+    buffer.addSegment(longSegment, 7);
+    buffer.addSegment(second, 2);
+    const auto split = buffer.getMergedAudioChunks(3);
+    assert((split == std::vector<std::vector<float>>{
+        {1, 2, 3}, {4, 5, 6}, {7, 0, 0}, {0, 0, 0}, {second[0], second[1]}
+    }));
+    for (size_t cap = 1; cap <= 16; ++cap) {
+        std::vector<float> concatenated;
+        for (const auto& chunk : buffer.getMergedAudioChunks(cap)) {
+            assert(!chunk.empty() && chunk.size() <= cap);
+            concatenated.insert(concatenated.end(), chunk.begin(), chunk.end());
+        }
+        assert(concatenated == buffer.getMergedAudio());
+    }
+
+    buffer.clear();
+    const float overlap[] = {3, 4, 5, 6};
+    const float contained[] = {4, 5};
+    const float touching[] = {7, 8};
+    const float afterGap[] = {9, 10};
+    buffer.addSegment(longSegment, 4, 100);
+    buffer.addSegment(overlap, 4, 102);
+    buffer.addSegment(contained, 2, 103);
+    buffer.addSegment(touching, 2, 106);
+    buffer.addSegment(afterGap, 2, 120);
+    const std::vector<float> deduped{1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 0, 0, 9, 10};
+    assert(buffer.getSegmentCount() == 4 && buffer.getMergedAudio() == deduped);
+    assert(buffer.getMergedAudioChunks(0) == std::vector<std::vector<float>>{deduped});
+    const auto limited = buffer.getMergedAudioChunks(4);
+    assert((limited == std::vector<std::vector<float>>{{1, 2, 3, 4}, {5, 6, 7, 8}, {0, 0, 0, 0}, {0, 9, 10}}));
+    buffer.clear();
+    buffer.addSegment(touching, 2, 106);
+    assert(buffer.getMergedAudio() == (std::vector<float>{7, 8}));
+
+    buffer.clear();
+    buffer.setInterSegmentSilence(0.0f);
+    std::vector<float> longSpeech(99999 + 23, 0.2f);
+    longSpeech.back() = -0.5f;
+    buffer.addSegment(longSpeech.data(), longSpeech.size());
+    assert(buffer.getMergedAudioChunks(99999).back().size() == 23);
+    auto protectedTail = buffer.getMergedAudioChunks(99999, 4800);
+    assert(protectedTail.size() == 2 && protectedTail[1].size() == 4800);
+    protectedTail[0].insert(protectedTail[0].end(), protectedTail[1].begin(), protectedTail[1].end());
+    assert(protectedTail[0] == longSpeech);
+
+    buffer.clear();
+    std::vector<float> hardCapSpeech(2 * 128000 + 480, 0.2f);
+    hardCapSpeech.back() = -0.5f;
+    buffer.addSegment(hardCapSpeech.data(), hardCapSpeech.size());
+    const auto hardCap = buffer.getMergedAudioChunks(128000, 4800);
+    assert(hardCap.size() == 3 && hardCap[0].size() == 128000 &&
+           hardCap[1].size() == 123680 && hardCap[2].size() == 4800);
+    std::vector<float> hardCapPcm;
+    for (const auto& chunk : hardCap) hardCapPcm.insert(hardCapPcm.end(), chunk.begin(), chunk.end());
+    assert(hardCapPcm == hardCapSpeech);
 
     puts("audio_buffer tests passed");
     return 0;

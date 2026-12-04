@@ -8,8 +8,11 @@ namespace stt {
 
 struct SpeechSegment {
     std::vector<float> samples;
+    size_t start_sample;
     float start_time;
     float duration;
+    bool continues_forced_split = false;
+    bool ends_at_forced_split = false;
 };
 
 class Vad {
@@ -32,9 +35,10 @@ public:
     
     bool isSpeech() const;
     bool isInSpeech() const;
+    size_t fireRedEvaluatedSamples() const;
     
 private:
-    void detectSegment();
+    void detectSegment(bool forcedSplit = false);
     void updateSpeechState(bool isSpeech, const float* samples, size_t numSamples, float chunkDuration);
     
     struct Impl;
@@ -48,8 +52,9 @@ private:
     
     std::vector<float> m_buffer;
     bool m_inSpeech = false;
-    float m_speechStart = 0.0f;
-    float m_currentTime = 0.0f;
+    bool m_continuesForcedSplit = false;
+    size_t m_speechStartSample = 0;
+    size_t m_processedSamples = 0;
     float m_silenceDuration = 0.0f;
     
     SpeechCallback m_speechCallback;

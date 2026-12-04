@@ -9,6 +9,10 @@ int main() {
     assert(c && c->vad.silence_threshold == 0.7f && c->vad.speech_threshold == defaults.vad.speech_threshold);
     assert(c->osc.listen.port == defaults.osc.listen.port && c->osc.send.port == 9999);
     assert(c->network.port == 27000 && c->merge.separator == "a,\"b}c");
+    assert(!c->network.use_preferred_audio_capacity);
+    const auto optedIn = parseConfig(R"({"network":{"use_preferred_audio_capacity":true}})");
+    assert(optedIn && optedIn->network.use_preferred_audio_capacity);
+    assert(!parseConfig(R"({"network":{"use_preferred_audio_capacity":1}})"));
     assert(parseConfig("{}"));
     assert(!parseConfig("invalid"));
     assert(!parseConfig(R"({"network":[]})"));

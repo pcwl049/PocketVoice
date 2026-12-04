@@ -15,6 +15,7 @@
 #include <windows.h>
 #include <wrl/client.h>
 
+#include <climits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -40,20 +41,35 @@ static std::string hresultText(const char* action, HRESULT hr) {
     return buffer;
 }
 
-static AudioSampleType sampleTypeFromWaveFormat(const WAVEFORMATEX* format) {
-    if (!format) return AudioSampleType::Float32;
-    if (format->wFormatTag == WAVE_FORMAT_IEEE_FLOAT) return AudioSampleType::Float32;
-    if (format->wFormatTag == WAVE_FORMAT_PCM) return AudioSampleType::Pcm16;
-    if (format->wFormatTag == WAVE_FORMAT_EXTENSIBLE) {
-        const auto* extensible = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(format);
-        if (extensible->SubFormat == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT) return AudioSampleType::Float32;
-        if (extensible->SubFormat == KSDATAFORMAT_SUBTYPE_PCM) return AudioSampleType::Pcm16;
+static bool audioFormatFromWaveFormat(const WAVEFORMATEX* wave, AudioFormat& format) {
+    if (!wave || !wave->nSamplesPerSec || wave->nSamplesPerSec > INT_MAX) return false;
+    bool pcm = wave->wFormatTag == WAVE_FORMAT_PCM;
+    bool ieeeFloat = wave->wFormatTag == WAVE_FORMAT_IEEE_FLOAT;
+    unsigned validBits = wave->wBitsPerSample;
+    if (wave->wFormatTag == WAVE_FORMAT_EXTENSIBLE) {
+        if (wave->cbSize < sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)) return false;
+        const auto* ext = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(wave);
+        pcm = ext->SubFormat == KSDATAFORMAT_SUBTYPE_PCM;
+        ieeeFloat = ext->SubFormat == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
+        validBits = ext->Samples.wValidBitsPerSample;
+        if (!validBits) return false;
     }
-    return AudioSampleType::Float32;
-}
-
-static size_t bytesPerSample(AudioSampleType type) {
-    return type == AudioSampleType::Pcm16 ? sizeof(int16_t) : sizeof(float);
+    AudioSampleType type;
+    if (ieeeFloat && wave->wBitsPerSample == 32) {
+        type = AudioSampleType::Float32;
+    } else if (pcm) {
+        switch (wave->wBitsPerSample) {
+        case 16: type = AudioSampleType::Pcm16; break;
+        case 24: type = AudioSampleType::Pcm24; break;
+        case 32: type = AudioSampleType::Pcm32; break;
+        default: return false;
+        }
+    } else {
+        return false;
+    }
+    format = {static_cast<int>(wave->nSamplesPerSec), wave->nChannels, type, validBits};
+    const auto stride = format.bytesPerFrame();
+    return stride && stride == wave->nBlockAlign;
 }
 
 static std::string wideToUtf8(const wchar_t* value) {
@@ -113,10 +129,22 @@ bool WasapiCapture::start(SamplesCallback callback, Mode mode) {
 }
 
 bool WasapiCapture::start(SamplesCallback callback, Mode mode, std::string deviceId) {
-    if (m_running || !callback) return false;
+    return launch(std::move(callback), {}, {}, false, mode, std::move(deviceId));
+}
+
+bool WasapiCapture::startWithPacketInfo(TimedSamplesCallback callback, CaptureGeneration generation,
+                                         bool collectClock, Mode mode, std::string deviceId) {
+    if (!callback || !generation) return false;
+    return launch({}, std::move(callback), std::move(generation), collectClock, mode, std::move(deviceId));
+}
+
+bool WasapiCapture::launch(SamplesCallback callback, TimedSamplesCallback timed, CaptureGeneration generation,
+                            bool collectClock, Mode mode, std::string deviceId) {
+    if (m_running || (!callback && !timed)) return false;
     setLastError("");
     m_running = true;
-    m_thread = std::thread(&WasapiCapture::run, this, std::move(callback), mode, std::move(deviceId));
+    m_thread = std::thread(&WasapiCapture::run, this, std::move(callback), std::move(timed),
+                           std::move(generation), collectClock, mode, std::move(deviceId));
     return true;
 }
 
@@ -185,7 +213,8 @@ std::vector<WasapiCapture::AudioInputDevice> WasapiCapture::listInputDevices() {
     return devices;
 }
 
-void WasapiCapture::run(SamplesCallback callback, Mode mode, std::string selectedDeviceId) {
+void WasapiCapture::run(SamplesCallback callback, TimedSamplesCallback timed, CaptureGeneration generation,
+                        bool collectClock, Mode mode, std::string selectedDeviceId) {
     ComApartment apartment;
     HRESULT hr = apartment.result;
     if (FAILED(hr)) {
@@ -239,6 +268,18 @@ void WasapiCapture::run(SamplesCallback callback, Mode mode, std::string selecte
             break;
         }
 
+        AudioFormat sourceFormat;
+        if (!audioFormatFromWaveFormat(mixFormat, sourceFormat)) {
+            setLastError("Unsupported or invalid WASAPI mix format");
+            break;
+        }
+        const size_t sourceFrameBytes = mixFormat->nBlockAlign;
+        AudioStreamConverter converter(sourceFormat);
+        uint64_t converterEpoch = 0;
+        uint64_t sourceFrames = 0;
+        uint64_t normalizedSamples = 0;
+        uint64_t previousGeneration = generation ? generation() : 0;
+
         samplesReady = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (!samplesReady) {
             setLastError("CreateEventW failed");
@@ -275,12 +316,11 @@ void WasapiCapture::run(SamplesCallback callback, Mode mode, std::string selecte
 
         avrtHandle = AvSetMmThreadCharacteristicsW(L"Audio", &avrtTaskIndex);
 
-        const AudioFormat sourceFormat{
-            (int)mixFormat->nSamplesPerSec,
-            (int)mixFormat->nChannels,
-            sampleTypeFromWaveFormat(mixFormat),
-        };
-        const size_t sourceFrameBytes = bytesPerSample(sourceFormat.sample_type) * (size_t)sourceFormat.channels;
+        hr = audioClient->Start();
+        if (FAILED(hr)) {
+            setLastError(hresultText("IAudioClient::Start", hr));
+            break;
+        }
 
         std::string captureName = deviceFriendlyName(device.Get());
         pcLogf(PcLogLevel::Info,
@@ -290,12 +330,6 @@ void WasapiCapture::run(SamplesCallback callback, Mode mode, std::string selecte
                captureName.empty() ? "default device" : captureName.c_str(),
                sourceFormat.sample_rate,
                sourceFormat.channels);
-
-        hr = audioClient->Start();
-        if (FAILED(hr)) {
-            setLastError(hresultText("IAudioClient::Start", hr));
-            break;
-        }
 
         while (m_running) {
             DWORD waitResult = WaitForSingleObject(samplesReady, 200);
@@ -315,29 +349,45 @@ void WasapiCapture::run(SamplesCallback callback, Mode mode, std::string selecte
                 BYTE* data = nullptr;
                 UINT32 frames = 0;
                 DWORD flags = 0;
-                hr = captureClient->GetBuffer(&data, &frames, &flags, nullptr, nullptr);
+                UINT64 deviceFrame = 0;
+                UINT64 qpc100ns = 0;
+                const uint64_t generationAtRead = timed ? generation() : 0;
+                LARGE_INTEGER qpcBefore{}, qpcAfter{};
+                if (collectClock) QueryPerformanceCounter(&qpcBefore);
+                hr = captureClient->GetBuffer(&data, &frames, &flags,
+                                              collectClock ? &deviceFrame : nullptr, collectClock ? &qpc100ns : nullptr);
+                if (collectClock) QueryPerformanceCounter(&qpcAfter);
                 if (FAILED(hr)) {
                     setLastError(hresultText("GetBuffer", hr));
                     break;
                 }
 
-                std::vector<uint8_t> silence;
-                const uint8_t* source = data;
-                size_t byteCount = (size_t)frames * sourceFrameBytes;
-                if (flags & AUDCLNT_BUFFERFLAGS_SILENT) {
-                    silence.assign(byteCount, 0);
-                    source = silence.data();
+                const bool silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0;
+                const bool discontinuity = (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0;
+                if (discontinuity || generationAtRead != previousGeneration) {
+                    converter = AudioStreamConverter(sourceFormat);
+                    ++converterEpoch;
+                    sourceFrames = 0;
+                    normalizedSamples = 0;
                 }
-
-                auto samples = convertTo16kMonoFloat(source, byteCount, sourceFormat);
-                if (!samples.empty()) {
-                    callback(samples.data(), samples.size());
-                }
-
+                previousGeneration = generationAtRead;
+                auto samples = converter.append(silent ? nullptr : data, size_t(frames) * sourceFrameBytes);
                 hr = captureClient->ReleaseBuffer(frames);
                 if (FAILED(hr)) {
                     setLastError(hresultText("ReleaseBuffer", hr));
                     break;
+                }
+                if (timed && frames != 0) {
+                    timed(samples.data(), samples.size(),
+                          PacketTiming{converterEpoch, sourceFrames, normalizedSamples, deviceFrame, qpc100ns,
+                                       generationAtRead, qpcBefore.QuadPart, qpcAfter.QuadPart,
+                                       static_cast<uint32_t>(sourceFormat.sample_rate), frames,
+                                       collectClock && (flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) == 0,
+                                       discontinuity, silent});
+                    sourceFrames += frames;
+                    normalizedSamples += samples.size();
+                } else if (callback && !samples.empty()) {
+                    callback(samples.data(), samples.size());
                 }
 
                 hr = captureClient->GetNextPacketSize(&packetFrames);

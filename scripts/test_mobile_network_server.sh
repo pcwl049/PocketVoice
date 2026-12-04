@@ -9,11 +9,11 @@ cat > "$build/android/log.h" <<'HEADER'
 #pragma once
 #define ANDROID_LOG_INFO 4
 #define ANDROID_LOG_ERROR 6
-int __android_log_print(int, const char*, const char*, ...);
+extern "C" int __android_log_print(int, const char*, const char*, ...);
 HEADER
 
 "${CXX:-g++}" -std=c++23 -pthread -I"$build" -I"$root/src/common" -I"$native" \
-    "$root/tests/mobile/network_server_test.cpp" "$native/network.cpp" \
+    "$root/tests/mobile/network_server_test.cpp" "$native/network.cpp" "$native/audio_job_queue.cpp" \
     -o "$build/network_server_test"
 timeout 15s "$build/network_server_test"
 echo "network_server_test passed"

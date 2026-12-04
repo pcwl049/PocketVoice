@@ -72,12 +72,19 @@ static void writeInt32(std::vector<uint8_t>& data, int32_t value) {
     data.push_back(value & 0xFF);
 }
 
+bool OscSender::canSendChatBox() const {
+    return canSendChatBox(std::chrono::steady_clock::now());
+}
+
+bool OscSender::canSendChatBox(std::chrono::steady_clock::time_point now) const {
+    return now - m_lastSendTime >= std::chrono::milliseconds(1500);
+}
+
 bool OscSender::sendChatBox(const std::string& text, bool immediate) {
     if (m_impl->socket == INVALID_SOCKET) return false;
     
     auto now = std::chrono::steady_clock::now();
-    auto elapsed = std::chrono::duration<float>(now - m_lastSendTime).count();
-    if (elapsed < 1.5f) {
+    if (!canSendChatBox(now)) {
         return false;
     }
     

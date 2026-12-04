@@ -36,12 +36,8 @@ void PreRollBuffer::clear() {
     m_totalSamples = 0;
 }
 
-std::vector<float> PreRollBuffer::getRange(float startTimeSeconds, float endTimeSeconds) const {
-    if (endTimeSeconds <= startTimeSeconds || m_samples.empty()) return {};
-
-    size_t startSample = static_cast<size_t>(std::max(0.0f, startTimeSeconds) * m_sampleRate);
-    size_t endSample = static_cast<size_t>(std::max(0.0f, endTimeSeconds) * m_sampleRate);
-    if (endSample <= startSample) return {};
+std::vector<float> PreRollBuffer::getRange(size_t startSample, size_t endSample) const {
+    if (endSample <= startSample || m_samples.empty()) return {};
 
     const size_t firstStoredSample = m_totalSamples >= m_samples.size() ? m_totalSamples - m_samples.size() : 0;
     const size_t lastStoredSample = firstStoredSample + m_samples.size();
@@ -54,8 +50,8 @@ std::vector<float> PreRollBuffer::getRange(float startTimeSeconds, float endTime
     return std::vector<float>(m_samples.begin() + offset, m_samples.begin() + offset + (endSample - startSample));
 }
 
-float PreRollBuffer::currentTimeSeconds() const {
-    return static_cast<float>(m_totalSamples) / m_sampleRate;
+size_t PreRollBuffer::totalSamples() const {
+    return m_totalSamples;
 }
 
 size_t PreRollBuffer::sampleCount() const {
