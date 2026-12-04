@@ -14,7 +14,82 @@ def check_digest(value, enabled, required):
         require(value == "", "Content digest appeared outside its opted-in diagnostic scope")
 
 
-def reconcile(records, received=None):
+def capture_coverage(packets):
+    grouped = defaultdict(list)
+    for packet in packets:
+        if packet.get("admitted") == 1 and packet["samples"]:
+            generation, first, size = (packet[key] for key in ("generation", "app_first", "samples"))
+            require(all(type(value) is int and value >= 0 for value in (generation, first, size)),
+                    "Invalid admitted capture coordinates")
+            grouped[generation].append((first, first + size))
+    result = {}
+    for generation, pieces in grouped.items():
+        merged = []
+        for first, last in sorted(pieces):
+            require(not merged or first >= merged[-1][1], "Overlapping capture coverage in one generation")
+            if merged and first == merged[-1][1]:
+                merged[-1] = merged[-1][0], last
+            else:
+                merged.append((first, last))
+        result[generation] = merged
+    return result
+
+
+def reconcile_audio_plans(plans, packets, windows, audio, digesting, received_audio):
+    require(len({segment for _, segment in audio}) == len(audio), "Audio segment ID reused across connections")
+    coverage = capture_coverage(packets)
+    sizes = Counter()
+    for (_, segment), events in audio.items():
+        if segment not in plans:
+            continue
+        for event in events:
+            if event["event"] in {"queued", "sent", "staged", "legacy_sent"}:
+                require(event["samples"] == plans[segment]["samples"] and
+                        event["qpc_ticks"] >= plans[segment]["qpc_ticks"], "Audio write differs from its capture plan")
+    for plan in plans.values():
+        expected = 0
+        previous_capture_end = 0
+        for span in plan["spans"]:
+            count = span["samples"]
+            kind = span["kind"]
+            require(type(count) is int and count > 0 and type(span["chunk_offset"]) is int
+                    and span["chunk_offset"] == expected and kind in {"capture", "silence", "unmapped"},
+                    "Capture spans do not partition the audio request")
+            if kind == "capture":
+                first = span["capture_first"]
+                require(type(first) is int and first >= 0 and any(
+                    a <= first and first + count <= b for a, b in coverage.get(plan["generation"], [])),
+                    "Audio request cites samples outside admitted capture coverage")
+                require(first >= previous_capture_end, "Audio request repeats or reorders source samples")
+                previous_capture_end = first + count
+                window_id = span["window_id"]
+                window = windows.get(window_id) if type(window_id) is int else None
+                require(window and window["generation"] == plan["generation"] and
+                        window["padded_first"] <= first and first + count <= window["padded_end"],
+                        "Audio request cites samples outside its VAD window")
+            else:
+                require("capture_first" not in span and "window_id" not in span,
+                        "Inserted or unmapped audio was labelled as captured")
+            sizes[kind] += count
+            expected += count
+        require(expected == plan["samples"], "Capture spans do not cover the whole audio request")
+    if received_audio is not None:
+        require(digesting and isinstance(received_audio, list) and received_audio,
+                "Actual audio receiver verification requires opted-in digests and nonempty observations")
+        expected = {segment: dict(segment=segment, samples=plan["samples"], pcm_sha256=plan["pcm_sha256"])
+                    for segment, plan in plans.items()}
+        observed = {}
+        for chunk in received_audio:
+            require(chunk["segment"] not in observed, "Duplicate actual received audio frame")
+            observed[chunk["segment"]] = chunk
+        require(observed == expected, "Actual receiver audio differs from the planned PCM")
+    complete = bool(plans) and set(plans) == {segment for _, segment in audio} and not sizes["unmapped"]
+    return dict(audio_plans=len(plans), captured_samples=sizes["capture"], inserted_silence_samples=sizes["silence"],
+                unmapped_samples=sizes["unmapped"], complete_audio_span_coverage=complete,
+                audio_receiver_matches=received_audio is not None)
+
+
+def reconcile(records, received=None, received_audio=None):
     require(len(records) >= 2, "Missing delivery audit header or trailer")
     header, trailer = records[0], records[-1]
     require(header.get("type") == "header" and header.get("schema_version") == 3
@@ -26,11 +101,28 @@ def reconcile(records, received=None):
     require(received is None or (isinstance(received, list) and len(received) > 0),
             "A receiver ledger must contain actual nonempty packet observations")
     digesting = bool(header["content_hashes"])
+    provenance = header.get("audio_provenance", 0)
+    require(type(provenance) is int and provenance in {0, 1}, "Invalid audio provenance format")
+    require(provenance or received_audio is None, "Audio audit does not contain capture plans")
     audio, fragments, stable = defaultdict(list), defaultdict(list), {}
-    datagrams = []
+    datagrams, packets, plans, windows = [], [], {}, {}
     for row in records[1:-1]:
         kind = row["type"]
-        if kind in {"packet", "vad_window", "stage"}:
+        if kind == "packet":
+            packets.append(row)
+            continue
+        if kind == "vad_window" and provenance:
+            identifier, generation, padded_first, speech_first, speech_end, padded_end = (
+                row[key] for key in ("window_id", "generation", "padded_first", "speech_first", "speech_end", "padded_end")
+            )
+            require(all(type(value) is int for value in
+                        (identifier, generation, padded_first, speech_first, speech_end, padded_end))
+                    and identifier > 0 and identifier not in windows and generation >= 0
+                    and 0 <= padded_first <= speech_first < speech_end <= padded_end,
+                    "Invalid or repeated VAD window")
+            windows[identifier] = row
+            continue
+        if kind in {"vad_window", "stage"}:
             continue
         require(type(row.get("qpc_ticks")) is int and row["qpc_ticks"] > 0 and
                 type(row.get("segment")) is int and row["segment"] >= 0, "Invalid delivery event clock or segment")
@@ -39,6 +131,13 @@ def reconcile(records, received=None):
                     "Invalid negotiated audio event identity")
             if row["segment"]:
                 audio[row["connection"], row["segment"]].append(row)
+        elif kind == "audio_plan":
+            require(provenance and row["segment"] > 0 and row["segment"] not in plans
+                    and type(row["generation"]) is int and row["generation"] >= 0
+                    and type(row["samples"]) is int and row["samples"] > 0
+                    and isinstance(row["spans"], list), "Invalid or repeated audio capture plan")
+            check_digest(row["pcm_sha256"], digesting, True)
+            plans[row["segment"]] = row
         elif kind == "stable_text":
             require(row["segment"] > 0 and row["segment"] not in stable and type(row["bytes"]) is int and row["bytes"] > 0,
                     "Repeated or invalid stable text commit")
@@ -124,8 +223,10 @@ def reconcile(records, received=None):
             sequence = [marks[event] for event in required[:-1]] + [stable[segment]["qpc_ticks"], marks["text"]]
             closed_audio += sequence == sorted(sequence)
     unresolved = len(admitted.keys() - resolved - covered)
+    mapping = reconcile_audio_plans(plans, packets, windows, audio, digesting, received_audio) if provenance else {}
     complete = (bool(audio and successful) and closed_audio == len(audio)
-                and not unresolved and not resolved and not unconfirmed_completions)
+                and not unresolved and not resolved and not unconfirmed_completions
+                and (not provenance or mapping["complete_audio_span_coverage"]))
     return dict(scope="PC delivery observations; independent localhost receipt does not prove VRChat display",
                 content_hashes=digesting, pc_audio_events=dict(audio_states), audio_requests=len(audio),
                 stable_commits=len(stable), admitted_fragments=len(admitted),
@@ -134,19 +235,22 @@ def reconcile(records, received=None):
                 datagram_attempts=len(datagrams), successful_datagrams=len(successful),
                 complete_pc_delivery=complete,
                 local_receiver_matches=received is not None, max_audio_admission_to_write_ms=max(audio_ages, default=None),
-                max_fragment_admission_to_send_ms=max(text_ages, default=None))
+                max_fragment_admission_to_send_ms=max(text_ages, default=None), **mapping)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--audit", required=True, type=Path)
     parser.add_argument("--receiver", type=Path)
+    parser.add_argument("--audio-receiver", type=Path)
     parser.add_argument("--require-complete", action="store_true", help="Reject an empty or incomplete PC delivery ledger")
     args = parser.parse_args()
     try:
         receiver = json.loads(args.receiver.read_text(encoding="utf-8")) if args.receiver else None
         require(not args.receiver or isinstance(receiver, list), "Expected a receiver packet array")
-        report = reconcile(list(load_jsonl(args.audit)), receiver)
+        received_audio = json.loads(args.audio_receiver.read_text(encoding="utf-8")) if args.audio_receiver else None
+        require(not args.audio_receiver or isinstance(received_audio, list), "Expected an audio receiver packet array")
+        report = reconcile(list(load_jsonl(args.audit)), receiver, received_audio)
         require(not args.require_complete or report["complete_pc_delivery"], "PC delivery ledger was incomplete")
         print(json.dumps(report, indent=2))
     except (ValueError, KeyError, OSError, TypeError) as error:

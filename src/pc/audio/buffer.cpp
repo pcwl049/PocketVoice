@@ -3,6 +3,16 @@
 
 namespace stt {
 
+namespace {
+
+std::optional<size_t> retainedCaptureStart(const AudioSegment& segment, size_t offset = 0) {
+    if (!segment.source_start) return std::nullopt;
+    // source_start is the original range start and is kept for overlap tests.
+    return segment.source_end - segment.samples.size() + offset;
+}
+
+}  // namespace
+
 AudioBuffer::AudioBuffer() {
     m_lastSendTime = std::chrono::steady_clock::now();
 }
@@ -27,10 +37,12 @@ void AudioBuffer::setInterSegmentSilence(float seconds) {
     m_interSegmentSilence = std::max(0.0f, seconds);
 }
 
-void AudioBuffer::addSegment(const float* samples, size_t numSamples, std::optional<size_t> sourceStart) {
+void AudioBuffer::addSegment(const float* samples, size_t numSamples, std::optional<size_t> sourceStart,
+                             uint64_t sourceWindow) {
     AudioSegment seg;
     size_t skip = 0;
     seg.source_start = sourceStart;
+    seg.source_window = sourceWindow;
     if (sourceStart) {
         seg.source_end = *sourceStart + numSamples;
         if (!m_segments.empty()) {
@@ -71,6 +83,10 @@ bool AudioBuffer::hasData() const {
 }
 
 std::vector<float> AudioBuffer::getMergedAudio() {
+    return merge(nullptr);
+}
+
+std::vector<float> AudioBuffer::merge(std::vector<AudioSourceSpan>* source) {
     std::vector<float> merged;
     
     size_t totalSamples = 0;
@@ -84,8 +100,11 @@ std::vector<float> AudioBuffer::getMergedAudio() {
     for (size_t i = 0; i < m_segments.size(); ++i) {
         const auto& seg = m_segments[i];
         if (i > 0 && silenceSamples > 0 && !seg.joins_previous) {
+            if (source) source->push_back({merged.size(), silenceSamples, std::nullopt, true});
             merged.insert(merged.end(), silenceSamples, 0.0f);
         }
+        if (source && !seg.samples.empty())
+            source->push_back({merged.size(), seg.samples.size(), retainedCaptureStart(seg), false, seg.source_window});
         merged.insert(merged.end(), seg.samples.begin(), seg.samples.end());
     }
     
@@ -94,11 +113,17 @@ std::vector<float> AudioBuffer::getMergedAudio() {
     return merged;
 }
 
-std::vector<std::vector<float>> AudioBuffer::getMergedAudioChunks(size_t maxSamples, size_t minSplitSamples) {
+std::vector<std::vector<float>> AudioBuffer::getMergedAudioChunks(
+    size_t maxSamples, size_t minSplitSamples, std::vector<std::vector<AudioSourceSpan>>* sources) {
     std::vector<std::vector<float>> chunks;
+    std::vector<AudioSourceSpan> currentSource;
+    if (sources) sources->clear();
     if (maxSamples == 0) {
-        auto merged = getMergedAudio();
-        if (!merged.empty()) chunks.push_back(std::move(merged));
+        auto merged = merge(sources ? &currentSource : nullptr);
+        if (!merged.empty()) {
+            chunks.push_back(std::move(merged));
+            if (sources) sources->push_back(std::move(currentSource));
+        }
         return chunks;
     }
 
@@ -107,6 +132,10 @@ std::vector<std::vector<float>> AudioBuffer::getMergedAudioChunks(size_t maxSamp
         if (!current.empty()) {
             chunks.emplace_back();
             chunks.back().swap(current);
+            if (sources) {
+                sources->emplace_back();
+                sources->back().swap(currentSource);
+            }
         }
     };
     const size_t silenceSamples = static_cast<size_t>(m_interSegmentSilence * 16000.0f);
@@ -116,11 +145,13 @@ std::vector<std::vector<float>> AudioBuffer::getMergedAudioChunks(size_t maxSamp
         while (gap > 0) {
             if (current.size() == maxSamples) flush();
             const size_t count = std::min(gap, maxSamples - current.size());
+            if (sources) currentSource.push_back({current.size(), count, std::nullopt, true});
             current.insert(current.end(), count, 0.0f);
             gap -= count;
         }
 
-        const auto& samples = m_segments[i].samples;
+        const auto& segment = m_segments[i];
+        const auto& samples = segment.samples;
         if (samples.size() > maxSamples - current.size()) flush();
         // A segment that fits the cap stays whole. Only oversized speech splits.
         for (size_t offset = 0; offset < samples.size();) {
@@ -132,6 +163,8 @@ std::vector<std::vector<float>> AudioBuffer::getMergedAudioChunks(size_t maxSamp
                 // Move the cut earlier so a final fragment meets the recognizer minimum.
                 count = remaining - minSplitSamples;
             }
+            if (sources) currentSource.push_back({current.size(), count, retainedCaptureStart(segment, offset),
+                                                  false, segment.source_window});
             current.insert(current.end(), samples.data() + offset, samples.data() + offset + count);
             offset += count;
             if (offset < samples.size()) flush();

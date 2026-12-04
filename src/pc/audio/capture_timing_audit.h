@@ -1,5 +1,6 @@
 #pragma once
 
+#include "buffer.h"
 #include "wasapi_capture.h"
 
 #include <array>
@@ -26,7 +27,8 @@ public:
         if (_wfopen_s(&m_file, path.c_str(), L"wbx") != 0) return false;
         std::setvbuf(m_file, nullptr, _IOFBF, 64 * 1024);
         return std::fprintf(m_file, "{\"type\":\"header\",\"schema_version\":3,"
-                            "\"input\":\"%s\",\"qpc_frequency_hz\":%lld,\"target_rate\":16000,\"content_hashes\":%d}\n",
+                            "\"input\":\"%s\",\"qpc_frequency_hz\":%lld,\"target_rate\":16000,\"content_hashes\":%d,"
+                            "\"audio_provenance\":1}\n",
                             loopback ? "wasapi_loopback" : "wasapi_input",
                             static_cast<long long>(frequency.QuadPart), contentHashes) > 0;
     }
@@ -73,6 +75,29 @@ public:
                      event, number(connection), segment, samples, static_cast<long long>(time.QuadPart));
     }
 
+    void audioPlan(uint32_t segment, uint64_t generation, std::span<const float> pcm,
+                   std::span<const AudioSourceSpan> spans) {
+        LARGE_INTEGER time{};
+        if (!QueryPerformanceCounter(&time)) return;
+        std::lock_guard lock(m_mutex);
+        // These are the same little-endian float bytes used by the PC wire format.
+        const auto hash = sha256({reinterpret_cast<const uint8_t*>(pcm.data()), pcm.size_bytes()});
+        std::fprintf(m_file, "{\"type\":\"audio_plan\",\"generation\":%llu,\"segment\":%u,"
+                     "\"samples\":%zu,\"pcm_sha256\":\"%s\",\"qpc_ticks\":%lld,\"spans\":[",
+                     number(generation), segment, pcm.size(), hash.data(), static_cast<long long>(time.QuadPart));
+        const char* delimiter = "";
+        for (const auto& span : spans) {
+            const char* kind = span.inserted_silence ? "silence" : span.capture_first ? "capture" : "unmapped";
+            std::fprintf(m_file, "%s{\"kind\":\"%s\",\"chunk_offset\":%zu,\"samples\":%zu",
+                         delimiter, kind, span.chunk_offset, span.samples);
+            if (span.capture_first) std::fprintf(m_file, ",\"capture_first\":%zu,\"window_id\":%llu",
+                                                  *span.capture_first, number(span.source_window));
+            std::fputs("}", m_file);
+            delimiter = ",";
+        }
+        std::fputs("]}\n", m_file);
+    }
+
     void stableText(uint32_t segment, std::string_view text) {
         LARGE_INTEGER time{};
         if (!QueryPerformanceCounter(&time)) return;
@@ -106,12 +131,14 @@ public:
                      hash.data(), static_cast<long long>(time.QuadPart));
     }
 
-    void vadWindow(uint64_t generation, size_t speechStart, size_t speechEnd,
-                   size_t paddedStart, size_t paddedEnd) {
+    uint64_t vadWindow(uint64_t generation, size_t speechStart, size_t speechEnd,
+                       size_t paddedStart, size_t paddedEnd) {
         std::lock_guard lock(m_mutex);
-        std::fprintf(m_file, "{\"type\":\"vad_window\",\"generation\":%llu,"
+        const auto window = ++m_vadWindows;
+        std::fprintf(m_file, "{\"type\":\"vad_window\",\"generation\":%llu,\"window_id\":%llu,"
                      "\"speech_first\":%zu,\"speech_end\":%zu,\"padded_first\":%zu,\"padded_end\":%zu}\n",
-                     number(generation), speechStart, speechEnd, paddedStart, paddedEnd);
+                     number(generation), number(window), speechStart, speechEnd, paddedStart, paddedEnd);
+        return window;
     }
 
     bool finish(bool captureOk) {
@@ -146,6 +173,7 @@ private:
     std::FILE* m_file = nullptr;
     BCRYPT_ALG_HANDLE m_sha = nullptr;
     uint64_t m_datagrams = 0;
+    uint64_t m_vadWindows = 0;
     bool m_hashFailed = false;
     std::mutex m_mutex;
 };

@@ -1031,11 +1031,11 @@ static int runWavVadMode(const std::string& wavPath, bool simulateLivePadding, b
 
 void addPaddedSegmentToBuffer(const stt::SpeechSegment& segment, const float* samples, size_t numSamples,
                               size_t sourceStart) {
-    if (g_captureTiming.enabled()) {
-        g_captureTiming.vadWindow(g_captureGeneration.load(), segment.start_sample,
-                                  segment.start_sample + segment.samples.size(),
-                                  sourceStart, sourceStart + numSamples);
-    }
+    const uint64_t window = g_captureTiming.enabled()
+        ? g_captureTiming.vadWindow(g_captureGeneration.load(), segment.start_sample,
+                                   segment.start_sample + segment.samples.size(),
+                                   sourceStart, sourceStart + numSamples)
+        : 0;
     const float segmentEnd = segment.start_time + segment.duration;
 
     printf("[VAD] Speech segment: %.2fs - %.2fs (%.2fs), padded %.2fs - %.2fs (%.2fs)\n",
@@ -1046,7 +1046,7 @@ void addPaddedSegmentToBuffer(const stt::SpeechSegment& segment, const float* sa
            static_cast<double>(sourceStart + numSamples) / kSampleRate,
            (float)numSamples / kSampleRate);
 
-    g_buffer.addSegment(samples, numSamples, sourceStart);
+    g_buffer.addSegment(samples, numSamples, sourceStart, window);
     sendBufferedAudio();
 }
 
@@ -1058,11 +1058,19 @@ static void sendBufferedAudio(bool force) {
         const auto capacity = g_networkClient.audioCapacity();
         const auto preferred = g_networkClient.preferredAudioCapacity();
         const auto limit = preferred.value_or(capacity.value_or(0));
-        auto chunks = g_buffer.getMergedAudioChunks(limit, limit ? stt::minimumRecognitionSamples : 0);
+        std::vector<std::vector<stt::AudioSourceSpan>> sources;
+        const bool audit = g_captureTiming.enabled();
+        auto chunks = g_buffer.getMergedAudioChunks(limit, limit ? stt::minimumRecognitionSamples : 0,
+                                                    audit ? &sources : nullptr);
         g_buffer.clear();
         if (chunks.empty()) return;
         const auto count = static_cast<uint32_t>(chunks.size());
         const auto firstId = g_nextSegmentId.fetch_add(count);
+        if (audit) {
+            const auto generation = g_captureGeneration.load();
+            for (uint32_t i = 0; i < count; ++i)
+                g_captureTiming.audioPlan(firstId + i, generation, chunks[i], sources[i]);
+        }
         if (!capacity) traceSegment("audio_send_begin", firstId);
         if (!g_networkClient.sendFinalAudio(std::move(chunks), firstId)) {
             g_runtime.setLastError("Phone audio queue could not accept the buffered segments");

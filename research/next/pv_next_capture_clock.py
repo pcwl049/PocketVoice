@@ -48,7 +48,7 @@ def read_audit(path):
                     and row["padded_first"] <= row["speech_first"] < row["speech_end"] <= row["padded_end"],
                     "Invalid VAD sample window")
             windows.append(row)
-        elif header["schema_version"] == 3 and kind in {"audio_flow", "stable_text", "fragment", "datagram"}:
+        elif header["schema_version"] == 3 and kind in {"audio_flow", "audio_plan", "stable_text", "fragment", "datagram"}:
             require(type(row.get("qpc_ticks")) is int and row["qpc_ticks"] > 0,
                     "Missing delivery audit clock")
         else:

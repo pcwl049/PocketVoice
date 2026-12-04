@@ -30,7 +30,63 @@ def fixtures(hashes):
     return events
 
 
+def provenance_fixture():
+    events = fixtures(True)
+    events[0]["audio_provenance"] = 1
+    for row in events:
+        if row["type"] == "audio_flow":
+            row["samples"] = 10
+    plan = dict(type="audio_plan", generation=2, segment=7, qpc_ticks=9, samples=10, pcm_sha256="d" * 64,
+                spans=[dict(kind="capture", chunk_offset=0, samples=8, capture_first=10, window_id=1),
+                       dict(kind="silence", chunk_offset=8, samples=2)])
+    events[1:1] = [
+        dict(type="packet", admitted=1, generation=2, app_first=8, samples=16),
+        dict(type="vad_window", generation=2, window_id=1, padded_first=10, speech_first=12,
+             speech_end=16, padded_end=18),
+        plan,
+    ]
+    return events, plan
+
+
 class DeliveryAuditTests(unittest.TestCase):
+    def test_capture_plan_matches_window_and_actual_pcm(self):
+        events, _ = provenance_fixture()
+        receipt = [dict(segment=7, samples=10, pcm_sha256="d" * 64)]
+        report = reconcile(events, received_audio=receipt)
+        self.assertTrue(report["complete_audio_span_coverage"])
+        self.assertTrue(report["audio_receiver_matches"])
+        self.assertEqual(report["captured_samples"], 8)
+        self.assertEqual(report["inserted_silence_samples"], 2)
+        receipt[0]["pcm_sha256"] = "e" * 64
+        with self.assertRaisesRegex(ValueError, "differs from the planned PCM"):
+            reconcile(events, received_audio=receipt)
+
+    def test_capture_plan_rejects_wrong_coordinates_or_missing_spans(self):
+        for key, value, problem in [
+            ("capture_first", 7, "outside admitted capture"),
+            ("capture_first", 11, "outside its VAD window"),
+            ("window_id", 2, "outside its VAD window"),
+        ]:
+            with self.subTest(key=key, value=value):
+                events, plan = provenance_fixture()
+                plan["spans"][0][key] = value
+                with self.assertRaisesRegex(ValueError, problem):
+                    reconcile(events)
+        events, plan = provenance_fixture()
+        events[2]["generation"] += 1
+        with self.assertRaisesRegex(ValueError, "outside its VAD window"):
+            reconcile(events)
+        events, plan = provenance_fixture()
+        plan["spans"].pop()
+        with self.assertRaisesRegex(ValueError, "do not cover"):
+            reconcile(events)
+        events, plan = provenance_fixture()
+        first = plan["spans"][0]
+        first["samples"] = 4
+        plan["spans"].insert(1, dict(first, chunk_offset=4))
+        with self.assertRaisesRegex(ValueError, "repeats or reorders"):
+            reconcile(events)
+
     def test_retry_and_coalescing_preserve_two_admitted_fragments(self):
         events = fixtures(True)
         receipt = [{"sha256": "c" * 64, "bytes": 48}]
