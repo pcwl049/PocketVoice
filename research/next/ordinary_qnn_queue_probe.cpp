@@ -25,12 +25,12 @@ int main(int argc, char** argv) {
     using namespace std::chrono_literals;
     using Clock = std::chrono::steady_clock;
     if (argc != 4) {
-        std::cerr << "Expected: MODEL_DIR APK_LIB_DIR CAPACITY_0_OR_128000\n";
+        std::cerr << "Expected: MODEL_DIR APK_LIB_DIR CAPACITY_0_128000_OR_160000\n";
         return 2;
     }
     const std::string_view requested(argv[3]);
-    if (requested != "0" && requested != "128000") return 2;
-    const uint32_t capacity = requested == "0" ? 0 : 128000;
+    if (requested != "0" && requested != "128000" && requested != "160000") return 2;
+    const uint32_t capacity = requested == "0" ? 0 : requested == "128000" ? 128000 : 160000;
     std::signal(SIGTERM, requestStop);
     std::signal(SIGINT, requestStop);
 

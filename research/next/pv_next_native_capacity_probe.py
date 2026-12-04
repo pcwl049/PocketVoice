@@ -51,9 +51,10 @@ def prepare(packet_path, pcm_path, split_plan, out):
                         clips=rows), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def summarize_group(ids, originals, chunks):
+def summarize_group(ids, originals, chunks, capacity=CAP):
     by_speaker = defaultdict(Counter)
-    totals = {"unlimited": Counter(), "cap_128000": Counter()}
+    candidate = f"cap_{capacity}"
+    totals = {"unlimited": Counter(), candidate: Counter()}
     exact_text_matches = 0
     for uid in ids:
         row = originals[uid]
@@ -61,7 +62,7 @@ def summarize_group(ids, originals, chunks):
         require(bool(ref), "Missing reference units")
         span_errors = []
         transcripts = []
-        for cap, name in ((0, "unlimited"), (CAP, "cap_128000")):
+        for cap, name in ((0, "unlimited"), (capacity, candidate)):
             requests = chunks[uid, cap]
             transcript = " ".join(item["text"] for item in requests if item["text"])
             substitutions, deletions, insertions = edits(ref, normalize(transcript, row["metric"]))
@@ -77,7 +78,7 @@ def summarize_group(ids, originals, chunks):
     for arm, counts in totals.items():
         totals[arm] = dict(counts, error_rate=(counts["substitutions"] + counts["deletions"] + counts["insertions"])
                            / counts["reference_units"])
-    delta = 100 * (totals["cap_128000"]["error_rate"] - totals["unlimited"]["error_rate"])
+    delta = 100 * (totals[candidate]["error_rate"] - totals["unlimited"]["error_rate"])
     interval = None
     if len(by_speaker) >= 2:
         paired = paired_cluster_bootstrap([ClusterTotals(key, row["base"], row["units"], row["cap"], row["units"])

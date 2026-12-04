@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace stt {
@@ -28,10 +29,13 @@ void pcLogf(PcLogLevel, const char* category, const char* format, ...) {
 }
 
 int main(int argc, char** argv) {
-    if (argc != 4) {
-        std::cerr << "Expected: FIRERED_DIR PCM_S16LE WINDOW_ENDS\n";
+    if (argc != 4 && argc != 5) {
+        std::cerr << "Expected: FIRERED_DIR PCM_S16LE WINDOW_ENDS [128000|160000]\n";
         return 2;
     }
+    const std::string_view target = argc == 5 ? argv[4] : "128000";
+    if (target != "128000" && target != "160000") return 2;
+    const size_t cap = target == "128000" ? 128000 : 160000;
     std::ifstream input(argv[2], std::ios::binary | std::ios::ate);
     std::ifstream plan(argv[3]);
     int64_t total;
@@ -41,7 +45,6 @@ int main(int argc, char** argv) {
     stt::Vad vad;
     if (!vad.init(argv[1], 0.40f, 0.90f, 0.30f, 18.0f, "firered")) return 3;
 
-    constexpr size_t cap = 128000;
     constexpr size_t padding = 5600;
     constexpr size_t blockSize = 1600;
     constexpr size_t mergeWindow = 24000;
