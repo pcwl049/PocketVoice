@@ -456,8 +456,9 @@ class DecisionTests(unittest.TestCase):
                                                    workload=self.receipt(self.jsonl("workload.jsonl", workload)))
 
         def gate(signers=None):
-            record.update(workload=self.receipt(self.jsonl("workload.jsonl", workload)),
-                          samples=self.receipt(self.jsonl("samples.jsonl", samples)),
+            if "replay_input" not in self.prereg["g11"]:
+                record["workload"] = self.receipt(self.jsonl("workload.jsonl", workload))
+            record.update(samples=self.receipt(self.jsonl("samples.jsonl", samples)),
                           queue_events=self.receipt(self.jsonl("queues.jsonl", queues)),
                           overload=self.receipt(self.put("overload.json", overload)))
             report = decisions.decide(self.gates, self.put("evidence.json", self.evidence),
@@ -504,6 +505,59 @@ class DecisionTests(unittest.TestCase):
         self.assertCountEqual(rejected["measurement"]["violations"],
                               ["memory.pc_peak_working_set_bytes", "pc_text_fragments.age",
                                "overload_backpressure_or_recovery"])
+
+        # Exercise the signed replay-derived path with synthetic one-hour timestamps and samples.
+        total = 57_600_000
+        model = sha("offline model bundle")
+        wav = sha("recorded hour fixture")
+        context.update(closed_ns=3602 * NANOSECONDS, model_archive_sha256=model)
+        record["context"] = self.receipt(self.put("resources.json", context))
+        record.pop("workload")
+        record.pop("custody_seal")
+        queues[-2:] = []
+        overload["recovered"] = True
+        samples[:] = [dict(samples[0], ns=i * NANOSECONDS) for i in (*range(0, 3601, 60), 3602)]
+        sources = []
+        for kind, start, end in (("short", 0, 17_280_000), ("medium", 17_280_000, 34_560_000),
+                                 ("long", 34_560_000, total)):
+            sources.append(dict(kind=kind, start_sample=start, end_sample=end, pause_after_samples=0,
+                                rttm_marked_spans=[[start, end]]))
+        timeline = self.receipt(self.put("replay-timeline.json", dict(rate=16000, total_samples=total, blocks=sources)))
+        binding = self.receipt(self.put("replay-binding.json", dict(
+            planned_samples=total, sample_rate=16000,
+            artifacts=dict(pc={"sha256": assets["pc_sha256"]}, candidate_apk={"sha256": assets["android_sha256"]},
+                           model_archive={"sha256": model}),
+            inputs=dict(wav={"sha256": wav}, timeline={"sha256": timeline["sha256"]}),
+        )))
+        self.prereg["g11"].update(mode="continuous", replay_input=dict(binding=binding, timeline=timeline,
+                                                                   maximum_preroll_ns=NANOSECONDS,
+                                                                   maximum_drain_ns=NANOSECONDS))
+        self.evidence["preregistration"] = self.receipt(self.put("prereg.json", self.prereg))
+        brackets = dict(type="replay_resource", pc_working_set_bytes=45, pc_peak_working_set_bytes=55)
+        replay = [
+            dict(type="header", schema_version=3, input="realtime_wav", content_hashes=1, target_rate=16000,
+                 qpc_frequency_hz=NANOSECONDS, audio_provenance=0),
+            dict(type="replay_source", samples=total, wav_sha256=wav),
+            dict(brackets, phase="opening", qpc_before=1, qpc_after=2),
+            *[dict(type="replay_progress", samples=i * 480_000, qpc_ticks=(1 + i * 30) * NANOSECONDS)
+              for i in range(121)],
+            dict(brackets, phase="closing", qpc_before=3602 * NANOSECONDS - 1, qpc_after=3602 * NANOSECONDS),
+            dict(type="end", capture_ok=1),
+        ]
+        record["replay_audit"] = dict(**run, pc_instance=identity["pc_instance"],
+                                      log=self.receipt(self.jsonl("runtime-replay.jsonl", replay)))
+        self.assertEqual(gate()["status"], "undetermined")
+        seal("bounded-replay")
+        verified = gate(trust)
+        self.assertEqual(verified["status"], "pass")
+        self.assertEqual(verified["measurement"]["workload"]["played_samples"], total)
+        self.assertEqual(verified["measurement"]["resource_peaks"]["memory"]["pc_peak_working_set_bytes"], 55)
+        replay[-2]["pc_peak_working_set_bytes"] = 110
+        record["replay_audit"]["log"] = self.receipt(self.jsonl("runtime-replay.jsonl", replay))
+        self.assertEqual(gate(trust)["status"], "undetermined")
+        seal("fixture-high-replay-memory")
+        self.assertEqual(gate(trust)["measurement"]["violations"], ["memory.pc_peak_working_set_bytes"])
+        self.assertEqual(gate(trust)["status"], "fail")
 
     def test_canonical_speaker_floor_and_overlapping_windows(self):
         rows = {str(i): row(str(i), true_speaker_id=f"speaker-{i % 29}") for i in range(1000)}

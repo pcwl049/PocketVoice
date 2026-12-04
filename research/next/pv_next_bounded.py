@@ -4,8 +4,9 @@ from collections import Counter
 from pathlib import Path
 
 from pv_next_confirmation_blind import statement_bytes, verify_custody
-from pv_next_decisions import bind_arm, confirmation_inputs, decide, read_json, receipt
+from pv_next_decisions import bind_arm, confirmation_inputs, decide, read_json, receipt, receipt_json, receipt_records
 from pv_next_eval import clean, load_jsonl, require, valid_hash
+from pv_next_replay_workload import RATE, verify as verify_replay
 from pv_next_response import timestamp
 
 
@@ -135,6 +136,58 @@ def overload_observation(record, context, settings, limits):
     return not (rejected + deferred > 0 and record["recovered"] and not any(record["pending_at_close"].values()))
 
 
+def observed_workload(root, record, settings, context, opened, closed, minimum):
+    if "replay_input" not in settings:
+        require(settings["mode"] != "continuous", "Freeze the actual real-time replay input for continuous G11")
+        require("replay_audit" not in record, "Replay audit needs a frozen replay input")
+        rows = load_jsonl(receipt(root, record["workload"]))
+        return load_coverage(rows, opened, closed, settings), {"workload_sha256": record["workload"]["sha256"]}
+
+    require("workload" not in record, "Replay G11 requires workload derived from the original PC timing audit")
+    frozen = settings["replay_input"]
+    binding, binding_sha = receipt_json(root, frozen["binding"])
+    timeline, timeline_sha = receipt_json(root, frozen["timeline"])
+    require(timeline_sha == binding["inputs"]["timeline"]["sha256"]
+            and binding["artifacts"]["pc"]["sha256"] == context["pc_sha256"]
+            and binding["artifacts"]["candidate_apk"]["sha256"] == context["android_sha256"]
+            and binding["artifacts"]["model_archive"]["sha256"] == context["model_archive_sha256"],
+            "Frozen replay input does not bind the ordinary PC, APK, model and timeline")
+    audit = record["replay_audit"]
+    require(all(audit[key] == context[key] for key in ("pc_instance", "run_id", "configuration_sha256")),
+            "Replay audit belongs to another PC process or run")
+    records = list(receipt_records(root, audit["log"]))
+    measured = verify_replay(records, binding, timeline, settings["maximum_playback_drift_ppm"])
+    rows = measured["windows"]
+    playback_start, playback_end = rows[0]["start_ns"], rows[-1]["end_ns"]
+    preroll, drain = frozen["maximum_preroll_ns"], frozen["maximum_drain_ns"]
+    require(nonnegative(preroll) and nonnegative(drain) and 0 <= playback_start - opened <= preroll
+            and 0 <= closed - playback_end <= drain, "Playback is outside its frozen observation and drain window")
+    require(playback_end - playback_start >= minimum * NANOSECONDS
+            and measured["total_samples"] >= minimum * RATE, "Measured playback is shorter than required")
+    endpoints = [row for row in records if row["type"] == "replay_resource"]
+    require([row.get("phase") for row in endpoints] == ["opening", "closing"],
+            "Missing PC memory observations at the playback endpoints")
+    frequency = records[0]["qpc_frequency_hz"]
+    brackets = []
+    for row in endpoints:
+        before, after = row["qpc_before"], row["qpc_after"]
+        require(type(before) is int and type(after) is int and 0 < before <= after
+                and nonnegative(row["pc_working_set_bytes"]) and nonnegative(row["pc_peak_working_set_bytes"])
+                and 0 < row["pc_working_set_bytes"] <= row["pc_peak_working_set_bytes"],
+                "Invalid PC memory observation")
+        brackets.append((before * NANOSECONDS // frequency, (after * NANOSECONDS + frequency - 1) // frequency))
+    require(opened <= brackets[0][0] <= brackets[0][1] <= playback_start
+            and playback_end <= brackets[1][0] <= brackets[1][1] <= closed and records[-2] is endpoints[1]
+            and endpoints[0]["pc_peak_working_set_bytes"] <= endpoints[1]["pc_peak_working_set_bytes"],
+            "PC memory observations do not bracket the replay inside the resource window")
+    workload = load_coverage(rows, playback_start, playback_end, settings)
+    workload.update(playback_start_ns=playback_start, playback_end_ns=playback_end,
+                    maximum_observed_playback_drift_ppm=measured["maximum_observed_playback_drift_ppm"],
+                    pc_replay_peak_working_set_bytes=endpoints[1]["pc_peak_working_set_bytes"])
+    return workload, dict(replay_binding_sha256=binding_sha, replay_timeline_sha256=timeline_sha,
+                          replay_audit_sha256=audit["log"]["sha256"])
+
+
 def decide_bounded(gate, policy, policy_sha, evidence, root, result, *,
                    trusted_signers=None, include_custody_statement=False):
     trace = {"gates_sha256": policy_sha}
@@ -161,9 +214,12 @@ def decide_bounded(gate, policy, policy_sha, evidence, root, result, *,
     minimum = {"ordinary": 1800, "continuous": 3600}[settings["mode"]]
     require(closed - opened >= minimum * NANOSECONDS, "Sustained observation window is shorter than required")
 
-    workload = load_coverage(load_jsonl(receipt(root, record["workload"])), opened, closed, settings)
+    workload, workload_trace = observed_workload(root, record, settings, context, opened, closed, minimum)
     peaks, final, count = resource_coverage(load_jsonl(receipt(root, record["samples"])), opened, closed,
                                             settings["maximum_sample_gap_ns"], caps, context)
+    if "pc_replay_peak_working_set_bytes" in workload:
+        peaks["memory"]["pc_peak_working_set_bytes"] = max(peaks["memory"]["pc_peak_working_set_bytes"],
+                                                           workload["pc_replay_peak_working_set_bytes"])
     g05 = next(rule for rule in policy["gates"] if rule["id"] == "G05")
     age_caps = g05["queue_age_caps_seconds"]
     audio, text = (age_caps[key] for key in ("pending_audio", "unsent_text"))
@@ -183,7 +239,7 @@ def decide_bounded(gate, policy, policy_sha, evidence, root, result, *,
         violations.append("overload_backpressure_or_recovery")
 
     trace.update(resource_context_sha256=context_sha, overload_sha256=overload_sha, candidate_run_id=run["run_id"],
-                 **{key + "_sha256": record[key]["sha256"] for key in ("workload", "samples", "queue_events")})
+                 **workload_trace, **{key + "_sha256": record[key]["sha256"] for key in ("samples", "queue_events")})
     statement = dict(gate="G11", scope="ordinary sustained resource and queue accounting",
                      custodian_id=settings["custodian_id"], binding=trace)
     if include_custody_statement:
