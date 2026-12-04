@@ -4,6 +4,7 @@ import argparse
 from hashlib import file_digest
 import json
 from pathlib import Path
+import secrets
 import shlex
 import subprocess
 import sys
@@ -75,9 +76,25 @@ def transfer(adb, serial, action, receipt, backup, rehearsal=False):
                        f'test "$(stat -c %s "$part")" = {context["bytes"]}; '
                        f'sum=$(sha256sum "$part" | cut -d " " -f 1); test "$sum" = {context["sha256"]}; '
                        f'if pidof {PACKAGE} >/dev/null; then exit 1; fi; '
-                       'sync -f "$part"; mv -f "$part" "$target"; sync -f "$target"')
-            subprocess.run([adb, "-s", serial, "shell", "-T", f"run-as {PACKAGE} sh -c {shlex.quote(command)}"],
-                           stdin=source, check=True, timeout=600)
+                       'sync -f "$part" || sync; mv -f "$part" "$target"; sync -f "$target" || sync')
+            remote = f"run-as {PACKAGE} sh -c {shlex.quote(command)}"
+            if rehearsal:
+                subprocess.run([adb, "-s", serial, "shell", "-T", remote],
+                               stdin=source, check=True, timeout=600)
+            else:
+                stage_path = (f"/sdcard/Android/data/{PACKAGE}/files/"
+                              f".pv-context-rollback-{secrets.token_hex(8)}.bin")
+                shell(f"test ! -e {stage_path}")
+                try:
+                    subprocess.run([adb, "-s", serial, "push", str(backup), stage_path],
+                                   check=True, timeout=600, capture_output=True)
+                    require(identity(shell("sha256sum", stage_path), stage_path) == context["sha256"],
+                            "Device-side temporary context differs from the backup")
+                    # The outer Android shell can read the pushed file. run-as handles only its private output.
+                    subprocess.run([adb, "-s", serial, "shell", f"cat {stage_path} | {remote}"],
+                                   check=True, timeout=120, capture_output=True)
+                finally:
+                    shell(f"rm -f {stage_path}; test ! -e {stage_path}")
         require(identity(private(shell, f"sha256sum {PRIVATE_CONTEXT}"), PRIVATE_CONTEXT) == context["sha256"],
                 "Published context differs from the preflight identity")
     require_daily(adb, serial, shell, rehearsal)
