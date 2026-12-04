@@ -136,8 +136,26 @@
       },
       "metadata_gaps": [
         "The label-free third-party RTTM mirror ggfox00000/dia-alimeeting-test declares CC BY-NC 4.0 and is used to audit metadata structure only. Reproduce the mapping under custody from the original OpenSLR release with its separately verified terms.",
-        "Authenticate speaker identity and the near/far timeline against the publisher archive before actual scoring.",
+        "The challenge summary describes an array-only Test scoring release. The later FunASR baseline shows Test_Ali_near, and the publisher reports 60 Test participants but only states that Train and Eval speakers are disjoint. Authenticate the exact public archive and identity mapping before scoring.",
         "Near-field and far-field channels of the same meeting share identity and cannot be counted as independent utterances."
+      ]
+    },
+    {
+      "id": "magicdata_ramc_mandarin_reserve",
+      "entry": "https://www.openslr.org/123/",
+      "revision": "MagicHub-io/MagicData-RAMC 3f945d23f3707fd2a7972f6730ebc5053d5f15bb for published filename lists",
+      "material": "Reserve of spontaneous Mandarin dialogue recorded on mobile devices. The publisher lists 43 held-out conversation filenames and reports 86 test speakers.",
+      "license": "OpenSLR lists CC BY-NC-ND 4.0. Verify the exact archive and whether the intended private evaluation permits its required processing before enrollment.",
+      "purposes": {
+        "sealed_confirmation_eval": "Reserve pending rights, participant continuity, recording identity, historical exposure and independent custody",
+        "training_distillation": "excluded for the confirmation cohort",
+        "product_distribution": "excluded",
+        "audio_or_reference_redistribution": "excluded"
+      },
+      "metadata_gaps": [
+        "The split lists establish filename disjointness only. They do not contain speaker identities, verified session dates, sound or references.",
+        "Keep all turns and crops from one conversation and all known takes of each participant in the same source component.",
+        "Phone dialogue provides natural speech but has a different acoustic profile from a VRChat headset."
       ]
     },
     {
@@ -273,6 +291,7 @@
         "common_voice_mandarin",
         "aishell4_mandarin_meetings",
         "alimeeting_mandarin_reserve",
+        "magicdata_ramc_mandarin_reserve",
         "librispeech",
         "ascend_train_reserve",
         "cs_dialogue",
