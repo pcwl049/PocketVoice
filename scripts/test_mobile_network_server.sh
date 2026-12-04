@@ -12,8 +12,8 @@ cat > "$build/android/log.h" <<'HEADER'
 extern "C" int __android_log_print(int, const char*, const char*, ...);
 HEADER
 
-"${CXX:-g++}" -std=c++23 -pthread -I"$build" -I"$root/src/common" -I"$native" \
+"${CXX:-g++}" -std=c++23 -pthread -DSTT_TEST_SHORT_WRITE -Wl,--wrap=send -I"$build" -I"$root/src/common" -I"$native" \
     "$root/tests/mobile/network_server_test.cpp" "$native/network.cpp" "$native/audio_job_queue.cpp" \
     -o "$build/network_server_test"
-timeout 15s "$build/network_server_test"
+timeout --kill-after=2s 15s "$build/network_server_test"
 echo "network_server_test passed"
