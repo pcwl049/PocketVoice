@@ -46,14 +46,22 @@ while kill -0 "$runner" 2>/dev/null; do
     charge=$(printf '%s\n' "$battery" | awk '/^[[:space:]]*level:/ { print $2; exit }')
     capacity=$(printf '%s\n' "$battery" | awk '/^[[:space:]]*Capacity level:/ { print $3; exit }')
     temperature=$(printf '%s\n' "$battery" | awk '/^[[:space:]]*temperature:/ { print $2; exit }')
-    thermal=$(dumpsys thermalservice | awk '/Thermal Status:/ { print $3; exit }')
-    display=$(dumpsys power | awk '/mWakefulness=/ { sub(/.*mWakefulness=/, ""); print; exit }')
+    thermal=$(dumpsys thermalservice | awk '/Thermal Status:/ && !seen++ { print $3 }')
+    display=$(dumpsys power | awk '/mWakefulness=/ && !seen++ { sub(/.*mWakefulness=/, ""); print }')
     last=$(sed -n '/^request=/p' "$out/requests.log" | tail -1 | cut -d ' ' -f 1)
     printf 'uptime=%s pid=%s rss_kib=%s pss_kib=%s battery_pct=%s temp_deci_c=%s thermal=%s wakefulness=%s %s\n' \
         "$uptime" "$pid" "${rss:-unavailable}" "${pss:-unavailable}" "$charge" "$temperature" \
         "$thermal" "$display" "$last" | tee -a "$out/resources.log"
-    if [ "${thermal:-0}" -ge 3 ] || [ "${capacity:-3}" -lt 3 ] || pidof com.stt.mobile >/dev/null; then
-        printf '%s\n' 'stopped_by_device_state' | tee "$out/stop-reason.txt"
+    reason=
+    if [ "${thermal:-0}" -ge 3 ]; then
+        reason="thermal_status=$thermal"
+    elif [ "${capacity:-3}" -lt 3 ]; then
+        reason="battery_capacity_level=$capacity battery_pct=$charge"
+    elif pidof com.stt.mobile >/dev/null; then
+        reason=daily_app_started
+    fi
+    if [ -n "$reason" ]; then
+        printf 'stopped_by_device_state: %s\n' "$reason" | tee "$out/stop-reason.txt"
         stop_probe
         break
     fi

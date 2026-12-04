@@ -66,6 +66,7 @@ def summarize_requests(plan, requests):
     return dict(pid=int(identity["pid"]), origin_ns=origin, planned_requests=len(windows), terminal_requests=len(records),
                 failures=failures, nonempty=nonempty, init_ns=int(ready["init_ns"]), elapsed_ns=elapsed,
                 observed_through_sample=windows[len(records) - 1][1] if records else 0,
+                dispatched_samples=sum(end - begin for begin, end in windows[:len(records)]),
                 observed_to_last_terminal_ns=previous_finish - origin,
                 planned_ns=expected_ns, p95_start_lag_ns=percentile(lags, 0.95),
                 max_start_lag_ns=max(lags, default=None), p95_decode_ns=percentile(decode, 0.95),
