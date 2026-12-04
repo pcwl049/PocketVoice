@@ -11,11 +11,11 @@ from ordinary_native_replay_plan import RATE, TOTAL_SAMPLES, digest
 from pv_next_eval import require
 
 
-def bind(workload, pair_file, model_archive, model_receipt):
+def bind(workload, pair_file, model_archive, model_receipt, pc_root=None):
     original = json.loads(workload.read_bytes())
     pair_bytes = pair_file.read_bytes()
     pair = json.loads(pair_bytes)
-    require(original["pc_sha256"] == pair["pc"]["sha256"]
+    require(original["pc_sha256"] == pair.get("baseline_pc_sha256", pair["pc"]["sha256"])
             and original["apk_sha256"] == pair["baseline_apk_sha256"],
             "The candidate is not paired with the original replay baseline")
     context = json.loads(model_receipt.read_bytes())
@@ -34,7 +34,7 @@ def bind(workload, pair_file, model_archive, model_receipt):
         require(audio.getparams()[:4] == (1, 2, RATE, TOTAL_SAMPLES), "Expected the fixed 60-minute PCM")
 
     apk = pair_file.parent / Path(pair["candidate_apk"]["path"].replace("\\", "/")).name
-    pc = workload.parent / original["pc"]
+    pc = pc_root / Path(pair["pc"]["path"].replace("\\", "/")).name if pc_root else workload.parent / original["pc"]
     config = pc.parent / Path(pair["original_pc_config"]["path"].replace("\\", "/")).name
     artifacts = {}
     for key, path in (("pc", pc), ("candidate_apk", apk), ("model_archive", model_archive),
@@ -53,6 +53,9 @@ def bind(workload, pair_file, model_archive, model_receipt):
     pc_archive = pc_package / pc_receipt["archive"]
     require(pc_receipt["pc_sha256"] == pair["pc"]["sha256"]
             and digest(pc_archive) == pc_receipt["archive_sha256"], "Archived PC package changed")
+    if pair["pc"]["sha256"] != original["pc_sha256"]:
+        require(pc_receipt.get("baseline_pc_sha256") == original["pc_sha256"],
+                "Replacement PC archive is missing the original replay executable binding")
     with ZipFile(pc_archive) as archive:
         members = json.loads(archive.read("manifest.json"))["files"]
     pc_files = {name.removeprefix("PC/"): entry for name, entry in members.items() if name.startswith("PC/")}
@@ -78,9 +81,10 @@ def main():
     parser.add_argument("--pair", type=Path, required=True)
     parser.add_argument("--model-archive", type=Path, required=True)
     parser.add_argument("--model-receipt", type=Path, required=True)
+    parser.add_argument("--pc-root", type=Path, help="Root of the extracted replacement PC runtime")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    result = bind(args.workload, args.pair, args.model_archive, args.model_receipt)
+    result = bind(args.workload, args.pair, args.model_archive, args.model_receipt, args.pc_root)
     with args.out.open("x", encoding="utf-8") as output:
         json.dump(result, output, indent=2)
         output.write("\n")
