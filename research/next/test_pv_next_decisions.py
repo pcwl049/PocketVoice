@@ -459,8 +459,9 @@ class DecisionTests(unittest.TestCase):
         def gate(signers=None):
             if "replay_input" not in self.prereg["g11"]:
                 record["workload"] = self.receipt(self.jsonl("workload.jsonl", workload))
+            if "queue_clock" not in self.prereg["g11"]:
+                record["queue_events"] = self.receipt(self.jsonl("queues.jsonl", queues))
             record.update(samples=self.receipt(self.jsonl("samples.jsonl", samples)),
-                          queue_events=self.receipt(self.jsonl("queues.jsonl", queues)),
                           overload=self.receipt(self.put("overload.json", overload)))
             report = decisions.decide(self.gates, self.put("evidence.json", self.evidence),
                                       trusted_signers=signers, include_custody_statement=True)
@@ -559,6 +560,54 @@ class DecisionTests(unittest.TestCase):
         seal("fixture-high-replay-memory")
         self.assertEqual(gate(trust)["measurement"]["violations"], ["memory.pc_peak_working_set_bytes"])
         self.assertEqual(gate(trust)["status"], "fail")
+
+        from test_pv_next_android_queue import event, log
+        from test_pv_next_pc_queues import audio, text
+        from test_pv_next_queue_clock import probe
+
+        # Same signed replay path now derives all three queues from its raw captures.
+        record.pop("queue_events")
+        context.update(android_pid=42, android_boot_id="fixture-boot")
+        record["context"] = self.receipt(self.put("resources.json", context))
+        self.prereg["g11"]["queue_clock"] = dict(maximum_relative_skew_ppb=1,
+                                                maximum_anchor_gap_ns=6 * NANOSECONDS,
+                                                maximum_event_width_ns=300)
+        self.evidence["preregistration"] = self.receipt(self.put("prereg.json", self.prereg))
+        replay[-2]["pc_peak_working_set_bytes"] = 55
+        start = 2 * NANOSECONDS
+        packet = "1" * 64
+        replay[4:4] = [
+            audio(start, "connection_opened"), audio(start + 1000, "queued", 1, 80),
+            audio(start + 2000, "expired", 1, 80), audio(start + 3000, "connection_closed"),
+            dict(text(start + 1000, "planned", 1), packet_sha256=packet),
+            text(start + 2000, "admitted", 1), text(start + 3000, "expired", 1),
+        ]
+        pc_log = self.receipt(self.jsonl("runtime-replay.jsonl", replay))
+        record["replay_audit"]["log"] = pc_log
+        anchor = start - 1000
+        clock = dict(pc_clock="QueryPerformanceCounter()",
+                     android_clock="libc++ steady_clock bracketed by CLOCK_MONOTONIC",
+                     boot_id=context["android_boot_id"], endpoint="10.144.0.2:5555", device="onyx",
+                     temporary_probe_removed=True,
+                     batches=[[probe(1, anchor, 100, 200), probe(2, anchor + 6 * NANOSECONDS, 100, 200)]])
+        audit = record["queue_clock_audit"] = dict(
+            **run, **identity, android_pid=context["android_pid"], android_boot_id=context["android_boot_id"],
+            android_run_us=100, pc_log=pc_log, clock=self.receipt(self.put("clock.json", clock)),
+        )
+        for adjust, status in ((-1000, "pass"), (0, "undetermined"), (1000, "fail")):
+            raw = [log("PV_QUEUE_BEGIN run_us=100 capacity=1"),
+                   event(1, 1, "enqueued", 1, tick=start),
+                   event(2, 1, "dequeued", 0, tick=start + 4 * NANOSECONDS + adjust),
+                   log("PV_QUEUE_END run_us=100 events=2 pending=0")]
+            file = self.root / "android-queue.log"
+            file.write_text("\n".join(raw) + "\n", encoding="utf-8")
+            audit["android_log"] = self.receipt(file)
+            seal(f"bounded-clock-{status}")
+            report = gate(trust)
+            self.assertEqual(report["status"], status)
+            self.assertTrue(report["measurement"]["custody_seal_verified"])
+            if status == "undetermined":
+                self.assertIn("android_audio_jobs.age crosses the frozen limit", report["missing"])
 
     def test_canonical_speaker_floor_and_overlapping_windows(self):
         rows = {str(i): row(str(i), true_speaker_id=f"speaker-{i % 29}") for i in range(1000)}

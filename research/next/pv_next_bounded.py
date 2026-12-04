@@ -3,9 +3,15 @@ import argparse
 from collections import Counter
 from pathlib import Path
 
+from pv_next_android_queue import reconcile as android_queue
+from pv_next_clock_probe import SERIAL
 from pv_next_confirmation_blind import statement_bytes, verify_custody
-from pv_next_decisions import bind_arm, confirmation_inputs, decide, read_json, receipt, receipt_json, receipt_records
+from pv_next_decisions import (
+    bind_arm, confirmation_inputs, decide, read_json, receipt, receipt_json, receipt_records, receipt_snapshot,
+)
 from pv_next_eval import clean, load_jsonl, require, valid_hash
+from pv_next_pc_queues import reconcile as pc_queues
+from pv_next_queue_clock import reconcile as align_queues
 from pv_next_replay_workload import RATE, verify as verify_replay
 from pv_next_response import timestamp
 
@@ -85,15 +91,26 @@ def resource_coverage(rows, opened, closed, gap, caps, context):
     return peaks, actual["queues"], count
 
 
-def queue_coverage(rows, opened, closed, limits, final):
+def queue_coverage(rows, opened, closed, limits, final, *, interval_clock=False):
     pending, used = {}, set()
     occupancy, peaks, admitted, ages, overruns = (Counter(dict.fromkeys(limits, 0)) for _ in range(5))
+    age_lower, ambiguous = (Counter(dict.fromkeys(limits, 0)) for _ in range(2))
     cursor = opened
+    source_ticks = {}
     for row in rows:
         tick, queue, identifier = timestamp(row["ns"]), row["queue"], row["id"]
-        require(cursor <= tick <= closed and queue in limits and clean(identifier),
-                "Invalid ordered queue event")
-        cursor = tick
+        require(queue in limits and clean(identifier), "Invalid ordered queue event")
+        if interval_clock and queue == "android_audio_jobs":
+            low, high = timestamp(row["pc_qpc_lower_ns"]), timestamp(row["pc_qpc_upper_ns"])
+        else:
+            low = high = tick
+        require(opened <= low <= high <= closed, "Queue event lies outside the observation window")
+        if interval_clock:
+            require(tick >= source_ticks.get(queue, 0), "Queue source clock regressed")
+            source_ticks[queue] = tick
+        else:
+            require(cursor <= tick, "Invalid ordered queue event")
+            cursor = tick
         key = queue, identifier
         kind = row["event"]
         if kind == "admitted":
@@ -101,22 +118,66 @@ def queue_coverage(rows, opened, closed, limits, final):
             require(key not in used and type(amount) is int and amount > 0
                     and (queue == "pc_audio_samples" or amount == 1), "Invalid or repeated queue admission")
             used.add(key)
-            pending[key] = tick, amount
+            pending[key] = low, high, amount
             occupancy[queue] += amount
             admitted[queue] += 1
             peaks[queue] = max(peaks[queue], occupancy[queue])
             continue
         require(kind in {"completed", "expired", "cancelled", "failed"} and key in pending,
                 "Queue terminal has no corresponding admission")
-        start, amount = pending.pop(key)
+        start_low, start_high, amount = pending.pop(key)
         occupancy[queue] -= amount
-        age = tick - start
-        ages[queue] = max(ages[queue], age)
-        overruns[queue] += age > limits[queue]
+        minimum_age, maximum_age = max(0, low - start_high), high - start_low
+        require(minimum_age <= maximum_age, "Queue terminal interval precedes its admission")
+        age_lower[queue] = max(age_lower[queue], minimum_age)
+        ages[queue] = max(ages[queue], maximum_age)
+        overruns[queue] += minimum_age > limits[queue]
+        ambiguous[queue] += minimum_age <= limits[queue] < maximum_age
     require(all(admitted.values()) and dict(occupancy) == final,
             "Unequal terminal queue balance or missing workload on a required queue")
-    return dict(peaks=dict(peaks), admitted=dict(admitted), final_pending=dict(occupancy),
-                max_age_ns=dict(ages), age_overruns=dict(overruns))
+    report = dict(peaks=dict(peaks), admitted=dict(admitted), final_pending=dict(occupancy),
+                  age_overruns=dict(overruns))
+    if interval_clock:
+        report.update(max_age_lower_ns=dict(age_lower), max_age_upper_ns=dict(ages),
+                      age_limit_ambiguous=dict(ambiguous))
+    else:
+        report["max_age_ns"] = dict(ages)
+    return report
+
+
+def observed_queues(root, record, settings, context, opened, closed, limits, final):
+    if "queue_clock" not in settings:
+        require("queue_clock_audit" not in record, "Freeze the queue clock bounds before interval evaluation")
+        evidence = record["queue_events"]
+        return (queue_coverage(load_jsonl(receipt(root, evidence)), opened, closed, limits, final),
+                dict(queue_events_sha256=evidence["sha256"]))
+
+    require("queue_events" not in record, "Use original queue and clock captures for interval evaluation")
+    audit = record["queue_clock_audit"]
+    require(all(audit[key] == context[key] for key in (
+        "run_id", "configuration_sha256", "pc_instance", "android_instance", "android_pid", "android_boot_id"
+    )), "Queue audit belongs to another run, process or boot")
+    if "replay_audit" in record:
+        require(audit["pc_log"]["sha256"] == record["replay_audit"]["log"]["sha256"],
+                "PC queue capture differs from the workload audit")
+    clock, clock_sha = receipt_json(root, audit["clock"])
+    require(clock["boot_id"] == audit["android_boot_id"] and clock["endpoint"] == SERIAL
+            and clock["device"] == "onyx" and clock["temporary_probe_removed"] is True,
+            "Clock capture belongs to another boot or device, or remains open")
+    pc = pc_queues(list(receipt_records(root, audit["pc_log"])))
+    require(pc["capture_ok"], "PC queue capture did not close successfully")
+    _, raw_log = receipt_snapshot(root, audit["android_log"])
+    device_log = raw_log.decode("utf-8-sig", errors="replace")
+    android = android_queue(device_log.splitlines(), audit["android_pid"], audit["android_run_us"])
+    projection = align_queues(pc, android, clock, settings["queue_clock"])
+    require(projection["within_width_limit"], "Queue clock uncertainty exceeds the frozen width")
+    rows = projection["pc_queue_events"] + projection["android_queue_events"]
+    report = queue_coverage(rows, opened, closed, limits, final, interval_clock=True)
+    report.update(clock_anchor_count=projection["anchor_count"],
+                  maximum_clock_event_width_ns=projection["maximum_observed_event_width_ns"])
+    trace = dict(pc_queue_log_sha256=audit["pc_log"]["sha256"], android_queue_log_sha256=audit["android_log"]["sha256"],
+                 queue_clock_capture_sha256=clock_sha, android_queue_run_us=audit["android_run_us"])
+    return report, trace
 
 
 def overload_observation(record, context, settings, limits):
@@ -226,7 +287,7 @@ def decide_bounded(gate, policy, policy_sha, evidence, root, result, *,
     require(all(type(v) in {int, float} and 0 < v < minimum for v in (audio, text)), "Invalid frozen queue ages")
     limits = dict(pc_audio_samples=audio * NANOSECONDS, android_audio_jobs=audio * NANOSECONDS,
                   pc_text_fragments=text * NANOSECONDS)
-    queues = queue_coverage(load_jsonl(receipt(root, record["queue_events"])), opened, closed, limits, final)
+    queues, queue_trace = observed_queues(root, record, settings, context, opened, closed, limits, final)
     overload, overload_sha = read_json(receipt(root, record["overload"]))
     overload_failed = overload_observation(overload, context, settings, limits)
     for key, value in queues["peaks"].items():
@@ -234,12 +295,14 @@ def decide_bounded(gate, policy, policy_sha, evidence, root, result, *,
     violations = [f"{category}.{key}" for category, values in peaks.items()
                   for key, value in values.items() if value > caps[category][key]]
     violations.extend(key + ".age" for key, count_ in queues["age_overruns"].items() if count_)
+    uncertain = [key + ".age crosses the frozen limit"
+                 for key, count_ in queues.get("age_limit_ambiguous", {}).items() if count_]
     violations.extend(key + ".pending_at_close" for key, pending in final.items() if pending)
     if overload_failed:
         violations.append("overload_backpressure_or_recovery")
 
     trace.update(resource_context_sha256=context_sha, overload_sha256=overload_sha, candidate_run_id=run["run_id"],
-                 **workload_trace, **{key + "_sha256": record[key]["sha256"] for key in ("samples", "queue_events")})
+                 samples_sha256=record["samples"]["sha256"], **workload_trace, **queue_trace)
     statement = dict(gate="G11", scope="ordinary sustained resource and queue accounting",
                      custodian_id=settings["custodian_id"], binding=trace)
     if include_custody_statement:
@@ -248,8 +311,9 @@ def decide_bounded(gate, policy, policy_sha, evidence, root, result, *,
     if sealed:
         verify_custody(root, record, statement, trusted_signers, namespace="pocketvoice-g11")
     result["trace"].update(trace)
-    result.update(status=("fail" if violations else "pass") if sealed else "undetermined",
-                  missing=violations if sealed else ["Independently sealed G11 observations and operator trust anchor"],
+    status = ("fail" if violations else "undetermined" if uncertain else "pass") if sealed else "undetermined"
+    result.update(status=status,
+                  missing=(violations or uncertain) if sealed else ["Independently sealed G11 observations and operator trust anchor"],
                   measurement=dict(custody_seal_verified=sealed, sample_count=count, workload=workload,
                                    resource_peaks=peaks, queue_accounting=queues, violations=violations))
 
