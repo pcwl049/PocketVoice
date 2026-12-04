@@ -16,7 +16,7 @@ import math
 from pathlib import Path
 
 from pv_next_eval import (RULES, clean, duplicate_keys, edits, invalid_constant,
-                          load_jsonl, normalize, reference_text, require, score,
+                          load_jsonl, normalize, parse_jsonl, reference_text, require, score,
                           utc_time, valid_hash, validate_manifest)
 from pv_next_stats import ClusterTotals, paired_cluster_bootstrap
 
@@ -46,6 +46,19 @@ def receipt(root, record):
         actual = hashlib.file_digest(file, "sha256").hexdigest()
     require(actual == record["sha256"], "file receipt SHA-256 mismatch")
     return path
+
+
+def receipt_snapshot(root, record):
+    path = local_path(root, record["path"])
+    require(valid_hash(record.get("sha256")), "file receipt needs lowercase SHA-256")
+    data = path.read_bytes()
+    require(hashlib.sha256(data).hexdigest() == record["sha256"], "file receipt SHA-256 mismatch")
+    return path, data
+
+
+def receipt_records(root, record):
+    path, data = receipt_snapshot(root, record)
+    return parse_jsonl((line.decode("utf-8") for line in data.splitlines()), path.name)
 
 
 def classify(low, high, maximum):
@@ -396,6 +409,24 @@ def decide(gates_path, evidence_path=None, trusted_signers=None, *, include_cust
                                     include_custody_statement=include_custody_statement)
                 except (KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
                     result["missing"].append(f"G07 evidence incomplete or invalid: {exc}")
+        elif gate_id == "G08" and evidence and evidence["scope"] == "D-adapt" and "calibration" in evidence:
+            from pv_next_calibration_runs import calibration_run_report
+
+            try:
+                report = calibration_run_report(gates_path, evidence_path, trusted_signers=trusted_signers,
+                                                include_statement=include_custody_statement)
+                result["measurement"] = {key: value for key, value in report.items()
+                                         if key not in {"gate_decision", "missing", "custody_statement"}}
+                if "custody_statement" in report:
+                    result["custody_statement"] = report["custody_statement"]
+                if report["gate_decision"] is not None:
+                    result.update(status=report["gate_decision"], missing=report["missing"])
+                else:
+                    if not report["custody_seal_verified"]:
+                        result["missing"].append("independently sealed calibration runs and wizard observations")
+                    result["missing"].append(f"verified result on the frozen {report['primary_route']} route")
+            except (KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
+                result["missing"].append(f"G08 evidence incomplete or invalid: {exc}")
         elif gate_id == "G10":
             if policy["status"] != "frozen":
                 result["missing"].append("frozen gate policy")

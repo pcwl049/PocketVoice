@@ -87,13 +87,17 @@ def invalid_constant(token):
 
 def load_jsonl(path):
     with path.open(encoding="utf-8") as file:
-        for i, line in enumerate(file, 1):
-            try:
-                row = json.loads(line, object_pairs_hook=duplicate_keys, parse_constant=invalid_constant)
-                require(isinstance(row, dict), "expected a JSON object")
-            except ValueError as exc:
-                raise ValueError(f"{path.name}:{i}: {exc}") from exc
-            yield row
+        yield from parse_jsonl(file, path.name)
+
+
+def parse_jsonl(lines, source):
+    for i, line in enumerate(lines, 1):
+        try:
+            row = json.loads(line, object_pairs_hook=duplicate_keys, parse_constant=invalid_constant)
+            require(isinstance(row, dict), "expected a JSON object")
+        except ValueError as exc:
+            raise ValueError(f"{source}:{i}: {exc}") from exc
+        yield row
 
 
 def validate_row(row):

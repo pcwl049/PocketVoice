@@ -9,7 +9,7 @@ import unittest
 from pv_next_calibration_intake import SCHEMA, bind_confirmation
 from pv_next_calibration_runs import calibration_run_report
 from pv_next_confirmation_blind import statement_bytes
-from pv_next_decisions import read_json
+from pv_next_decisions import decide, read_json
 from pv_next_eval import RULES
 from test_pv_next_calibration_intake import capture, scoring_row
 from test_pv_next_eval import sha
@@ -47,9 +47,11 @@ class CalibrationRunTests(unittest.TestCase):
         self.prereg = dict(schema_version=1, scope="D-adapt", normalization=RULES,
                           gates_sha256=self.receipt(self.gates)["sha256"], frozen_at="2026-01-01T00:00:00Z", g08=settings)
         self.evidence = dict(scope="D-adapt", schema_version=1, calibration={})
+        self.evidence_path = self.root / "evidence.json"
         self.profile = dict(speaker_id="speaker", used_prefix=[["earlier", 180000]], created_at="2026-01-01T00:05:00Z",
                             snapshot=self.receipt(self.put("profile.json", {"test": "profile"})))
         self.samples = {}
+        self.batch = None
         for arm in ("baseline", "candidate"):
             identity = dict(id=arm, configuration_sha256=sha(arm))
             self.prereg[arm] = identity.copy()
@@ -87,12 +89,26 @@ class CalibrationRunTests(unittest.TestCase):
     def report(self, trusted_signers=None):
         self.evidence["preregistration"] = self.receipt(self.put("prereg.json", self.prereg))
         record = self.evidence["calibration"]
-        record["profiles"] = self.receipt(self.jsonl("profiles.jsonl", [self.profile]))
+        profiles = self.batch["profiles"] if self.batch else [self.profile]
+        record["profiles"] = self.receipt(self.jsonl("profiles.jsonl", profiles))
         record["wizard"] = self.receipt(self.jsonl("wizard.jsonl", self.wizard))
         for arm, sample in self.samples.items():
-            self.evidence[arm]["observations"] = self.receipt(self.jsonl(f"{arm}.jsonl", [sample]))
-        return calibration_run_report(self.gates, self.put("evidence.json", self.evidence),
+            records = self.batch[arm] if self.batch else [sample]
+            self.evidence[arm]["observations"] = self.receipt(self.jsonl(f"{arm}.jsonl", records))
+        return calibration_run_report(self.gates, self.put(self.evidence_path.name, self.evidence),
                                       trusted_signers=trusted_signers, include_statement=True)
+
+    def seal(self, pending):
+        statement = self.root / "statement.json"
+        statement.write_bytes(statement_bytes(pending["custody_statement"]))
+        key, trust = self.root / "secret", self.root / "allowed"
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+        trust.write_text("fixture-steward " + key.with_suffix(".pub").read_text(encoding="utf-8"), encoding="utf-8")
+        subprocess.run(["ssh-keygen", "-Y", "sign", "-n", "pocketvoice-g08", "-f", str(key), str(statement)],
+                       check=True, capture_output=True)
+        self.evidence["calibration"]["custody_seal"] = dict(statement=self.receipt(statement),
+                                                            signature=self.receipt(statement.with_suffix(".json.sig")))
+        return trust
 
     def test_same_version_input_profile_and_budget_are_required(self):
         self.assertIsNone(self.report()["gate_decision"])
@@ -142,21 +158,60 @@ class CalibrationRunTests(unittest.TestCase):
     def test_independent_seal_binds_the_records_but_does_not_decide_g08(self):
         pending = self.report()
         self.assertEqual(pending["status"], "pending_independent_custody")
-        statement = self.root / "statement.json"
-        statement.write_bytes(statement_bytes(pending["custody_statement"]))
-        key, trust = self.root / "secret", self.root / "allowed"
-        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
-        trust.write_text("fixture-steward " + key.with_suffix(".pub").read_text(encoding="utf-8"), encoding="utf-8")
-        subprocess.run(["ssh-keygen", "-Y", "sign", "-n", "pocketvoice-g08", "-f", str(key), str(statement)],
-                       check=True, capture_output=True)
-        self.evidence["calibration"]["custody_seal"] = dict(statement=self.receipt(statement),
-                                                            signature=self.receipt(statement.with_suffix(".json.sig")))
+        trust = self.seal(pending)
         result = self.report(trust)
         self.assertTrue(result["custody_seal_verified"])
         self.assertEqual(result["status"], "run_evidence_bound")
         self.assertIsNone(result["gate_decision"])
         self.wizard[-1]["events"][-1]["monotonic_ms"] = 803200
         with self.assertRaisesRegex(ValueError, "seal does not match"):
+            self.report(trust)
+
+    def test_gate_uses_acoustic_accuracy_only_after_custodian_seals_the_pair(self):
+        from pv_next_targeted import ACOUSTIC
+
+        self.batch = {"profiles": [], "baseline": [], "candidate": []}
+        metadata, manifest, frozen_pcm = [{"schema": SCHEMA}], [], []
+        outputs = {"baseline": [], "candidate": []}
+        for i in range(30):
+            early, later = capture(f"earlier-{i}", "calibration"), capture(f"later-{i}", "confirmation")
+            for source in (early, later):
+                source.update(speaker=f"speaker-{i}", group=f"group-{i}")
+            uid = later["id"]
+            metadata.extend((early, later))
+            manifest.append(scoring_row(later))
+            pcm = dict(self.pcm, sha256=sha(f"raw pcm {i}"))
+            frozen_pcm.append(dict(utterance_id=uid, audio_sha256=sha(uid), pcm=pcm))
+            self.batch["profiles"].append(dict(self.profile, speaker_id=later["speaker"],
+                                               used_prefix=[[early["id"], 180000]]))
+            for arm, text in (("baseline", "goodbye"), ("candidate", "\u4f60\u597d")):
+                self.batch[arm].append(dict(self.samples[arm], utterance_id=uid, audio_sha256=sha(uid),
+                                             pre_adaptation_pcm=pcm, raw_text_sha256=sha(text)))
+                outputs[arm].append(dict(utterance_id=uid, run_id=arm, audio_sha256=sha(uid), raw_text=text))
+        intake = self.jsonl("paired-intake.jsonl", metadata)
+        manifest_path = self.jsonl("paired-scorer.jsonl", manifest)
+        cohort = self.put("paired-binding.json", bind_confirmation(intake, manifest_path, 180000))
+        self.prereg["g08"].update(metadata=self.receipt(intake), confirmation_manifest=self.receipt(manifest_path),
+                                  cohort_binding=self.receipt(cohort),
+                                  canonical_inputs=self.receipt(self.jsonl("paired-pcm.jsonl", frozen_pcm)),
+                                  accuracy=dict(target=ACOUSTIC, utterance_ids=[row["utterance_id"] for row in manifest],
+                                                acoustic_conditions=["synthetic"],
+                                                min_clusters=30, min_baseline_errors=20, resamples=100,
+                                                seed=22, reference_root="references"))
+        self.evidence["calibration"]["accuracy"] = {
+            arm: self.receipt(self.jsonl(f"raw-{arm}.jsonl", records)) for arm, records in outputs.items()}
+        pending = self.report()
+        self.assertIsNone(pending["gate_decision"])
+        trust = self.seal(pending)
+        refs = self.root / "references"
+        refs.mkdir()
+        for row in manifest:
+            (refs / row["reference_text_path"]).write_bytes("\u4f60\u597d".encode("utf-8"))
+        self.assertEqual(self.report(trust)["gate_decision"], "pass")
+        gates = decide(self.gates, self.evidence_path, trusted_signers=trust)["gates"]
+        self.assertEqual(next(gate for gate in gates if gate["id"] == "G08")["status"], "pass")
+        self.evidence["disabled_features"] = {"G08": {}}
+        with self.assertRaisesRegex(ValueError, "disabled-feature declaration"):
             self.report(trust)
 
 

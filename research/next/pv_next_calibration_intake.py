@@ -422,11 +422,11 @@ def confirmation_cohort(metadata_path, manifest_path, budget_ms, *, expected_pat
         expected, _ = read_json(expected_path)
         require(json.dumps(binding, sort_keys=True) == json.dumps(expected, sort_keys=True),
                 "D-adapt confirmation differs from the expected frozen binding")
-    return binding, metadata, prefixes
+    return binding, metadata, prefixes, targets
 
 
 def bind_confirmation(metadata_path, manifest_path, budget_ms, *, expected_path=None):
-    binding, _, _ = confirmation_cohort(metadata_path, manifest_path, budget_ms, expected_path=expected_path)
+    binding, _, _, _ = confirmation_cohort(metadata_path, manifest_path, budget_ms, expected_path=expected_path)
     return binding
 
 

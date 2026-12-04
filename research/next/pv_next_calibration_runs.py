@@ -5,8 +5,8 @@ from pathlib import Path
 
 from pv_next_calibration_intake import confirmation_cohort
 from pv_next_confirmation_blind import statement_bytes, verify_custody
-from pv_next_decisions import bind_arm, read_json, receipt
-from pv_next_eval import RULES, clean, load_jsonl, require, utc_time, valid_hash
+from pv_next_decisions import bind_arm, read_json, receipt, receipt_records
+from pv_next_eval import RULES, clean, require, utc_time, valid_hash
 
 
 ARMS = ("baseline", "candidate")
@@ -17,9 +17,9 @@ ALLOWED_EVENTS = {"opened", "finish_available", "finish_chosen", "extension_chos
                   "skip_chosen", "cancel_chosen", "required_action", "returned_to_normal"}
 
 
-def indexed_records(path, field, description):
+def indexed_records(records, field, description):
     indexed = {}
-    for record in load_jsonl(path):
+    for record in records:
         key = record[field]
         require(clean(key) and key not in indexed, f"Invalid or duplicate {description}")
         indexed[key] = record
@@ -76,7 +76,7 @@ def wizard_durations(records, gate, environment):
 
 
 def profile_catalog(root, source, prefixes, before):
-    profiles = indexed_records(receipt(root, source), "speaker_id", "calibration speaker")
+    profiles = indexed_records(receipt_records(root, source), "speaker_id", "calibration speaker")
     require(profiles.keys() == prefixes.keys(), "Profiles do not cover the frozen confirmation speakers")
     for speaker, profile in profiles.items():
         expected_prefix = [list(item) for item in prefixes[speaker]]
@@ -88,7 +88,7 @@ def profile_catalog(root, source, prefixes, before):
 
 def canonical_inputs(root, settings, metadata):
     require(valid_hash(settings["input_conversion_sha256"]), "Missing frozen PCM conversion identity")
-    inputs = indexed_records(receipt(root, settings["canonical_inputs"]), "utterance_id", "frozen PCM input")
+    inputs = indexed_records(receipt_records(root, settings["canonical_inputs"]), "utterance_id", "frozen PCM input")
     require(inputs.keys() == metadata.keys(), "Frozen PCM does not cover the confirmation inputs")
     for uid, record in inputs.items():
         source = metadata[uid]
@@ -102,7 +102,7 @@ def canonical_inputs(root, settings, metadata):
 
 
 def bind_runs(root, evidence, prereg, frozen, cohort, metadata, environment, profiles, inputs):
-    trace = {}
+    trace, observations = {}, {}
     for arm in ARMS:
         run = bind_arm(arm, evidence, prereg, frozen)
         require(run["environment"] == environment, "Calibration arms do not share the frozen version and setup")
@@ -117,7 +117,7 @@ def bind_runs(root, evidence, prereg, frozen, cohort, metadata, environment, pro
                 and reset["profiles_cleared"] is True and reset["history_disabled"] is True
                 and frozen <= utc_time(reset["at"]) <= run_start, "Missing isolated reset before the paired run")
         record = run["observations"]
-        samples = indexed_records(receipt(root, record), "utterance_id", "calibration input")
+        samples = indexed_records(receipt_records(root, record), "utterance_id", "calibration input")
         require(samples.keys() == metadata.keys(), "Calibration run omitted or added confirmation inputs")
         for uid, sample in samples.items():
             expected = metadata[uid]
@@ -142,9 +142,10 @@ def bind_runs(root, evidence, prereg, frozen, cohort, metadata, environment, pro
         trace[arm]["state_reset"] = reset
         trace[arm]["outcomes"] = {name: sum(row["terminal"] == name for row in samples.values())
                                   for name in ("text", "no_text", "failed")}
+        observations[arm] = samples
     require(all(evidence["baseline"][key] != evidence["candidate"][key]
                 for key in ("id", "run_id", "configuration_sha256")), "Calibration arm identities were reused")
-    return trace
+    return trace, observations
 
 
 def calibration_run_report(gates_path, evidence_path, *, trusted_signers=None, include_statement=False):
@@ -154,6 +155,8 @@ def calibration_run_report(gates_path, evidence_path, *, trusted_signers=None, i
     evidence, _ = read_json(evidence_path)
     require(evidence["scope"] == "D-adapt" and type(evidence["schema_version"]) is int
             and evidence["schema_version"] == 1, "Wrong calibration evidence scope or schema")
+    require("G08" not in evidence.get("disabled_features", {}),
+            "G08 cannot have calibration observations and a disabled-feature declaration")
     root = evidence_path.resolve().parent
     prereg, prereg_sha = read_json(receipt(root, evidence["preregistration"]))
     require(prereg_sha == evidence["preregistration"]["sha256"] and prereg["scope"] == "D-adapt"
@@ -168,15 +171,15 @@ def calibration_run_report(gates_path, evidence_path, *, trusted_signers=None, i
     require(environment.keys() == ENV_DIGESTS | ENV_NAMES
             and all(valid_hash(environment[key]) for key in ENV_DIGESTS)
             and all(clean(environment[key]) for key in ENV_NAMES), "Invalid common calibration environment")
-    cohort, metadata, prefixes = confirmation_cohort(
+    cohort, metadata, prefixes, targets = confirmation_cohort(
         receipt(root, settings["metadata"]), receipt(root, settings["confirmation_manifest"]),
         settings["budget_ms"], expected_path=receipt(root, settings["cohort_binding"]))
     record = evidence["calibration"]
     inputs = canonical_inputs(root, settings, metadata)
     profiles = profile_catalog(root, record["profiles"], prefixes, utc_time(evidence["candidate"]["started_at"]))
-    wizard = indexed_records(receipt(root, record["wizard"]), "trial_id", "wizard trial")
+    wizard = indexed_records(receipt_records(root, record["wizard"]), "trial_id", "wizard trial")
     wizard_metrics = wizard_durations(wizard, gate, environment)
-    trace = bind_runs(root, evidence, prereg, frozen, cohort, metadata, environment, profiles, inputs)
+    trace, observations = bind_runs(root, evidence, prereg, frozen, cohort, metadata, environment, profiles, inputs)
     custodian_id = settings["custodian_id"]
     require(clean(custodian_id), "Missing independent calibration custodian")
     statement = dict(gate="G08", scope="D-adapt paired calibration and wizard observations",
@@ -184,12 +187,24 @@ def calibration_run_report(gates_path, evidence_path, *, trusted_signers=None, i
                          gates_sha256=policy_sha, preregistration_sha256=prereg_sha, cohort=cohort,
                          primary_route=route, environment=environment, arms=trace,
                          observations_sha256={key: record[key]["sha256"] for key in ("profiles", "wizard")}))
+    accuracy = None
+    if "accuracy" in record:
+        from pv_next_calibration_accuracy import accuracy_spec
+
+        require(route == "accuracy", "Accuracy transcripts do not match the frozen primary route")
+        accuracy = accuracy_spec(policy, settings, record, root, cohort, targets)
+        statement["binding"]["prediction_sha256"] = {arm: record["accuracy"][arm]["sha256"] for arm in ARMS}
     sealed = trusted_signers is not None and "custody_seal" in record
     if sealed:
         verify_custody(root, record, statement, trusted_signers, namespace="pocketvoice-g08")
     result = dict(status="run_evidence_bound" if sealed else "pending_independent_custody",
                   scope="D-adapt", primary_route=route, cohort=cohort, wizard=wizard_metrics,
                   case_count=len(metadata), custody_seal_verified=sealed, gate_decision=None)
+    if sealed and accuracy is not None:
+        from pv_next_calibration_accuracy import score_accuracy
+
+        decision, missing, measurement = score_accuracy(accuracy, root, targets, metadata, observations)
+        result.update(gate_decision=decision, missing=missing, accuracy=measurement)
     if include_statement:
         result["custody_statement"] = statement
     return result
