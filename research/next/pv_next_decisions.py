@@ -130,6 +130,9 @@ def validate_source_windows(rows, scope):
 
 def validate_core_cohort(rows):
     """Enforce the section 6.1 D-core floor on distinct source windows and speakers."""
+    # Historical model comparison (3c3cb61) did not retain its 120 AISHELL test IDs.
+    require(not any(row["dataset_name"] == "aishell_1" and row["source_split"] == "test"
+                    for row in rows.values()), "Historical AISHELL-1 test is excluded from D-core")
     cohort = validate_source_windows(rows, "D-core")
     require(len(rows) >= 1000, "D-core requires at least 1000 original source segments")
     require(cohort["canonical_speakers"] >= 30, "D-core requires at least 30 canonical speakers")

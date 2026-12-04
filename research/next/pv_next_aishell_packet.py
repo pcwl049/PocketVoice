@@ -1,4 +1,4 @@
-"""Inventory a pinned AISHELL-1 test mirror without retrieving speech or labels."""
+"""Inventory the quarantined AISHELL-1 test mirror without retrieving speech or labels."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import file_digest, sha256
@@ -77,23 +77,24 @@ def main():
     speaker_overlap = historical_readers.intersection(f"aishell_1:speaker:{speaker}" for speaker in groups)
     require(not speaker_overlap and not historical_audio.intersection(hashes),
             "Test member shares a speaker or declared object identity with the supplied usage")
-    candidates = []
+    quarantined = []
     for rows in groups.values():
         ordered = sorted(rows, key=lambda row: sha256(f"{SEED}:{row['member']}".encode()).hexdigest())
-        candidates.extend(ordered[:25])
-    require(len(candidates) == 500, "Unexpected count of provisional Mandarin members")
+        quarantined.extend(ordered[:25])
+    require(len(quarantined) == 500, "Unexpected count of the historical Mandarin sample")
     args.out.mkdir()
-    membership = args.out / "mandarin-provisional-membership.jsonl"
+    membership = args.out / "mandarin-quarantined-membership.jsonl"
     with membership.open("x", encoding="utf-8") as stream:
-        for row in candidates:
+        for row in quarantined:
             stream.write(json.dumps(row, sort_keys=True) + "\n")
     with membership.open("rb") as stream:
         member_digest = file_digest(stream, "sha256").hexdigest()
     report = dict(
-        status="metadata_ready_pending_use_and_prior_exposure_review",
+        status="historical_test_excluded_from_confirmation",
         mirror_revision=REVISION, tree_url=TREE, listed_test_members=len(hashes), listed_test_speakers=len(groups),
         checked_historical_speakers=len(historical_readers), checked_historical_audio=len(historical_audio),
-        known_shared_speakers=0, known_shared_object_digests=0, provisional_members=len(candidates),
+        known_shared_speakers=0, known_shared_object_digests=0, quarantined_members=len(quarantined),
+        provisional_members=0, historical_scoring_commit="3c3cb61d14948c24fd078871c561c0b7496cc4bf",
         audio_downloaded=0, reference_downloaded=0, membership_sha256=member_digest,
     )
     with (args.out / "receipt.json").open("x", encoding="utf-8") as stream:

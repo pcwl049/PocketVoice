@@ -59,7 +59,7 @@
       "license": "Verify exact official archive license and notices; cache snapshot before use.",
       "purposes": {
         "internal_development_eval": "D-dev official dev; Mandarin read",
-        "sealed_confirmation_eval": "D-core official test, independent evaluator only",
+        "sealed_confirmation_eval": "Excluded: AISHELL-1 test was scored during the historical model matrix, and exact exposed membership is unavailable. Replace the Mandarin confirmation cohort.",
         "training_distillation": "separate approval; held-out material excluded",
         "product_distribution": "separate approval",
         "audio_or_reference_redistribution": "separate approval"
@@ -67,6 +67,23 @@
       "metadata_gaps": [
         "Cross-day sessions unverified; use null.",
         "Quiet read speech does not establish product conditions."
+      ]
+    },
+    {
+      "id": "common_voice_mandarin",
+      "entry": "https://commonvoice.mozilla.org/en/datasets",
+      "revision": null,
+      "material": "Find a publisher-issued Mandarin release with speaker keys. Check publisher split and deduplication metadata before selecting evaluation clips.",
+      "license": "Verify the exact release and access terms. Use pseudonymous grouping keys and keep raw dataset files with the custodian.",
+      "purposes": {
+        "sealed_confirmation_eval": "Mandarin replacement candidate, pending release verification, historical checks and independent custody",
+        "training_distillation": "excluded for the confirmation cohort",
+        "product_distribution": "excluded",
+        "audio_or_reference_redistribution": "excluded"
+      },
+      "metadata_gaps": [
+        "A repackaged mirror does not establish publisher release identity.",
+        "Scripted reads require separately sourced natural-speech coverage."
       ]
     },
     {
@@ -148,7 +165,7 @@
     },
     "D-core": {
       "sources": [
-        "aishell_1",
+        "common_voice_mandarin",
         "librispeech",
         "cs_dialogue",
         "approved_capture"

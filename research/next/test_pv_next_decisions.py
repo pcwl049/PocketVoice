@@ -100,6 +100,11 @@ class DecisionTests(unittest.TestCase):
         self.assertIn("at least 1000 original source segments", result["missing"][0])
         self.assertNotIn("measurement", result)
 
+    def test_historical_aishell_test_cannot_qualify_as_dcore(self):
+        historical = row("old", "confirmation", research_role="D-core", dataset_name="aishell_1", source_split="test")
+        with self.assertRaisesRegex(ValueError, "Historical AISHELL-1 test is excluded"):
+            decisions.validate_core_cohort({"old": historical})
+
     @patch.object(decisions, "validate_core_cohort", return_value={})
     def test_operation_needs_observation_and_seal_and_counts_mandatory_actions(self, _cohort):
         from pv_next_confirmation_blind import statement_bytes
