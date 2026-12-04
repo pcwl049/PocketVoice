@@ -104,6 +104,41 @@
       ]
     },
     {
+      "id": "aishell4_mandarin_meetings",
+      "entry": "https://www.openslr.org/111/",
+      "revision": "AISHELL/AISHELL-4 aada72727856313b19d4a030383c426364931dbf metadata deposit; verify equivalence to the relevant OpenSLR audio before enrollment",
+      "material": "Natural Mandarin meetings. Use the 20 test meetings as provisional candidates. Keep every speaker turn, microphone channel, crop and transformed copy from one meeting in the same source component.",
+      "license": "OpenSLR lists CC BY-SA 4.0. Record source-specific attribution, release identity and approved confirmation use before opening audio or references.",
+      "purposes": {
+        "sealed_confirmation_eval": "Natural Mandarin candidate, pending rights, historical exposure, speaker continuity, clip boundary verification and independent custody",
+        "training_distillation": "excluded for the confirmation cohort",
+        "product_distribution": "excluded",
+        "audio_or_reference_redistribution": "excluded"
+      },
+      "metadata_gaps": [
+        "RTTM diarization codes and turn intervals are provisional. Confirm speaker identity across meetings and natural utterance boundaries with the steward.",
+        "Far-field conference speech is a separate acoustic condition from headset, close-talk or VRChat microphone capture.",
+        "Catalog digests describe the pinned FLAC deposit. Retain actual audio identity and reference receipt separately after qualified acquisition."
+      ]
+    },
+    {
+      "id": "alimeeting_mandarin_reserve",
+      "entry": "https://www.openslr.org/119/",
+      "revision": null,
+      "material": "Natural Mandarin meeting reserve with headset and array channels. Keep all takes of a meeting and each participant's corresponding tracks together.",
+      "license": "OpenSLR lists CC BY-SA 4.0. Verify the exact publisher object and intended use before enrollment.",
+      "purposes": {
+        "sealed_confirmation_eval": "Reserve if headset meeting coverage is needed and source independence and rights are verified",
+        "training_distillation": "excluded for the confirmation cohort",
+        "product_distribution": "excluded",
+        "audio_or_reference_redistribution": "excluded"
+      },
+      "metadata_gaps": [
+        "A separate authenticated, label-free test speaker and meeting index has not been established.",
+        "Near-field and far-field channels of the same meeting share identity and cannot be counted as independent utterances."
+      ]
+    },
+    {
       "id": "librispeech",
       "entry": "https://www.openslr.org/12",
       "revision": null,
@@ -183,6 +218,8 @@
     "D-core": {
       "sources": [
         "common_voice_mandarin",
+        "aishell4_mandarin_meetings",
+        "alimeeting_mandarin_reserve",
         "librispeech",
         "ascend_train_reserve",
         "cs_dialogue",
