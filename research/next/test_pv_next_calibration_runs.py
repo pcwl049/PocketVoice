@@ -238,6 +238,9 @@ class CalibrationRunTests(unittest.TestCase):
         self.evidence["disabled_features"] = {"G08": {}}
         with self.assertRaisesRegex(ValueError, "disabled-feature declaration"):
             self.report(trust)
+        self.evidence["disabled_features"] = []
+        with self.assertRaisesRegex(ValueError, "must be an object"):
+            self.report(trust)
 
 
 if __name__ == "__main__":

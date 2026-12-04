@@ -489,28 +489,17 @@ def decide(gates_path, evidence_path=None, trusted_signers=None, *, include_cust
             # exact candidate/scope, but no unsupported gate can earn a pass.
             disabled = evidence.get("disabled_features", {}) if evidence else {}
             if gate_id in {"G08", "G09"} and isinstance(disabled, dict) and gate_id in disabled:
+                from pv_next_optional_feature import decide_disabled
+
                 try:
-                    root = evidence_path.resolve().parent
-                    declaration = disabled[gate_id]
-                    path = receipt(root, declaration)
-                    verification, digest = read_json(path)
-                    candidate = evidence["candidate"]
-                    require(digest == declaration["sha256"] and
-                            verification == {"gate_id": gate_id, "scope": evidence["scope"],
-                                             "candidate_id": candidate["id"],
-                                             "configuration_sha256": candidate["configuration_sha256"],
-                                             "enabled": False} and
-                            verification["enabled"] is False and
-                            clean(candidate["id"]) and valid_hash(candidate["configuration_sha256"]),
-                            "disabled-feature verification does not match this scope and candidate")
-                    result.update(status="not_applicable")
-                    result["trace"].update(disabled_verification_sha256=digest,
-                                           candidate_id=candidate["id"],
-                                           configuration_sha256=candidate["configuration_sha256"])
+                    decide_disabled(gate, policy, policy_sha, evidence, evidence_path.resolve().parent, result,
+                                    trusted_signers=trusted_signers,
+                                    include_custody_statement=include_custody_statement)
                     continue
                 except (KeyError, OSError, TypeError, ValueError) as exc:
                     result["missing"].append(f"invalid scope-specific disabled-feature evidence: {exc}")
-            result["missing"].append("gate-specific verified evidence and decision adapter")
+            result["missing"].append("sealed same-version calibration runs or reviewed disabled disposition"
+                                     if gate_id == "G08" else "gate-specific verified evidence and decision adapter")
     indexed = {row["id"]: row for row in ledger}
     decide_zero_calibration(policy, indexed, indexed["G01"])
     return {"schema_version": 1, "scope": evidence["scope"] if evidence else None,

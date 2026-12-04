@@ -156,7 +156,9 @@ def calibration_run_report(gates_path, evidence_path, *, trusted_signers=None, i
     evidence, _ = read_json(evidence_path)
     require(evidence["scope"] == "D-adapt" and type(evidence["schema_version"]) is int
             and evidence["schema_version"] == 1, "Wrong calibration evidence scope or schema")
-    require("G08" not in evidence.get("disabled_features", {}),
+    disabled = evidence.get("disabled_features", {})
+    require(isinstance(disabled, dict), "Disabled-feature declarations must be an object")
+    require("G08" not in disabled,
             "G08 cannot have calibration observations and a disabled-feature declaration")
     root = evidence_path.resolve().parent
     prereg, prereg_sha = read_json(receipt(root, evidence["preregistration"]))

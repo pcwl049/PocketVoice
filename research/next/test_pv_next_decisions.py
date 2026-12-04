@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -603,17 +604,88 @@ class DecisionTests(unittest.TestCase):
         self.assertIn("independent clusters", self.g02(self.report())["missing"][0])
 
     def test_only_matching_scoped_disabled_receipt_is_not_applicable(self):
-        verification = {"gate_id": "G08", "scope": "D-core", "candidate_id": "C1",
-                        "configuration_sha256": sha("C1"), "enabled": False}
-        self.evidence["disabled_features"] = {
-            "G08": self.receipt(self.put("disabled.json", verification)),
-            "G04": self.receipt(self.put("wrong.json", {**verification, "gate_id": "G04"})),
-            "G09": self.receipt(self.put("scope.json", {**verification, "gate_id": "G09", "scope": "D-dev"})),
-        }
-        gates = {g["id"]: g["status"] for g in self.report()["gates"]}
-        self.assertEqual(gates["G08"], "not_applicable")
-        self.assertEqual(gates["G09"], "undetermined")
-        self.assertEqual(gates["G04"], "undetermined")
+        from pv_next_confirmation_blind import statement_bytes
+
+        artifacts = dict(pc_sha256=sha("PC"), android_sha256=sha("APK"), model_archive_sha256=sha("model"))
+        inventory = self.receipt(self.put("candidate-inventory.json", dict(
+            pc={"sha256": artifacts["pc_sha256"]}, candidate_apk={"sha256": artifacts["android_sha256"]},
+            model_archive={"sha256": artifacts["model_archive_sha256"]},
+        )))
+        self.prereg["optional_features"] = {gate: dict(custodian_id="fixture-steward", inventory=inventory, **artifacts)
+                                          for gate in ("G08", "G09")}
+        self.evidence["preregistration"] = self.receipt(self.put("prereg.json", self.prereg))
+        verification = dict(scope="D-core", candidate_id="C1", configuration_sha256=sha("C1"),
+                            enabled=False, operator_id="fixture-operator", **artifacts)
+        self.evidence["candidate"]["completed_at"] = "2026-01-02T00:01:00Z"
+        runtime = self.receipt(self.put("runtime-readback.json", {"fixture": "ordinary observed controls"}))
+        declarations = self.evidence["disabled_features"] = {}
+        for gate, controls in (("G08", dict(calibration_enabled=False)),
+                               ("G09", dict(automatic_learning_enabled=False, concurrent_auxiliary_compute_enabled=False))):
+            observation = dict(verification, gate_id=gate, schema_version=1, entrypoint="ordinary_pc_android",
+                               checked_at="2026-01-02T00:00:01Z", controls=controls, runtime_readback=runtime,
+                               run_id="C1-1", pc_instance="fixture-pc", android_instance="fixture-android",
+                               android_boot_id="fixture-boot", device_id="fixture-device")
+            observation.pop("enabled")
+            observed = self.receipt(self.put(f"{gate}-readback.json", observation))
+            declarations[gate] = dict(self.receipt(self.put(
+                f"{gate}.json", dict(verification, gate_id=gate, observations_sha256=observed["sha256"])
+            )), observations=observed)
+
+        def gates(signers=None):
+            report = decisions.decide(self.gates, self.put("evidence.json", self.evidence),
+                                      trusted_signers=signers, include_custody_statement=True)
+            self.assertIsNone(report["release_claim"])
+            return {gate["id"]: gate for gate in report["gates"]}
+
+        key, trust = self.root / "disabled-key", self.root / "disabled-trust"
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+        trust.write_text("fixture-steward " + key.with_suffix(".pub").read_text(encoding="utf-8"), encoding="utf-8")
+        draft = gates()
+        self.assertEqual(draft["G08"]["status"], "undetermined")
+        self.assertEqual(draft["G09"]["status"], "undetermined")
+        exported = self.root / "disabled-g09-to-review.json"
+        command = Path(__file__).with_name("pv_next_optional_feature.py")
+        subprocess.run([sys.executable, "-B", str(command), "--gates", str(self.gates),
+                        "--evidence", str(self.root / "evidence.json"), "--gate", "G09", "--out", str(exported)],
+                       check=True, capture_output=True)
+        self.assertEqual(exported.read_bytes(), statement_bytes(draft["G09"]["custody_statement"]))
+        for gate, declaration in declarations.items():
+            statement = self.root / f"{gate}-statement.json"
+            statement.write_bytes(statement_bytes(draft[gate]["custody_statement"]))
+            subprocess.run(["ssh-keygen", "-Y", "sign", "-n", "pocketvoice-optional-feature", "-f",
+                            str(key), str(statement)], check=True, capture_output=True)
+            declaration["custody_seal"] = dict(statement=self.receipt(statement),
+                                               signature=self.receipt(statement.with_suffix(".json.sig")))
+        declarations["G04"] = declarations["G08"]
+        signed = gates(trust)
+        self.assertEqual(signed["G08"]["status"], "not_applicable")
+        self.assertEqual(signed["G09"]["status"], "not_applicable")
+        self.assertEqual(signed["G04"]["status"], "undetermined")
+
+        for change, error in ((dict(scope="D-dev"), "exact candidate"),
+                              (dict(operator_id="fixture-steward"), "independent reviewer"),
+                              (dict(checked="after-signing"), "exact candidate"),
+                              (dict(android_sha256=sha("different APK")), "exact candidate")):
+            with self.subTest(change=change):
+                updated = dict(verification, gate_id="G09", observations_sha256=observed["sha256"], **change)
+                declarations["G09"].update(self.receipt(self.put("changed.json", updated)))
+                failed = gates(trust)["G09"]
+                self.assertEqual(failed["status"], "undetermined")
+                self.assertIn(error, failed["missing"][0])
+        replacement = self.receipt(self.put("later-readback.json", dict(observation, checked_at="2026-01-02T00:00:02Z")))
+        declarations["G09"].update(self.receipt(self.put("later-G09.json", dict(
+            verification, gate_id="G09", observations_sha256=replacement["sha256"]))), observations=replacement)
+        self.assertIn("Custody seal does not match", gates(trust)["G09"]["missing"][0])
+        for change in (dict(controls=dict(automatic_learning_enabled=False, concurrent_auxiliary_compute_enabled=True)),
+                       dict(enabled=True), dict(run_id="older-run"), dict(checked_at="2026-01-02T00:01:01Z")):
+            with self.subTest(observation_change=change):
+                changed = self.receipt(self.put("changed-readback.json", dict(observation, **change)))
+                declarations["G09"].update(self.receipt(self.put("changed-G09.json", dict(
+                    verification, gate_id="G09", observations_sha256=changed["sha256"]))), observations=changed)
+                self.assertIn("optional controls were disabled", gates(trust)["G09"]["missing"][0])
+        self.prereg["g06"] = dict(pc_sha256=sha("other PC"), android_sha256=artifacts["android_sha256"])
+        self.evidence["preregistration"] = self.receipt(self.put("prereg.json", self.prereg))
+        self.assertIn("different artifacts", gates(trust)["G08"]["missing"][0])
 
     def test_exact_boundary_and_transitive_cluster(self):
         self.assertEqual(decisions.classify(-0.1, 0.2, 0.2), "pass")
