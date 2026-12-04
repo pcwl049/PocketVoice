@@ -20,7 +20,7 @@ def read_audit(path):
     require(len(records) >= 2, "Missing timing audit header or trailer")
     header, trailer = records[0], records[-1]
     require(header.get("type") == "header" and type(header.get("schema_version")) is int
-            and header["schema_version"] in {1, 2}
+            and header["schema_version"] in {1, 2, 3}
             and header.get("input") in {"wasapi_input", "wasapi_loopback"}
             and header.get("target_rate") == 16000 and type(header.get("qpc_frequency_hz")) is int
             and header["qpc_frequency_hz"] > 0, "Unsupported timing audit header")
@@ -48,6 +48,9 @@ def read_audit(path):
                     and row["padded_first"] <= row["speech_first"] < row["speech_end"] <= row["padded_end"],
                     "Invalid VAD sample window")
             windows.append(row)
+        elif header["schema_version"] == 3 and kind in {"audio_flow", "stable_text", "fragment", "datagram"}:
+            require(type(row.get("qpc_ticks")) is int and row["qpc_ticks"] > 0,
+                    "Missing delivery audit clock")
         else:
             raise ValueError("Unexpected timing audit record")
     return header, trailer, packets, stages, windows

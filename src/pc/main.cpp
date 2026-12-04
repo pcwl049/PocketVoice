@@ -55,8 +55,8 @@ static stt::AudioBuffer g_buffer;
 static std::mutex g_liveCaptureMutex;
 static std::atomic<uint64_t> g_captureGeneration{0};
 static stt::PreRollBuffer g_preRollBuffer(kSampleRate);
-static stt::WasapiCapture g_wasapiCapture;
 static stt::CaptureTimingAudit g_captureTiming;
+static stt::WasapiCapture g_wasapiCapture;
 static stt::OscSender g_oscSender;
 static stt::NetworkClient g_networkClient;
 static stt::ChatBoxFormatter g_chatboxFormatter;
@@ -154,20 +154,22 @@ static void traceSegment(const char* event, uint32_t segmentId) {
     }
 }
 
+static bool sendChatBoxPart(const std::string& text, const stt::OscSender::DatagramObserver& observer = {}) {
+    if (!g_oscReady) return false;
+    const bool sent = g_oscSender.sendChatBoxObserved(text, true, observer);
+    if (sent) {
+        setColor(10);
+        stt::pcLog(PcLogLevel::Info, "ChatBox", "Sent message");
+        setColor(7);
+    }
+    return sent;
+}
+
 static void startChatBoxQueue() {
     if (g_chatboxQueue) return;
     g_chatboxFormatter.loadWordList("models/chat_filter_words.txt");
     g_chatboxQueue = new stt::ChatBoxQueue(
-        [](const std::string& text) {
-            if (!g_oscReady) return false;
-            bool ok = g_oscSender.sendChatBox(text, true);
-            if (ok) {
-                setColor(10);
-                stt::pcLog(PcLogLevel::Info, "ChatBox", "Sent message");
-                setColor(7);
-            }
-            return ok;
-        },
+        [](const std::string& text) { return sendChatBoxPart(text); },
         nowMillis,
         [](uint32_t segmentId, bool sent) {
             traceSegment(sent ? "osc_sent" : "osc_send_failed", segmentId);
@@ -178,6 +180,24 @@ static void startChatBoxQueue() {
         },
         [] { return g_oscSender.canSendChatBox(); }
     );
+    if (g_captureTiming.enabled()) {
+        using Identity = stt::ChatBoxQueue::FragmentIdentity;
+        g_chatboxQueue->setDeliveryAudit(
+            [](const char* event, Identity identity, const std::string& text) {
+                if (g_captureTiming.contentHashes() &&
+                    (std::string_view(event) == "planned" || std::string_view(event) == "eligible")) {
+                    const auto packet = stt::OscSender::encodeChatBox(text, true);
+                    g_captureTiming.fragment(event, identity.id, identity.segment, identity.paired_id, packet);
+                } else {
+                    g_captureTiming.fragment(event, identity.id, identity.segment, identity.paired_id);
+                }
+            },
+            [](const std::string& text, Identity identity) {
+                return sendChatBoxPart(text, [identity](const auto& packet, bool sent) {
+                    g_captureTiming.datagram(identity.id, identity.segment, identity.paired_id, packet, sent);
+                });
+            });
+    }
     g_chatboxQueue->setIntervalMs(1500);
     g_chatboxQueue->setAutoClearDelayMs(g_config.display.chatbox_clear_delay_ms);
     g_runtime.setChatBoxSnapshot(g_chatboxQueue->snapshot());
@@ -656,6 +676,7 @@ void onTextReceived(const stt::TextResult& result) {
     }
     g_runtime.setLastText(sanitizedText, result.emotion);
     if (sanitizedText.find_first_not_of(" \t\r\n\f\v") != std::string::npos) {
+        if (g_captureTiming.enabled() && result.segment_id) g_captureTiming.stableText(result.segment_id, sanitizedText);
         traceSegment("text_committed", result.segment_id);
     }
     g_textCv.notify_all();
@@ -687,6 +708,7 @@ static void sendChatBoxText(const std::string& text, const std::string& emotion,
     std::vector<std::string> finalTexts;
     for (const auto& chunk : chunks) {
         if (!g_chatboxFormatter.shouldSend(chunk)) {
+            if (g_captureTiming.enabled()) g_captureTiming.fragment("formatter_duplicate", 0, segmentId, 0);
             printf("[ChatBox] Skipped duplicate\n");
             continue;
         }
@@ -1331,6 +1353,7 @@ int main(int argc, char* argv[]) {
     bool listAudioDevices = false;
     bool useWebView = true;
     bool nonTargetInput = false;
+    bool timingAuditHashes = false;
     std::string selectedAudioDeviceId;
     std::filesystem::path timingAuditPath;
     for (int i = 1; i < argc; ++i) {
@@ -1358,6 +1381,7 @@ int main(int argc, char* argv[]) {
             }
             timingAuditPath = std::filesystem::path(argv[++i]);
         }
+        if (arg == "--timing-audit-hashes") timingAuditHashes = true;
         if (arg == "--audio-device-id" && i + 1 < argc) {
             selectedAudioDeviceId = argv[++i];
         }
@@ -1368,16 +1392,23 @@ int main(int argc, char* argv[]) {
         printf("[Error] --non-target-input requires --realtime-wav-vad\n");
         return 1;
     }
+    if (timingAuditHashes && timingAuditPath.empty()) {
+        printf("[Error] --timing-audit-hashes requires --timing-audit\n");
+        return 1;
+    }
     if (!timingAuditPath.empty()) {
         const std::string_view input = argc >= 2 ? argv[1] : "";
         if (useSimulationInput || listAudioDevices || input == "--wav" || input.ends_with("-wav-vad")) {
             printf("[Error] --timing-audit requires live WASAPI capture\n");
             return 1;
         }
-        if (!g_captureTiming.open(timingAuditPath, useAudioLoopback)) {
+        if (!g_captureTiming.open(timingAuditPath, useAudioLoopback, timingAuditHashes)) {
             printf("[Error] Could not create the timing audit file\n");
             return 1;
         }
+        g_networkClient.setAudioFlowObserver([](const char* event, uint64_t connection, uint32_t segment, size_t samples) {
+            g_captureTiming.audioFlow(event, connection, segment, samples);
+        });
     }
 
     if (listAudioDevices) {

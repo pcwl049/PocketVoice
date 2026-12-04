@@ -2,32 +2,42 @@
 
 #include "wasapi_capture.h"
 
+#include <array>
 #include <cstdio>
 #include <filesystem>
+#include <limits>
 #include <mutex>
+#include <span>
+#include <string_view>
 #include <windows.h>
+#include <bcrypt.h>
+
+#pragma comment(lib, "bcrypt.lib")
 
 namespace stt {
 
 // Optional numeric evidence. The normal runtime never opens this sink.
 class CaptureTimingAudit {
 public:
-    bool open(const std::filesystem::path& path, bool loopback) {
+    bool open(const std::filesystem::path& path, bool loopback, bool contentHashes) {
         LARGE_INTEGER frequency{};
         if (!QueryPerformanceFrequency(&frequency) || frequency.QuadPart <= 0) return false;
+        if (contentHashes && BCryptOpenAlgorithmProvider(&m_sha, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0) return false;
         if (_wfopen_s(&m_file, path.c_str(), L"wbx") != 0) return false;
         std::setvbuf(m_file, nullptr, _IOFBF, 64 * 1024);
-        return std::fprintf(m_file, "{\"type\":\"header\",\"schema_version\":2,"
-                            "\"input\":\"%s\",\"qpc_frequency_hz\":%lld,\"target_rate\":16000}\n",
+        return std::fprintf(m_file, "{\"type\":\"header\",\"schema_version\":3,"
+                            "\"input\":\"%s\",\"qpc_frequency_hz\":%lld,\"target_rate\":16000,\"content_hashes\":%d}\n",
                             loopback ? "wasapi_loopback" : "wasapi_input",
-                            static_cast<long long>(frequency.QuadPart)) > 0;
+                            static_cast<long long>(frequency.QuadPart), contentHashes) > 0;
     }
 
     ~CaptureTimingAudit() {
         if (m_file) std::fclose(m_file);
+        if (m_sha) BCryptCloseAlgorithmProvider(m_sha, 0);
     }
 
     bool enabled() const { return m_file != nullptr; }
+    bool contentHashes() const { return m_sha != nullptr; }
 
     void packet(uint64_t stream, uint64_t generation, bool admitted, size_t appFirst, size_t outputCount,
                 const WasapiCapture::PacketTiming& timing) {
@@ -54,6 +64,48 @@ public:
                      event, segment, static_cast<long long>(counter.QuadPart));
     }
 
+    void audioFlow(const char* event, uint64_t connection, uint32_t segment, size_t samples) {
+        LARGE_INTEGER time{};
+        if (!QueryPerformanceCounter(&time)) return;
+        std::lock_guard lock(m_mutex);
+        std::fprintf(m_file, "{\"type\":\"audio_flow\",\"event\":\"%s\",\"connection\":%llu,"
+                     "\"segment\":%u,\"samples\":%zu,\"qpc_ticks\":%lld}\n",
+                     event, number(connection), segment, samples, static_cast<long long>(time.QuadPart));
+    }
+
+    void stableText(uint32_t segment, std::string_view text) {
+        LARGE_INTEGER time{};
+        if (!QueryPerformanceCounter(&time)) return;
+        std::lock_guard lock(m_mutex);
+        const auto value = sha256({reinterpret_cast<const uint8_t*>(text.data()), text.size()});
+        std::fprintf(m_file, "{\"type\":\"stable_text\",\"segment\":%u,\"bytes\":%zu,"
+                     "\"text_sha256\":\"%s\",\"qpc_ticks\":%lld}\n",
+                     segment, text.size(), value.data(), static_cast<long long>(time.QuadPart));
+    }
+
+    void fragment(const char* event, uint64_t id, uint32_t segment, uint64_t paired,
+                  std::span<const uint8_t> planned = {}) {
+        LARGE_INTEGER time{};
+        if (!QueryPerformanceCounter(&time)) return;
+        std::lock_guard lock(m_mutex);
+        const auto hash = planned.empty() ? std::array<char, 65>{} : sha256(planned);
+        std::fprintf(m_file, "{\"type\":\"fragment\",\"event\":\"%s\",\"id\":%llu,\"segment\":%u,"
+                     "\"paired_id\":%llu,\"packet_sha256\":\"%s\",\"qpc_ticks\":%lld}\n",
+                     event, number(id), segment, number(paired), hash.data(), static_cast<long long>(time.QuadPart));
+    }
+
+    void datagram(uint64_t id, uint32_t segment, uint64_t paired, std::span<const uint8_t> packet, bool sent) {
+        LARGE_INTEGER time{};
+        if (!QueryPerformanceCounter(&time)) return;
+        std::lock_guard lock(m_mutex);
+        const auto hash = sha256(packet);
+        std::fprintf(m_file, "{\"type\":\"datagram\",\"send_id\":%llu,\"id\":%llu,\"segment\":%u,"
+                     "\"paired_id\":%llu,\"sent\":%d,\"bytes\":%zu,\"packet_sha256\":\"%s\","
+                     "\"qpc_ticks\":%lld}\n",
+                     number(++m_datagrams), number(id), segment, number(paired), sent, packet.size(),
+                     hash.data(), static_cast<long long>(time.QuadPart));
+    }
+
     void vadWindow(uint64_t generation, size_t speechStart, size_t speechEnd,
                    size_t paddedStart, size_t paddedEnd) {
         std::lock_guard lock(m_mutex);
@@ -64,7 +116,7 @@ public:
 
     bool finish(bool captureOk) {
         std::lock_guard lock(m_mutex);
-        if (std::ferror(m_file)) return false;
+        if (m_hashFailed || std::ferror(m_file)) return false;
         const bool wrote = std::fprintf(m_file, "{\"type\":\"end\",\"capture_ok\":%d}\n", captureOk) > 0;
         const bool flushed = std::fflush(m_file) == 0;
         return wrote && flushed;
@@ -73,7 +125,28 @@ public:
 private:
     static unsigned long long number(uint64_t value) { return static_cast<unsigned long long>(value); }
 
+    std::array<char, 65> sha256(std::span<const uint8_t> bytes) {
+        std::array<char, 65> result{};
+        if (!m_sha) return result;
+        std::array<uint8_t, 32> raw{};
+        if (bytes.size() > (std::numeric_limits<ULONG>::max)() ||
+            BCryptHash(m_sha, nullptr, 0, const_cast<uint8_t*>(bytes.data()), static_cast<ULONG>(bytes.size()),
+                       raw.data(), static_cast<ULONG>(raw.size())) != 0) {
+            m_hashFailed = true;
+            return result;
+        }
+        constexpr char hex[] = "0123456789abcdef";
+        for (size_t i = 0; i < raw.size(); ++i) {
+            result[2 * i] = hex[raw[i] >> 4];
+            result[2 * i + 1] = hex[raw[i] & 15];
+        }
+        return result;
+    }
+
     std::FILE* m_file = nullptr;
+    BCRYPT_ALG_HANDLE m_sha = nullptr;
+    uint64_t m_datagrams = 0;
+    bool m_hashFailed = false;
     std::mutex m_mutex;
 };
 

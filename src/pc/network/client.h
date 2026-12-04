@@ -28,6 +28,7 @@ class NetworkClient {
 public:
     using TextCallback = std::function<void(const TextResult&)>;
     using ErrorCallback = std::function<void(const std::string&)>;
+    using AudioFlowObserver = std::function<void(const char*, uint64_t, uint32_t, size_t)>;
     
     NetworkClient();
     ~NetworkClient();
@@ -46,6 +47,7 @@ public:
     const char* checkAudioProblem();
     void setTextCallback(TextCallback callback);
     void setErrorCallback(ErrorCallback callback);
+    void setAudioFlowObserver(AudioFlowObserver observer);
     
 private:
     void receiveThread();
@@ -53,6 +55,9 @@ private:
     bool sendNextAudioLocked();
     void finishQueuedAudio(uint32_t segmentId, const char* outcome, const char* failure = nullptr);
     void discardExpiredAudioLocked(std::chrono::steady_clock::time_point now);
+    void traceAudioFlow(const char* event, uint32_t id, size_t samples,
+                        std::chrono::steady_clock::time_point now, std::chrono::steady_clock::time_point queued);
+    void auditAudioFlow(const char* event, uint32_t id, size_t samples);
 
     struct PendingAudio {
         uint32_t id;
@@ -65,6 +70,8 @@ private:
     std::mutex m_callbackMutex;
     std::mutex m_sendMutex;
     std::mutex m_audioMutex;
+    AudioFlowObserver m_audioFlowObserver;
+    uint64_t m_connectionEpoch = 0;
     std::condition_variable m_audioCv;
     bool m_awaitingCapacity = false;
     bool m_awaitingProfile = false;

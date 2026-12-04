@@ -34,13 +34,19 @@ FailureNotice audioFailureNotice(wire::AudioFailure reason) {
     return {"device_decode_failed", "Phone recognition failed"};
 }
 
-void traceAudioFlow(const char* event, uint32_t id, size_t samples,
-                    SteadyClock::time_point time, SteadyClock::time_point queued) {
+}
+
+void NetworkClient::auditAudioFlow(const char* event, uint32_t id, size_t samples) {
+    if (m_audioFlowObserver) m_audioFlowObserver(event, m_connectionEpoch, id, samples);
+}
+
+void NetworkClient::traceAudioFlow(const char* event, uint32_t id, size_t samples,
+                                  SteadyClock::time_point time, SteadyClock::time_point queued) {
+    auditAudioFlow(event, id, samples);
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(time.time_since_epoch()).count();
     const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(time - queued).count();
     pcLogf(PcLogLevel::Info, "AudioFlow", "event=%s segment=%u mono_ms=%lld samples=%zu age_ms=%lld",
            event, id, static_cast<long long>(ms), samples, static_cast<long long>(age));
-}
 }
 
 struct NetworkClient::Impl {
@@ -98,7 +104,9 @@ bool NetworkClient::connect(const std::string& host, int port, bool negotiateCap
     
     {
         std::lock_guard lock(m_audioMutex);
+        ++m_connectionEpoch;
         m_awaitingCapacity = negotiateCapacity;
+        auditAudioFlow("connection_opened", 0, 0);
     }
     m_connected = true;
     m_running = true;
@@ -170,6 +178,12 @@ void NetworkClient::disconnect() {
     }
     {
         std::lock_guard lock(m_audioMutex);
+        if (m_audioFlowObserver) {
+            for (const auto& pending : m_pendingAudio)
+                auditAudioFlow("disconnected_pending", pending.id, pending.samples.size());
+            if (m_inFlightAudio) auditAudioFlow("disconnected_inflight", *m_inFlightAudio, 0);
+            auditAudioFlow("connection_closed", 0, 0);
+        }
         m_awaitingCapacity = false;
         m_awaitingProfile = false;
         m_awaitingPreferredCapacity = false;
@@ -233,7 +247,10 @@ bool NetworkClient::sendFinalAudio(std::vector<std::vector<float>> chunks, uint3
     if (!m_audioCapacity) {
         if (chunks.size() != 1) return false;
         auto packet = wire::encodeAudio(chunks.front(), 16000, 1, FLAG_FINAL | FLAG_HAS_SEGMENT_ID, firstId);
-        return packet && sendBytes(packet->data(), packet->size());
+        auditAudioFlow("legacy_send_begin", firstId, chunks.front().size());
+        const bool sent = packet && sendBytes(packet->data(), packet->size());
+        auditAudioFlow(sent ? "legacy_sent" : "write_failed", firstId, chunks.front().size());
+        return sent;
     }
     constexpr size_t maxQueuedSamples = 16000 * 60;
     const auto now = std::chrono::steady_clock::now();
@@ -270,6 +287,7 @@ bool NetworkClient::sendNextAudioLocked() {
             if (SteadyClock::now() >= next.expires) continue;
             if (!packet || !sendBytes(packet->data(), packet->size())) return false;
             m_stagedAudio = next.id;
+            auditAudioFlow("staged", next.id, next.samples.size());
             pcLogf(PcLogLevel::Info, "Timeline", "event=audio_staged segment=%u", next.id);
             return true;
         }
@@ -280,7 +298,11 @@ bool NetworkClient::sendNextAudioLocked() {
         if (time >= next.expires) continue;
         pcLogf(PcLogLevel::Info, "Timeline", "event=audio_send_begin segment=%u mono_ms=%lld", next.id,
                static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(time.time_since_epoch()).count()));
-        if (!packet || !sendBytes(packet->data(), packet->size())) return false;
+        auditAudioFlow("send_begin", next.id, next.samples.size());
+        if (!packet || !sendBytes(packet->data(), packet->size())) {
+            auditAudioFlow("write_failed", next.id, next.samples.size());
+            return false;
+        }
         if (wasStaged) m_stagedAudio.reset();
         traceAudioFlow("sent", next.id, next.samples.size(), time, next.expires - kAudioQueueLifetime);
         m_inFlightAudio = next.id;
@@ -363,6 +385,11 @@ void NetworkClient::setTextCallback(TextCallback callback) {
 void NetworkClient::setErrorCallback(ErrorCallback callback) {
     std::lock_guard lock(m_callbackMutex);
     m_errorCallback = std::move(callback);
+}
+
+void NetworkClient::setAudioFlowObserver(AudioFlowObserver observer) {
+    std::lock_guard lock(m_audioMutex);
+    m_audioFlowObserver = std::move(observer);
 }
 
 void NetworkClient::receiveThread() {
@@ -457,6 +484,7 @@ void NetworkClient::receiveThread() {
             if (m_audioCapacity && (!message->hasSegmentId() || m_inFlightAudio != message->segment_id)) {
                 continue;
             }
+            if (message->hasSegmentId()) auditAudioFlow("reply_available", message->segment_id, 0);
         }
         TextResult result{std::move(message->text), emotionToString(message->emotion),
                           message->event == AudioEvent::Speech ? "Speech" : "Other",

@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstdio>
 #include <string>
+#include <tuple>
 #include <vector>
 
 struct FakeClock {
@@ -228,6 +229,40 @@ int main() {
              0, prefix + firstBody + secondBody);
     runBurst({"older ", "first"}, {"previous", "older tail", "older first", "older second", "older "},
              1, "older first");
+
+    {
+        using Identity = stt::ChatBoxQueue::FragmentIdentity;
+        FakeClock clock;
+        stt::ChatBoxQueue audited([](const std::string&) { return true; }, [&] { return clock(); });
+        std::vector<std::tuple<std::string, uint64_t, uint64_t>> events;
+        std::vector<Identity> attempts;
+        audited.setDeliveryAudit(
+            [&](const char* event, Identity fragment, const std::string&) {
+                assert(fragment.segment == 71);
+                events.emplace_back(event, fragment.id, fragment.paired_id);
+            },
+            [&](const std::string& payload, Identity fragment) {
+                assert(payload == "first second");
+                attempts.push_back(fragment);
+                return attempts.size() > 1;
+            });
+        audited.enqueue({"first", "second"}, 71, "first second");
+        clock.nowMs = 4500;
+        assert(!audited.tick());
+        clock.nowMs = 4501;
+        assert(audited.tick());
+        assert(attempts.size() == 2 && attempts[0].id == 1 && attempts[0].paired_id == 2
+               && attempts[1].id == 1 && attempts[1].paired_id == 2);
+        const std::vector<std::tuple<std::string, uint64_t, uint64_t>> expected{
+            {"planned", 1, 0}, {"admitted", 1, 0}, {"planned", 2, 0}, {"admitted", 2, 0},
+            {"eligible", 1, 2}, {"retry_pending", 1, 2}, {"eligible", 1, 2}, {"completed", 1, 2},
+        };
+        assert(events == expected);
+
+        audited.enqueue({"to-clear"}, 71);
+        audited.clear();
+        assert(events.back() == std::make_tuple(std::string("cleared"), uint64_t{3}, uint64_t{0}));
+    }
 
     puts("chatbox_queue tests passed");
     return 0;
