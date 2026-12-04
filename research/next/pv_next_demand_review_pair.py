@@ -18,8 +18,11 @@ def read(path):
     return value, sha256(raw).hexdigest()
 
 
-def reviews(path, sources):
+def reviews(path, sources, packet_sha256=None):
     record, digest = read(path)
+    if packet_sha256 is not None:
+        require(record.get("source_receipt_sha256") == packet_sha256,
+                "Review belongs to a different source packet")
     observer = record["observer_id"]
     require(isinstance(observer, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", observer),
             "Each reviewer needs an opaque, nonempty ID")
@@ -38,32 +41,31 @@ def reviews(path, sources):
     return observer, entries, digest
 
 
-def validate_source(out, source):
+def validate_source(out, source, rate=16000):
     require(re.fullmatch(r"[a-f0-9]{20}", source["id"]) and source["wav"] == source["id"] + ".wav"
-            and source["sample_rate"] == 16000 and source["source_channel"] == 1,
+            and source["sample_rate"] == rate and source["source_channel"] == 1,
             "Unexpected source identity or archive channel")
     wav = (out / "listening" / source["wav"]).read_bytes()
     require(sha256(wav).hexdigest() == source["wav_sha256"], "Listening WAV changed")
     with wave.open(BytesIO(wav), "rb") as reader:
         frames = reader.getnframes()
-        require(reader.getparams()[:3] == (1, 2, 16000) and source["source_window"] == [0, frames],
+        require(reader.getparams()[:3] == (1, 2, rate) and source["source_window"] == [0, frames],
                 "Listening WAV geometry changed")
         pcm = reader.readframes(frames)
     require(len(pcm) == frames * 2 and sha256(pcm).hexdigest() == source["pcm_sha256"], "Listening PCM changed")
 
 
-def reconcile(out, first_path, second_path):
-    receipt, receipt_hash = read(out / "source-receipts.json")
-    items = receipt["recordings"]
+def packet_consensus(out, first_path, second_path, items, receipt_hash, count, rate, bind_packet=False):
     sources = {row["id"]: row for row in items}
-    require(len(sources) == len(items) == 15 and len({row["source_root"] for row in items}) == 15
-            and len({row["pcm_sha256"] for row in items}) == 15, "Expected 15 different source recordings")
-    left_id, left, left_hash = reviews(first_path, sources)
-    right_id, right, right_hash = reviews(second_path, sources)
+    require(len(sources) == len(items) == count and len({row["source_root"] for row in items}) == count
+            and len({row["pcm_sha256"] for row in items}) == count, f"Expected {count} different source recordings")
+    packet_sha256 = receipt_hash if bind_packet else None
+    left_id, left, left_hash = reviews(first_path, sources, packet_sha256)
+    right_id, right, right_hash = reviews(second_path, sources, packet_sha256)
     require(left_id != right_id and left_hash != right_hash, "Two distinct reviewers are required")
     agreed_samples, results = 0, []
     for uid, item in sorted(sources.items()):
-        validate_source(out, item)
+        validate_source(out, item, rate)
         a, first = left[uid]
         b, second = right[uid]
         agreed = intersect(first, second)
@@ -73,8 +75,13 @@ def reconcile(out, first_path, second_path):
                             or "uncertain" in (a, b)))
     return dict(scope="joint interval listening consensus; pending formal sealing and measured playback",
                 source_receipt_sha256=receipt_hash, reviewer_return_sha256=[left_hash, right_hash],
-                candidate_consensus_seconds=agreed_samples / 16000, observed_g04_exposure_seconds=0,
+                candidate_consensus_seconds=agreed_samples / rate, observed_g04_exposure_seconds=0,
                 recordings=results)
+
+
+def reconcile(out, first_path, second_path):
+    receipt, receipt_hash = read(out / "source-receipts.json")
+    return packet_consensus(out, first_path, second_path, receipt["recordings"], receipt_hash, 15, 16000)
 
 
 def main():
