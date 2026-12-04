@@ -4,6 +4,7 @@ from collections import Counter
 from pathlib import Path
 
 from pv_next_android_queue import reconcile as android_queue
+from pv_next_bounded_resources import METHOD as RAW_RESOURCES, observe as observe_raw_resources
 from pv_next_clock_probe import SERIAL
 from pv_next_confirmation_blind import statement_bytes, verify_custody
 from pv_next_decisions import (
@@ -62,7 +63,7 @@ def load_coverage(rows, opened, closed, settings):
     return dict(played_samples=played, voiced_samples=voiced, segment_samples=dict(segment_samples))
 
 
-def resource_coverage(rows, opened, closed, gap, caps, context):
+def resource_coverage(rows, opened, closed, gap, caps, context, *, raw_memory=False):
     require(type(gap) is int and gap > 0, "Missing frozen resource sampling cadence")
     peaks = {key: dict.fromkeys(values, 0) for key, values in caps.items()}
     previous = None
@@ -73,7 +74,8 @@ def resource_coverage(rows, opened, closed, gap, caps, context):
                 and tick <= closed, "Resource observations leave an unmeasured interval")
         require(all(row[key] == context[key] for key in ("pc_instance", "android_instance")),
                 "A process changed during the sustained run")
-        require(row["android_foreground_service"] is True, "Android foreground service was not continuously observed")
+        if not raw_memory:
+            require(row["android_foreground_service"] is True, "Missing Android foreground observation")
         actual = row["measurements"]
         require(actual.keys() == caps.keys(), "Resource observation misses a required category")
         for category, values in actual.items():
@@ -81,9 +83,10 @@ def resource_coverage(rows, opened, closed, gap, caps, context):
                     "Resource observation misses a fixed metric or contains an invalid value")
             for key, value in values.items():
                 peaks[category][key] = max(peaks[category][key], value)
-        for key in ("pc_peak_working_set_bytes", "android_peak_rss_bytes"):
-            require(0 < actual["memory"][key] == peaks["memory"][key], "Process memory high-water mark decreased")
-        require(actual["memory"]["android_pss_bytes"] > 0, "Missing active Android PSS")
+        if not raw_memory:
+            for key in ("pc_peak_working_set_bytes", "android_peak_rss_bytes"):
+                require(0 < actual["memory"][key] == peaks["memory"][key], "Process memory high-water mark decreased")
+            require(actual["memory"]["android_pss_bytes"] > 0, "Missing active Android PSS")
         if previous is None:
             require(not any(actual["queues"].values()), "Queue monitoring must begin with a clean session")
         previous, count = tick, count + 1
@@ -244,7 +247,8 @@ def observed_workload(root, record, settings, context, opened, closed, minimum):
     workload = load_coverage(rows, playback_start, playback_end, settings)
     workload.update(playback_start_ns=playback_start, playback_end_ns=playback_end,
                     maximum_observed_playback_drift_ppm=measured["maximum_observed_playback_drift_ppm"],
-                    pc_replay_peak_working_set_bytes=endpoints[1]["pc_peak_working_set_bytes"])
+                    pc_replay_peak_working_set_bytes=endpoints[1]["pc_peak_working_set_bytes"],
+                    pc_replay_memory_qpc_ns=brackets)
     return workload, dict(replay_binding_sha256=binding_sha, replay_timeline_sha256=timeline_sha,
                           replay_audit_sha256=audit["log"]["sha256"])
 
@@ -276,9 +280,21 @@ def decide_bounded(gate, policy, policy_sha, evidence, root, result, *,
     require(closed - opened >= minimum * NANOSECONDS, "Sustained observation window is shorter than required")
 
     workload, workload_trace = observed_workload(root, record, settings, context, opened, closed, minimum)
+    method = settings.get("resource_capture")
+    require(method in (None, RAW_RESOURCES) and ("resource_audit" in record) == (method == RAW_RESOURCES),
+            "Freeze and supply both raw resource captures before evaluating them")
+    raw_memory = method == RAW_RESOURCES
+    sample_caps = {name: limits for name, limits in caps.items() if name != "memory"} if raw_memory else caps
     peaks, final, count = resource_coverage(load_jsonl(receipt(root, record["samples"])), opened, closed,
-                                            settings["maximum_sample_gap_ns"], caps, context)
-    if "pc_replay_peak_working_set_bytes" in workload:
+                                            settings["maximum_sample_gap_ns"], sample_caps, context,
+                                            raw_memory=raw_memory)
+    resource_trace = {}
+    resource_summary = {}
+    if raw_memory:
+        peaks["memory"], summary, resource_trace = observe_raw_resources(
+            root, record["resource_audit"], settings, context, opened, closed, workload)
+        resource_summary["raw_resource_observations"] = summary
+    elif "pc_replay_peak_working_set_bytes" in workload:
         peaks["memory"]["pc_peak_working_set_bytes"] = max(peaks["memory"]["pc_peak_working_set_bytes"],
                                                            workload["pc_replay_peak_working_set_bytes"])
     g05 = next(rule for rule in policy["gates"] if rule["id"] == "G05")
@@ -302,7 +318,7 @@ def decide_bounded(gate, policy, policy_sha, evidence, root, result, *,
         violations.append("overload_backpressure_or_recovery")
 
     trace.update(resource_context_sha256=context_sha, overload_sha256=overload_sha, candidate_run_id=run["run_id"],
-                 samples_sha256=record["samples"]["sha256"], **workload_trace, **queue_trace)
+                 samples_sha256=record["samples"]["sha256"], **workload_trace, **queue_trace, **resource_trace)
     statement = dict(gate="G11", scope="ordinary sustained resource and queue accounting",
                      custodian_id=settings["custodian_id"], binding=trace)
     if include_custody_statement:
@@ -315,7 +331,8 @@ def decide_bounded(gate, policy, policy_sha, evidence, root, result, *,
     result.update(status=status,
                   missing=(violations or uncertain) if sealed else ["Independently sealed G11 observations and operator trust anchor"],
                   measurement=dict(custody_seal_verified=sealed, sample_count=count, workload=workload,
-                                   resource_peaks=peaks, queue_accounting=queues, violations=violations))
+                                   resource_peaks=peaks, queue_accounting=queues, violations=violations,
+                                   **resource_summary))
 
 
 def main():

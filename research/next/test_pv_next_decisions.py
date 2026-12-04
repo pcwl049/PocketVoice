@@ -609,6 +609,55 @@ class DecisionTests(unittest.TestCase):
             if status == "undetermined":
                 self.assertIn("android_audio_jobs.age crosses the frozen limit", report["missing"])
 
+        from io import StringIO
+        from test_pv_next_android_resources import AndroidResourceTests
+
+        # The same frozen-hour fixture can bind raw PC/Android memory and timed FGS snapshots.
+        file.write_text("\n".join(raw[:2] + [event(2, 1, "dequeued", 0, tick=start + NANOSECONDS), raw[-1]]) + "\n",
+                        encoding="utf-8")
+        audit["android_log"] = self.receipt(file)
+        policy["required_explicit_caps"]["memory"].update(android_peak_rss_bytes=300_000, android_pss_bytes=150_000)
+        self.prereg["g11"]["resource_capture"] = "raw-process-brackets-v1"
+        self.put("gates.json", self.policy)
+        self.prereg["gates_sha256"] = self.receipt(self.gates)["sha256"]
+        self.evidence["preregistration"] = self.receipt(self.put("prereg.json", self.prereg))
+        template = AndroidResourceTests().capture(StringIO())
+        template[0]["installed_apk_sha256"] = assets["android_sha256"]
+        template[0].update(pid=17, boot_id="39f8dc1f-05a5-4422-8e3d-c7bd4512a669")
+        context.update(android_pid=17, android_boot_id=template[0]["boot_id"], android_uid=template[0]["uid"],
+                       android_process_start_ticks=template[0]["process_start_ticks"],
+                       pc_pid=91, pc_creation_filetime=123)
+        clock["boot_id"] = context["android_boot_id"]
+        audit.update(android_pid=17, android_boot_id=context["android_boot_id"],
+                     clock=self.receipt(self.put("clock.json", clock)))
+        # Use the same PID in the raw queue capture as the Android resource records.
+        file.write_text(file.read_text(encoding="utf-8").replace(" 42 59 I ", " 17 59 I "), encoding="utf-8")
+        audit["android_log"] = self.receipt(file)
+        record["context"] = self.receipt(self.put("resources.json", context))
+        for row in samples:
+            row["measurements"] = {name: values for name, values in row["measurements"].items() if name != "memory"}
+            row.pop("android_foreground_service")
+        ticks = [1000, *range(30 * NANOSECONDS, 3601 * NANOSECONDS, 30 * NANOSECONDS), 3601 * NANOSECONDS + 1000]
+        android_rows = [template[0], template[1]]
+        for seq, tick in enumerate(ticks, start=1):
+            android_rows.extend([dict(template[2], sample_sequence=seq, pc_before_ns=tick, pc_after_ns=tick + 1),
+                                 dict(template[3], sample_sequence=seq, pc_before_ns=tick + 2, pc_after_ns=tick + 3)])
+        android_rows.extend([dict(template[-2], pc_before_ns=ticks[-1] + 4, pc_after_ns=ticks[-1] + 5),
+                             dict(template[-1], samples=len(ticks), observed_ns=ticks[-1] + 6)])
+        pc_rows = [dict(type="header", clock="windows_qpc_ns", file_sha256_at_attach=assets["pc_sha256"],
+                        pid=91, creation_filetime=123),
+                   *[dict(type="sample", pc_before_ns=tick, pc_after_ns=tick + 1, pc_working_set_bytes=40,
+                          pc_peak_working_set_bytes=80) for tick in ticks[:-1]],
+                   dict(type="process_exit", samples=len(ticks) - 1, observed_ns=3602 * NANOSECONDS + 1)]
+        record["resource_audit"] = dict(**run, **identity,
+                                        pc_log=self.receipt(self.jsonl("pc-memory.jsonl", pc_rows)),
+                                        android_log=self.receipt(self.jsonl("android-memory.jsonl", android_rows)))
+        seal("bounded-raw-resources")
+        report = gate(trust)
+        self.assertEqual(report["status"], "pass")
+        self.assertEqual(report["measurement"]["resource_peaks"]["memory"]["pc_peak_working_set_bytes"], 80)
+        self.assertEqual(report["measurement"]["raw_resource_observations"]["android_memory_observations"], len(ticks))
+
     def test_canonical_speaker_floor_and_overlapping_windows(self):
         rows = {str(i): row(str(i), true_speaker_id=f"speaker-{i % 29}") for i in range(1000)}
         with self.assertRaisesRegex(ValueError, "at least 30 canonical speakers"):
