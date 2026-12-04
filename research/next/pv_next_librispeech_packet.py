@@ -13,7 +13,7 @@ from pv_next_eval import load_jsonl, require
 ARCHIVE_BYTES = 346663984
 ARCHIVE_SHA256 = "39fde525e59672dc6d1551919b1478f724438a95aa55f874b576be21967e6c23"
 LICENSE_SHA256 = "908b0b565ae9bf61b7b41447cb0b83564f320375723bcc884ec30e5537a0d5dc"
-FLAC = re.compile(r"LibriSpeech/test-clean/([0-9]+)/([0-9]+)/([0-9]+-[0-9]+-[0-9]+)\.flac\Z")
+FLAC_NAME = re.compile(r"([0-9]+)/([0-9]+)/([0-9]+-[0-9]+-[0-9]+)\.flac\Z")
 UTTERANCE = re.compile(r"([0-9]+)-([0-9]+)-[0-9]+\Z")
 SEED = 20261203
 
@@ -27,6 +27,7 @@ def inventory(path):
     require(path.stat().st_size == ARCHIVE_BYTES and digest(path) == ARCHIVE_SHA256,
             "Archive does not match official SLR12 test-clean bytes")
     files, license_text = {}, None
+    prefix = "LibriSpeech/test-clean/"
     with tarfile.open(path, mode="r|gz") as archive:
         for member in archive:
             if member.name == "LibriSpeech/LICENSE.TXT":
@@ -35,7 +36,7 @@ def inventory(path):
                 with archive.extractfile(member) as stream:
                     license_text = stream.read()
                 continue
-            match = FLAC.fullmatch(member.name)
+            match = FLAC_NAME.fullmatch(member.name.removeprefix(prefix)) if member.name.startswith(prefix) else None
             if match is None:
                 continue
             reader, chapter, uid = match.groups()
@@ -50,18 +51,17 @@ def inventory(path):
     return files, readers, license_text
 
 
-def used_readers(manifests, timelines):
+def used_utterances(manifests, timelines):
     known = set()
-    for path in manifests:
-        for row in load_jsonl(path):
+    for rows in manifests:
+        for row in rows:
             if row["dataset_name"] != "librispeech":
                 continue
             uid = row["utterance_id"].rsplit(":", 1)[-1]
             match = UTTERANCE.fullmatch(uid)
             require(match is not None, "Cannot resolve a historical LibriSpeech utterance to its reader")
-            known.add("librispeech:reader:" + match[1])
-    for path in timelines:
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
+            known.add(uid)
+    for data in timelines:
         for row in data["blocks"]:
             sources = [row["source"]] if "source" in row else [clip["source_member"] for clip in row["clips"]]
             for lineage in sources:
@@ -70,7 +70,7 @@ def used_readers(manifests, timelines):
                 uid = Path(lineage).stem
                 match = UTTERANCE.fullmatch(uid)
                 require(match is not None, "Cannot resolve historical replay lineage to its reader")
-                known.add("librispeech:reader:" + match[1])
+                known.add(uid)
     require(known, "No historical reader inventory was examined")
     return known
 
@@ -91,7 +91,9 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     files, readers, license_text = inventory(args.archive)
-    historical = used_readers(args.used_manifest, args.used_timeline)
+    known = used_utterances((load_jsonl(path) for path in args.used_manifest),
+                            (json.loads(path.read_text(encoding="utf-8-sig")) for path in args.used_timeline))
+    historical = {"librispeech:reader:" + uid.split("-", 1)[0] for uid in known}
     require(not historical.intersection(readers), "Reader overlap with supplied comparison history")
     chosen = select(files)
     require(len(chosen) == 200, "Unexpected staged holdout size")
