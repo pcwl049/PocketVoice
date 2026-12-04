@@ -1054,7 +1054,15 @@ static void sendBufferedAudio(bool force) {
     if (const auto* problem = g_networkClient.checkAudioProblem()) {
         g_runtime.setLastError(problem);
     }
-    if ((force ? g_buffer.hasData() : g_buffer.shouldSend()) && g_networkClient.isConnected()) {
+    if (!g_networkClient.isConnected()) {
+        if (g_buffer.hasData()) {
+            stt::pcLogf(stt::PcLogLevel::Warning, "Audio", "Discarding %d buffered segment(s): phone disconnected",
+                        g_buffer.getSegmentCount());
+            g_buffer.clear();
+        }
+        return;
+    }
+    if (force ? g_buffer.hasData() : g_buffer.shouldSend()) {
         const auto capacity = g_networkClient.audioCapacity();
         const auto preferred = g_networkClient.preferredAudioCapacity();
         const auto limit = preferred.value_or(capacity.value_or(0));
