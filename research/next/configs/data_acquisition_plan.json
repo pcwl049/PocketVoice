@@ -52,6 +52,23 @@
       ]
     },
     {
+      "id": "ascend_train_reserve",
+      "entry": "https://huggingface.co/datasets/CAiRE/ASCEND/tree/737e9800ae31be9932ba8464c80366559bd28424",
+      "revision": "737e9800ae31be9932ba8464c80366559bd28424",
+      "material": "First published train shard, with 300 provisional mixed-language members after speaker-code quarantine and audio identity checks against validation and historical test.",
+      "license": "CC BY-SA 4.0 release. Verify the applicable confirmation purpose and retain attribution before use.",
+      "purposes": {
+        "sealed_confirmation_eval": "Provisional mixed-speech reserve, pending confirmed people, sessions, source windows, prior exposure checks and independent scoring custody",
+        "training_distillation": "excluded for the reserve cohort",
+        "product_distribution": "excluded",
+        "audio_or_reference_redistribution": "excluded"
+      },
+      "metadata_gaps": [
+        "The source label does not replace independent confirmation of natural mixed speech.",
+        "File codes do not establish that speakers or recording sessions are independent."
+      ]
+    },
+    {
       "id": "aishell_1",
       "entry": "https://www.openslr.org/33",
       "revision": null,
@@ -167,6 +184,7 @@
       "sources": [
         "common_voice_mandarin",
         "librispeech",
+        "ascend_train_reserve",
         "cs_dialogue",
         "approved_capture"
       ],
