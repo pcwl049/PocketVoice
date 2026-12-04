@@ -154,6 +154,7 @@
       },
       "metadata_gaps": [
         "The split lists establish filename disjointness only. They do not contain speaker identities, verified session dates, sound or references.",
+        "The paper reports 663 speakers overall and split counts of 556, 38 and 86. The 17 excess split memberships rule out treating all three splits as mutually speaker-disjoint on the published counts; the affected split pairs are unknown.",
         "Keep all turns and crops from one conversation and all known takes of each participant in the same source component.",
         "Phone dialogue provides natural speech but has a different acoustic profile from a VRChat headset."
       ]
