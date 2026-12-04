@@ -377,6 +377,19 @@ def decide(gates_path, evidence_path=None, trusted_signers=None, *, include_cust
                                      include_custody_statement=include_custody_statement)
                 except (KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
                     result["missing"].append(f"G06 evidence incomplete or invalid: {exc}")
+        elif gate_id == "G12":
+            if policy["status"] != "frozen":
+                result["missing"].append("frozen gate policy")
+            if evidence is None or evidence["scope"] != "D-core" or "recovery" not in evidence:
+                result["missing"].append("sealed physical fallback, previous-version and generic-mode recovery observations")
+            if not result["missing"]:
+                from pv_next_recovery import decide_recovery
+                try:
+                    decide_recovery(gate, policy_sha, evidence, evidence_path.resolve().parent, result,
+                                    trusted_signers=trusted_signers,
+                                    include_custody_statement=include_custody_statement)
+                except (KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
+                    result["missing"].append(f"G12 evidence incomplete or invalid: {exc}")
         else:
             # A report can omit an explicitly disabled optional feature for this
             # exact candidate/scope, but no unsupported gate can earn a pass.

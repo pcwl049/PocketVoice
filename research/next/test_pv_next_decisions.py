@@ -179,6 +179,79 @@ class DecisionTests(unittest.TestCase):
         decisions.decide_zero_calibration(self.policy, indexed, result)
         self.assertEqual(result["status"], "fail")
 
+    @patch.object(decisions, "validate_core_cohort", return_value={})
+    def test_recovery_rejects_emulator_missing_case_and_lost_state(self, _cohort):
+        from pv_next_confirmation_blind import statement_bytes
+
+        start = {f"{key}_sha256": sha(key) for key in ("pc", "android", "android_signer", "model_manifest")}
+        start.update(configuration_sha256=self.evidence["candidate"]["configuration_sha256"],
+                     effective_backend="htp")
+        automatic = ("timeout", "crash", "fails qualification")
+        cpu = dict(start, effective_backend="cpu", configuration_sha256=sha("cpu"))
+        targets = {case: cpu for case in automatic}
+        targets.update({"generic mode": cpu, "previous version": dict(start, android_sha256=sha("previous APK"))})
+        state = self.receipt(self.put("retained.json", dict(
+            private_app_marker_sha256=sha("private"), local_model_marker_sha256=sha("model"))))
+        self.prereg["g12"] = dict(candidate=start, targets=targets, device_id="fixture-device",
+                                  custodian_id="fixture-steward", retained_state=state)
+        self.evidence["preregistration"] = self.receipt(self.put("prereg.json", self.prereg))
+        rows = [dict(case=case, run_id=self.evidence["candidate"]["run_id"], device_kind="physical_arm64",
+                     device_id="fixture-device", entrypoint="ordinary_pc_android", observed_at="2026-01-02T00:00:00Z",
+                     operator_id="operator", observer_id="observer", before=start, after=target,
+                     automatic=case in automatic, generic_mode=case == "generic mode",
+                     retained_before_sha256=state["sha256"], retained_after_sha256=state["sha256"],
+                     observation_capture=self.receipt(self.put(f"{case}.capture", {"case": case})),
+                     recovery_probe=dict(observation_id=case, audio_sha256=sha("source"),
+                                         rendered_text_sha256=sha("result"), outcome="published",
+                                         input="physical_microphone", surface="VRChat"))
+                for case, target in targets.items()]
+        recovery = self.evidence["recovery"] = {}
+
+        def gate(signers=None):
+            recovery["observations"] = self.receipt(self.jsonl("recovery.jsonl", rows))
+            report = decisions.decide(self.gates, self.put("evidence.json", self.evidence),
+                                      trusted_signers=signers, include_custody_statement=True)
+            self.assertIsNone(report["release_claim"])
+            return next(result for result in report["gates"] if result["id"] == "G12")
+
+        self.assertEqual(gate()["status"], "undetermined")
+        rows[0]["device_kind"] = "x86_64_emulator"
+        self.assertIn("physical ARM64", gate()["missing"][0])
+        rows[0]["device_kind"] = "physical_arm64"
+        absent = rows.pop()
+        self.assertIn("every frozen recovery case", gate()["missing"][0])
+        rows.append(absent)
+        captured = rows[1]["observation_capture"]
+        rows[1]["observation_capture"] = rows[0]["observation_capture"]
+        self.assertIn("separate original observation captures", gate()["missing"][0])
+        rows[1]["observation_capture"] = captured
+        key, trust = self.root / "recovery-key", self.root / "recovery-trust"
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+        trust.write_text("fixture-steward " + key.with_suffix(".pub").read_text(encoding="utf-8"),
+                         encoding="utf-8")
+
+        def seal(name):
+            path = self.root / name
+            path.write_bytes(statement_bytes(gate()["custody_statement"]))
+            subprocess.run(["ssh-keygen", "-Y", "sign", "-n", "pocketvoice-g12", "-f", str(key), str(path)],
+                           check=True, capture_output=True)
+            recovery["custody_seal"] = dict(statement=self.receipt(path),
+                                             signature=self.receipt(Path(str(path) + ".sig")))
+
+        seal("valid-recovery")
+        self.assertEqual(gate(trust)["status"], "pass")
+        absent["retained_after_sha256"] = sha("lost state")
+        self.assertEqual(gate(trust)["status"], "undetermined")
+        rows[0]["automatic"] = False
+        rows[1]["recovery_probe"].update(outcome="not_published", rendered_text_sha256=None)
+        seal("failed-recovery")
+        failed = gate(trust)
+        self.assertEqual(failed["status"], "fail")
+        outcomes = failed["measurement"]["recovery_cases"]
+        self.assertEqual(outcomes["timeout"]["failures"], ["wrong recovery control"])
+        self.assertEqual(outcomes["crash"]["failures"], ["no visible publication after recovery"])
+        self.assertEqual(outcomes["previous version"]["failures"], ["retained state changed"])
+
     def test_canonical_speaker_floor_and_overlapping_windows(self):
         rows = {str(i): row(str(i), true_speaker_id=f"speaker-{i % 29}") for i in range(1000)}
         with self.assertRaisesRegex(ValueError, "at least 30 canonical speakers"):
