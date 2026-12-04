@@ -74,6 +74,19 @@ static void logSegmentTiming(const stt::AudioData& audio, TimingClock::time_poin
          audio.segment_id, static_cast<int>(audio.is_final), stage, micros(timestamp), path, configuredBackend);
 }
 
+static const char* audioQueueEventName(stt::AudioJobQueue::Event event) noexcept {
+    using Event = stt::AudioJobQueue::Event;
+    switch (event) {
+    case Event::Enqueued: return "enqueued";
+    case Event::Dequeued: return "dequeued";
+    case Event::Inactive: return "inactive";
+    case Event::Cleared: return "cleared";
+    case Event::Cancelled: return "cancelled";
+    case Event::Rejected: return "rejected";
+    }
+    return "unknown";
+}
+
 static void recognizeOneAudio(stt::SttEngine& engine, stt::NetworkServer& server, const stt::AudioData& audio,
                               TimingClock::time_point engineRun, const char* configuredBackend) {
     auto timing = [&](const char* stage, const char* path = "none") {
@@ -322,8 +335,17 @@ static void runEngine() {
     if (!server.setProfileOffer({configuredBackend, budget.modelWidth, budget.contextTokens, budget.maxNewTokens})) {
         LOGE("Recognizer profile unavailable");
     }
-    stt::AudioJobQueue audioQueue(1);
     const auto engineRun = TimingClock::now();
+    const auto queueRunUs = std::chrono::duration_cast<std::chrono::microseconds>(engineRun.time_since_epoch()).count();
+    constexpr size_t queueCapacity = 1;
+    stt::AudioJobQueue audioQueue(queueCapacity, [queueRunUs](const stt::AudioJobQueue::Observation& event) noexcept {
+        LOGI("PV_QUEUE run_us=%lld seq=%llu job=%llu connection=%llu segment=%u final=%d event=%s pending=%zu mono_ns=%lld",
+             static_cast<long long>(queueRunUs), static_cast<unsigned long long>(event.sequence),
+             static_cast<unsigned long long>(event.job), static_cast<unsigned long long>(event.connection),
+             event.segment, static_cast<int>(event.final), audioQueueEventName(event.event), event.pending,
+             static_cast<long long>(event.monotonicNs));
+    });
+    LOGI("PV_QUEUE_BEGIN run_us=%lld capacity=%zu", static_cast<long long>(queueRunUs), queueCapacity);
     server.setAudioCallback([&audioQueue, &server, engineRun](stt::AudioData audio) {
         logSegmentTiming(audio, engineRun, "network_callback", TimingClock::now());
         if (!g_running) {
@@ -383,6 +405,8 @@ static void runEngine() {
     if (recognizerWorker.joinable()) {
         recognizerWorker.join();
     }
+    LOGI("PV_QUEUE_END run_us=%lld events=%llu pending=%zu", static_cast<long long>(queueRunUs),
+         static_cast<unsigned long long>(audioQueue.observationCount()), audioQueue.size());
     g_runtimeState.clearSession();
     g_serverReady = false;
     LOGI("Engine thread stopped");
