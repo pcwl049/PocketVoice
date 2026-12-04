@@ -14,6 +14,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.Log;
 
 import java.io.File;
@@ -55,6 +56,7 @@ public class SttForegroundService extends Service {
     private boolean nativeStarted;
     private boolean destroyed;
     private int latestStartId;
+    private long startupRunNs;
     private PowerManager.WakeLock wakeLock;
 
     public static void start(Context context) {
@@ -163,8 +165,12 @@ public class SttForegroundService extends Service {
         if (nativeStarted || preparingOwner != null) return START_STICKY;
         userStopRequested = false;
         status = "starting";
+        startupRunNs = SystemClock.elapsedRealtimeNanos();
+        traceStartup(startupRunNs, "foreground_requested");
         startInForeground();
+        traceStartup(startupRunNs, "foreground_promoted");
         if (!MainActivity.hasNativeEngine()) {
+            finishStartup(startupRunNs, "native_unavailable");
             Log.e(TAG, "Cannot start service without the native recognizer");
             completeStop("error: 本机识别引擎不可用");
             return START_NOT_STICKY;
@@ -177,13 +183,19 @@ public class SttForegroundService extends Service {
     private void prepareRecognition(Intent intent, boolean ordinary) {
         preparingOwner = this;
         status = "starting";
+        long runNs = startupRunNs;
+        traceStartup(runNs, "prepare_queued");
         new Thread(() -> {
             try {
-                String preparedModel = prepareModel(intent, ordinary);
-                handler.post(() -> startPreparedRecognition(preparedModel));
+                traceStartup(runNs, "prepare_entered");
+                String preparedModel = prepareModel(intent, ordinary, runNs);
+                traceStartup(runNs, "prepare_complete");
+                handler.post(() -> startPreparedRecognition(preparedModel, runNs));
             } catch (IOException | RuntimeException error) {
+                traceStartup(runNs, "prepare_exception");
                 Log.e(TAG, "Cannot prepare recognition models", error);
                 handler.post(() -> {
+                    finishStartup(runNs, "prepare_failed");
                     preparingOwner = null;
                     completeStop(status.equals("stopping") ? "stopped" : "error: " + error.getMessage());
                 });
@@ -191,23 +203,32 @@ public class SttForegroundService extends Service {
         }, "PocketVoicePrepare").start();
     }
 
-    private String prepareModel(Intent intent, boolean ordinary) throws IOException {
+    private String prepareModel(Intent intent, boolean ordinary, long runNs) throws IOException {
+        traceStartup(runNs, "model_access_requested");
         if (!ModelPackImport.beginReading(new File(getExternalFilesDir(null), "models"))) {
             throw new IOException("模型导入尚未完成");
         }
         try {
+            traceStartup(runNs, "model_access_acquired");
             String selectedModel = ordinary || intent == null ? null : intent.getStringExtra(EXTRA_MODEL_DIR);
             String runtimeDir = ordinary || intent == null ? null : intent.getStringExtra(EXTRA_RUNTIME_DIR);
             if (selectedModel == null || selectedModel.isEmpty()) {
                 selectedModel = resolveModelDir(this, getBackendPolicy());
             }
+            traceStartup(runNs, "model_resolved");
+            traceStartup(runNs, "model_files_preparing");
             String modelDir = prepareModelFiles(selectedModel);
+            traceStartup(runNs, "model_files_ready");
             if (runtimeDir == null || runtimeDir.isEmpty()) {
+                traceStartup(runNs, "runtime_preparing");
                 runtimeDir = prepareQnnRuntimeDir(selectedModel, ordinary);
             }
+            traceStartup(runNs, "runtime_ready");
+            traceStartup(runNs, "native_init_requested");
             if (!MainActivity.nativeInit(modelDir, runtimeDir)) {
                 throw new IOException("无法初始化识别引擎");
             }
+            traceStartup(runNs, "native_init_complete");
             if (!MainActivity.openLocalHistory(this)) {
                 Log.w(TAG, "Local history initialization unavailable");
             }
@@ -237,20 +258,25 @@ public class SttForegroundService extends Service {
         return modelDir;
     }
 
-    private void startPreparedRecognition(String modelDir) {
+    private void startPreparedRecognition(String modelDir, long runNs) {
+        traceStartup(runNs, "prepared_callback");
         preparingOwner = null;
         if (destroyed || status.equals("stopping") || restartRequested) {
+            finishStartup(runNs, "prepared_cancelled");
             ModelPackImport.releaseEngine();
             completeStop("stopped");
             return;
         }
         try {
             acquireWakeLock(modelDir);
+            traceStartup(runNs, "native_start_requested");
             MainActivity.nativeStart();
+            traceStartup(runNs, "native_start_returned");
             nativeStarted = true;
             activeModelDir = modelDir;
             handler.post(checkNativeStatus);
         } catch (RuntimeException error) {
+            finishStartup(runNs, "native_start_failed");
             ModelPackImport.releaseEngine();
             Log.e(TAG, "Cannot start native recognition", error);
             completeStop("error: 无法启动识别引擎");
@@ -263,17 +289,30 @@ public class SttForegroundService extends Service {
             if (!nativeStarted || status.equals("stopping")) return;
             String nativeStatus = MainActivity.nativeGetStatus();
             if (nativeStatus.startsWith("error:") || nativeStatus.equals("stopped")) {
+                finishStartup(startupRunNs, "not_ready");
                 stopRecognition(nativeStatus.equals("stopped") ? "error: 识别引擎已退出" : nativeStatus);
                 return;
             }
             if (nativeStatus.equals("running") && !status.equals("running")) {
                 status = "running";
+                finishStartup(startupRunNs, "ready");
                 getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, buildNotification());
                 Log.i(TAG, "PocketVoice foreground service started");
             }
             handler.postDelayed(this, status.equals("running") ? 1000 : 250);
         }
     };
+
+    private static void traceStartup(long runNs, String phase) {
+        Log.i(TAG, "PV_START run_boottime_ns=" + runNs + " phase=" + phase
+                + " elapsed_ns=" + (SystemClock.elapsedRealtimeNanos() - runNs));
+    }
+
+    private void finishStartup(long runNs, String phase) {
+        if (runNs == 0 || startupRunNs != runNs) return;
+        traceStartup(runNs, phase);
+        startupRunNs = 0;
+    }
 
     @Override
     public void onDestroy() {
@@ -353,6 +392,7 @@ public class SttForegroundService extends Service {
 
     private void stopRecognition(String finalStatus) {
         if (stoppingNative) return;
+        finishStartup(startupRunNs, "stop_requested");
         handler.removeCallbacks(checkNativeStatus);
         status = "stopping";
         if (preparingOwner == this) return;
@@ -383,7 +423,10 @@ public class SttForegroundService extends Service {
         if (restartRequested && !userStopRequested && !destroyed) {
             restartRequested = false;
             status = "starting";
+            startupRunNs = SystemClock.elapsedRealtimeNanos();
+            traceStartup(startupRunNs, "foreground_requested");
             startInForeground();
+            traceStartup(startupRunNs, "foreground_promoted");
             prepareRecognition(null, true);
             return;
         }
