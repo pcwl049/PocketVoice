@@ -213,7 +213,7 @@ def run_case(archive, inputs, spec, root, worker, output):
     return report
 
 
-def run(archive, inputs, remote_model, out):
+def run(archive, inputs, remote_model, out, *, itn_off=False):
     require(digest(archive / "stt_pc.exe") == PC_SHA, "Windows application identity changed")
     cases = json.loads((inputs / "manifest.json").read_bytes())
     require(len(cases) == 15 and len({case["id"] for case in cases}) == 15
@@ -222,6 +222,8 @@ def run(archive, inputs, remote_model, out):
     out.mkdir()
     command = ("cd /mnt/win-projects/PocketVoice-Next && OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 "
                f"python3 -B research/next/pv_next_cpu_replay_worker.py --model {shlex.quote(remote_model)}")
+    if itn_off:
+        command += " --itn-off"
     output = Queue()
     with (out / "worker-stderr.log").open("xb") as errors:
         worker = subprocess.Popen([r"C:\Program Files\Git\usr\bin\ssh.exe", "-T", "-o", "BatchMode=yes", "-o",
@@ -236,7 +238,8 @@ def run(archive, inputs, remote_model, out):
         reader.start()
         try:
             ready = json.loads(output.get(timeout=40))
-            require(ready["ready"] is True and ready["backend"] == "sensevoice_cpu", "Unexpected ASR worker")
+            require(ready["ready"] is True and ready["backend"] == "sensevoice_cpu"
+                    and ready["use_itn"] is (not itn_off), "Unexpected ASR worker or development ITN setting")
             save(out / "worker.json", ready)
             observed = []
             for case in cases:
@@ -251,6 +254,7 @@ def run(archive, inputs, remote_model, out):
             except subprocess.TimeoutExpired:
                 worker.terminate()
                 worker.wait(timeout=10)
+    require(worker.returncode == 0, "Debian CPU worker did not exit cleanly")
     save(out / "report.json", dict(scope="exact Windows replay, Debian CPU surrogate, independent loopback OSC",
                                    pc_sha256=PC_SHA, worker=ready, cases=observed, qualifies_g04=False))
 
@@ -264,11 +268,12 @@ def main():
     for name in ("archive", "inputs", "out"):
         replay.add_argument("--" + name, required=True, type=Path)
     replay.add_argument("--remote-model", required=True)
+    replay.add_argument("--itn-off", action="store_true", help="Run the development ITN-off arm")
     args = parser.parse_args()
     if args.action == "prepare":
         prepare(Path(__file__).resolve().parents[2], args.out.resolve())
     else:
-        run(args.archive.resolve(), args.inputs.resolve(), args.remote_model, args.out.resolve())
+        run(args.archive.resolve(), args.inputs.resolve(), args.remote_model, args.out.resolve(), itn_off=args.itn_off)
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@ from pv_next_resampler_speech import EXPECTED_MODEL
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", type=Path, required=True)
+    parser.add_argument("--itn-off", action="store_true", help="Development-only ITN comparison")
     args = parser.parse_args()
     digests = {}
     for name, expected in EXPECTED_MODEL.items():
@@ -25,9 +26,9 @@ def main():
         require(digests[name] == expected, "CPU development comparator identity changed")
     model = sherpa_onnx.OfflineRecognizer.from_sense_voice(
         model=str(args.model / "model.int8.onnx"), tokens=str(args.model / "tokens.txt"),
-        provider="cpu", num_threads=2, language="auto", use_itn=True)
+        provider="cpu", num_threads=2, language="auto", use_itn=not args.itn_off)
     print(json.dumps(dict(ready=True, backend="sensevoice_cpu", model_sha256=digests,
-                          sherpa_onnx_version=version("sherpa-onnx"))), flush=True)
+                          sherpa_onnx_version=version("sherpa-onnx"), use_itn=not args.itn_off)), flush=True)
     input_stream = sys.stdin.buffer
     while header := input_stream.read(4):
         count, = struct.unpack("<I", header)
