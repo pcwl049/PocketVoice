@@ -7,9 +7,9 @@ import tempfile
 import unittest
 
 from pv_next_confirmation_blind import digest, statement_bytes
-from pv_next_critical import COVERAGE, METHOD, intersect, spans
+from pv_next_critical import COVERAGE, METHOD, bind_dadapt_quality_state, evaluate_critical, intersect, spans
 from pv_next_decisions import decide
-from pv_next_eval import RULES, validate_manifest
+from pv_next_eval import RULES, utc_time, validate_manifest
 from pv_next_stats import poisson_rate_lower_bound
 from test_pv_next_eval import row, sha
 
@@ -26,6 +26,47 @@ class CriticalTests(unittest.TestCase):
     def test_bound_scope_counts_custody_and_refusals(self):
         with tempfile.TemporaryDirectory() as work:
             self.run_confirmation(Path(work))
+
+    def test_dadapt_quality_cannot_reuse_dcore_authorization(self):
+        policy = json.loads((Path(__file__).parent / "configs/gates.json").read_text(encoding="utf-8"))
+        gate = next(item for item in policy["gates"] if item["id"] == "G04")
+        item = row("adapt", "confirmation", research_role="D-adapt")
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            rights = root / "rights.json"
+            rights.write_text(json.dumps(dict(scope="G04 confirmation", custodian_id="fixture-steward",
+                                              authorized_at="2025-12-31T00:00:00Z",
+                                              critical_audio_sha256=[item["audio_sha256"]])), encoding="utf-8")
+            prereg = dict(g04=dict(method=METHOD, poisson_assumption="independent_stationary_counts",
+                                    harmful_grouping="pooled_B0_correct",
+                                    rights=dict(path=rights.name, sha256=digest(rights))))
+            with self.assertRaisesRegex(ValueError, "Critical audio authorization differs"):
+                evaluate_critical(gate, policy, {}, root, {"trace": {}}, prereg, utc_time("2026-01-01T00:00:00Z"),
+                                  {"adapt": item}, {}, cohort_scope="D-adapt")
+
+    def test_g08_negative_probe_cannot_disable_the_measured_candidate_profile(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+
+            def write(name, value):
+                path = root / name
+                path.write_text(json.dumps(value) + "\n", encoding="utf-8")
+                return dict(path=name, sha256=digest(path))
+
+            profiles = dict(baseline=None, candidate=sha("active profile"))
+            evidence = {}
+            for arm in profiles:
+                captured = dict(utterance_id="negative", effective_backend="backend", active_configuration_sha256=sha(arm),
+                                active_profile_sha256=None)
+                fixtures = dict(configuration_sha256=sha(arm), effective_backend="backend", active_profile_sha256=profiles[arm],
+                                observed_at="2026-01-02T01:00:00Z")
+                evidence[arm] = dict(operator_id=f"operator-{arm}", environment={"backend": "backend"},
+                                     configuration_sha256=sha(arm), started_at="2026-01-02T00:00:00Z",
+                                     completed_at="2026-01-02T02:00:00Z",
+                                     negative_capture_sources=dict(sender_monitor=write(f"{arm}-sender.jsonl", captured)),
+                                     fixture_results=write(f"{arm}-fixtures.json", fixtures))
+            with self.assertRaisesRegex(ValueError, "negative exposure used a different"):
+                bind_dadapt_quality_state(evidence, root, {"negative": {}}, "fixture-steward", profiles)
 
     def run_confirmation(self, root):
         def write(name, value, *, jsonl=False):

@@ -29,11 +29,16 @@ def accuracy_spec(policy, settings, record, root, cohort, targets):
     require(type(accuracy["min_clusters"]) is int and accuracy["min_clusters"] >= 2
             and type(accuracy["resamples"]) is int and 100 <= accuracy["resamples"] <= 20_000
             and type(accuracy["seed"]) is int, "Invalid frozen G08 accuracy statistics")
-    snapshots = {arm: receipt_snapshot(root, record["accuracy"][arm]) for arm in ("baseline", "candidate")}
-    require(not snapshots["baseline"][0].samefile(snapshots["candidate"][0]),
-            "Calibration accuracy arms reused a prediction file")
+    snapshots = prediction_snapshots(root, record["accuracy"])
     return dict(accuracy=accuracy, goal=goal, minimum=minimum, confidence=confidence,
                 floor=floor, snapshots=snapshots)
+
+
+def prediction_snapshots(root, record):
+    snapshots = {arm: receipt_snapshot(root, record[arm]) for arm in ("baseline", "candidate")}
+    require(not snapshots["baseline"][0].samefile(snapshots["candidate"][0]),
+            "Calibration accuracy arms reused a prediction file")
+    return snapshots
 
 
 def paired_predictions(path, data, observed):
@@ -55,19 +60,25 @@ def paired_predictions(path, data, observed):
     return transcriptions
 
 
-def score_accuracy(spec, root, targets, metadata, runs):
-    accuracy = spec["accuracy"]
-    references = local_path(root, accuracy["reference_root"])
+def mer_totals(root, reference_root, ids, snapshots, targets, metadata, runs):
+    references = local_path(root, reference_root)
     require(references.is_dir(), "Calibration reference root is not a directory")
-    preds = {arm: paired_predictions(path, data, runs[arm]) for arm, (path, data) in spec["snapshots"].items()}
+    preds = {arm: paired_predictions(path, data, runs[arm]) for arm, (path, data) in snapshots.items()}
     totals = {}
-    for uid in accuracy["utterance_ids"]:
+    for uid in ids:
         ref = normalize(reference_text(references, targets[uid]), "MER")
         require(ref, "Calibration MER needs a nonempty reference")
         counts = totals.setdefault(metadata[uid]["group"], [0, 0, 0])
         counts[0] += sum(edits(ref, normalize(preds["baseline"][uid], "MER")))
         counts[1] += sum(edits(ref, normalize(preds["candidate"][uid], "MER")))
         counts[2] += len(ref)
+    return totals
+
+
+def score_accuracy(spec, root, targets, metadata, runs):
+    accuracy = spec["accuracy"]
+    totals = mer_totals(root, accuracy["reference_root"], accuracy["utterance_ids"], spec["snapshots"],
+                        targets, metadata, runs)
     speakers = len({metadata[uid]["speaker"] for uid in accuracy["utterance_ids"]})
     if len(totals) < accuracy["min_clusters"]:
         return "undetermined", ["insufficient independent target clusters"], dict(n_clusters=len(totals),

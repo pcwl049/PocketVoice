@@ -52,10 +52,10 @@ def interval(value):
     return tuple(value)
 
 
-def capture_clock(capture, max_drift_ppm, max_uncertainty_ns):
-    require(capture["input_kind"] == "physical_microphone" and capture["annotation"] == "human_verified_speech"
+def capture_clock(capture, max_drift_ppm, max_uncertainty_ns, *, input_kind="physical_microphone"):
+    require(capture["input_kind"] == input_kind and capture["annotation"] == "human_verified_speech"
             and capture["continuous"] is True and valid_hash(capture["recorded_pcm_sha256"]),
-            "A genuine, continuous microphone capture and human boundaries are required")
+            "A continuous capture of the required source and verified speech boundaries are required")
     rate = capture["sample_rate"]
     require(type(rate) is int and rate > 0, "Invalid captured sample rate")
     require(isinstance(capture["anchors"], list) and len(capture["anchors"]) >= 2, "Missing hardware clock anchors")

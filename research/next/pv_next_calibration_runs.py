@@ -1,5 +1,6 @@
 """Bind observed R06 calibration runs to a frozen D-adapt confirmation cohort."""
 import argparse
+from hashlib import sha256
 import json
 from pathlib import Path
 
@@ -194,6 +195,35 @@ def calibration_run_report(gates_path, evidence_path, *, trusted_signers=None, i
         require(route == "accuracy", "Accuracy transcripts do not match the frozen primary route")
         accuracy = accuracy_spec(policy, settings, record, root, cohort, targets)
         statement["binding"]["prediction_sha256"] = {arm: record["accuracy"][arm]["sha256"] for arm in ARMS}
+    latency = None
+    if "latency" in record:
+        from pv_next_calibration_latency import TIMING_SOURCES, latency_spec
+        from pv_next_critical import evaluate_critical
+
+        require(route == "latency", "Timing observations do not match the frozen primary route")
+        require(all(clean(evidence[arm]["operator_id"]) and evidence[arm]["operator_id"] != custodian_id for arm in ARMS),
+                "G08 timing custodian is not independent of the run operators")
+        latency = latency_spec(policy, gate, settings, record["latency"], root, cohort, targets, inputs)
+        critical_gate, = [item for item in policy["gates"] if item["id"] == "G04"]
+        # The zero-minute arm is the comparison baseline for this same-version experiment.
+        critical_policy = dict(policy, comparison=dict(policy["comparison"], baseline=evidence["baseline"]["id"]))
+        negative_profile = profiles[prereg["g04"]["candidate_probe_profile_speaker"]]
+        quality_trace = dict(gates_sha256=policy_sha, preregistration_sha256=prereg_sha,
+                             split_hash=cohort["split_hash"],
+                             calibration_pair_sha256=sha256(statement_bytes(trace)).hexdigest(),
+                             negative_and_fixture_profile_sha256=dict(baseline=None, candidate=negative_profile))
+        critical = {"trace": {}}
+        publications = evaluate_critical(critical_gate, critical_policy, evidence, root, critical,
+                                         prereg, frozen, targets, quality_trace, cohort_scope="D-adapt",
+                                         trusted_signers=trusted_signers, include_custody_statement=True)
+        statement["binding"]["latency_evidence"] = {
+            "timing_sha256": {arm: record["latency"]["timing"][arm]["sha256"] for arm in ARMS},
+            "source_sha256": {arm: {kind: record["latency"]["sources"][arm][kind]["sha256"] for kind in TIMING_SOURCES}
+                              for arm in ARMS},
+            "prediction_sha256": {arm: record["latency"]["predictions"][arm]["sha256"] for arm in ARMS},
+            "operators": {arm: evidence[arm]["operator_id"] for arm in ARMS},
+            "critical_statement_sha256": sha256(statement_bytes(critical["custody_statement"])).hexdigest(),
+        }
     sealed = trusted_signers is not None and "custody_seal" in record
     if sealed:
         verify_custody(root, record, statement, trusted_signers, namespace="pocketvoice-g08")
@@ -205,8 +235,23 @@ def calibration_run_report(gates_path, evidence_path, *, trusted_signers=None, i
 
         decision, missing, measurement = score_accuracy(accuracy, root, targets, metadata, observations)
         result.update(gate_decision=decision, missing=missing, accuracy=measurement)
+    if sealed and latency is not None:
+        from pv_next_calibration_latency import score_latency
+
+        decision, measurement = score_latency(latency, root, evidence, targets, metadata,
+                                              observations, publications, critical)
+        missing = []
+        if decision == "undetermined":
+            missing.extend(measurement["critical_missing"])
+            if measurement["quality_status"] == "undetermined":
+                missing.append("same-pair MER interval does not resolve G02")
+            if measurement["timing_status"] == "undetermined":
+                missing.append("paired stable-text P95 evidence does not resolve G08")
+        result.update(gate_decision=decision, latency=measurement, missing=missing)
     if include_statement:
         result["custody_statement"] = statement
+        if latency is not None:
+            result["critical_custody_statement"] = critical["custody_statement"]
     return result
 
 
@@ -216,13 +261,20 @@ def main():
     parser.add_argument("--evidence", required=True, type=Path)
     parser.add_argument("--trusted-signers", type=Path)
     parser.add_argument("--custody-statement", type=Path, help="Write the canonical statement for independent signing")
+    parser.add_argument("--critical-custody-statement", type=Path, help="Write the same-pair G04 statement for G08 latency")
     args = parser.parse_args()
     try:
         report = calibration_run_report(args.gates, args.evidence, trusted_signers=args.trusted_signers,
-                                        include_statement=args.custody_statement is not None)
+                                        include_statement=bool(args.custody_statement or args.critical_custody_statement))
+        if args.critical_custody_statement is not None:
+            critical_data = statement_bytes(report["critical_custody_statement"])
+            with args.critical_custody_statement.open("xb") as stream:
+                stream.write(critical_data)
         if args.custody_statement is not None:
             with args.custody_statement.open("xb") as stream:
-                stream.write(statement_bytes(report.pop("custody_statement")))
+                stream.write(statement_bytes(report["custody_statement"]))
+        report.pop("custody_statement", None)
+        report.pop("critical_custody_statement", None)
     except (KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
         parser.exit(2, f"G08 calibration evidence refused: {exc}\n")
     print(json.dumps(report, ensure_ascii=False, indent=2))

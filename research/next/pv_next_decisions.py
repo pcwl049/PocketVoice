@@ -23,10 +23,14 @@ from pv_next_stats import ClusterTotals, paired_cluster_bootstrap
 
 def read_json(path):
     data = path.read_bytes()
+    return parse_json_bytes(data), hashlib.sha256(data).hexdigest()
+
+
+def parse_json_bytes(data):
     value = json.loads(data.decode("utf-8-sig"), object_pairs_hook=duplicate_keys,
                        parse_constant=invalid_constant)
     require(isinstance(value, dict), "expected a JSON object")
-    return value, hashlib.sha256(data).hexdigest()
+    return value
 
 
 def local_path(root, name):
@@ -59,6 +63,11 @@ def receipt_snapshot(root, record):
 def receipt_records(root, record):
     path, data = receipt_snapshot(root, record)
     return parse_jsonl((line.decode("utf-8") for line in data.splitlines()), path.name)
+
+
+def receipt_json(root, record):
+    _, data = receipt_snapshot(root, record)
+    return parse_json_bytes(data), record["sha256"]
 
 
 def classify(low, high, maximum):
@@ -203,24 +212,30 @@ def require_distinct_arms(policy, evidence):
 
 
 def final_publications(policy, evidence, root, prereg, frozen, rows, trace, *,
-                       publication_key="final_publication"):
+                       publication_key="final_publication", require_run_identity=False):
     """Check per-arm display observations, including explicit no-publication outcomes."""
     require_distinct_arms(policy, evidence)
     publications, endings, paths = {}, [], []
     for arm in ("baseline", "candidate"):
         run = bind_arm(arm, evidence, prereg, frozen)
+        start = utc_time(run["started_at"])
         end = utc_time(run["completed_at"])
-        require(end > utc_time(run["started_at"]), f"{arm}: invalid capture interval")
+        require(end > start, f"{arm}: invalid capture interval")
         require(run["publication_source"] == "observed_display", f"{arm}: displayed text capture required")
         endings.append(end)
         publication = run[publication_key]
-        source = receipt(root, publication)
+        source, data = receipt_snapshot(root, publication)
         paths.append(source)
         values = {}
-        for item in load_jsonl(source):
+        for item in parse_jsonl((line.decode("utf-8") for line in data.splitlines()), source.name):
             uid = item["utterance_id"]
             require(uid in rows and uid not in values, f"{arm}: unknown or duplicate publication input")
             require(item["audio_sha256"] == rows[uid]["audio_sha256"], f"{arm}: publication audio mismatch")
+            if require_run_identity:
+                require(item["run_id"] == run["run_id"] and item["configuration_sha256"] == run["configuration_sha256"]
+                        and start <= utc_time(item["observed_at"]) <= end
+                        and (item["outcome"] == "not_published" or clean(item["publication_id"])),
+                        f"{arm}: publication does not belong to the current measured run")
             visible = item["published_text"]
             require(isinstance(visible, str) and
                     ((item["outcome"] == "published" and bool(visible.strip())) or
@@ -416,9 +431,12 @@ def decide(gates_path, evidence_path=None, trusted_signers=None, *, include_cust
                 report = calibration_run_report(gates_path, evidence_path, trusted_signers=trusted_signers,
                                                 include_statement=include_custody_statement)
                 result["measurement"] = {key: value for key, value in report.items()
-                                         if key not in {"gate_decision", "missing", "custody_statement"}}
+                                         if key not in {"gate_decision", "missing", "custody_statement",
+                                                        "critical_custody_statement"}}
                 if "custody_statement" in report:
                     result["custody_statement"] = report["custody_statement"]
+                if "critical_custody_statement" in report:
+                    result["critical_custody_statement"] = report["critical_custody_statement"]
                 if report["gate_decision"] is not None:
                     result.update(status=report["gate_decision"], missing=report["missing"])
                 else:

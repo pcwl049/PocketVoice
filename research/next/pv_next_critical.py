@@ -8,8 +8,8 @@ from pathlib import Path
 from pv_next_blind_review import indexed
 from pv_next_confirmation_blind import statement_bytes, verify_custody
 from pv_next_decisions import (clusters, confirmation_inputs, decide, final_publications,
-                               read_json, receipt, validate_source_windows)
-from pv_next_eval import clean, load_jsonl, require, utc_time, valid_hash, validate_manifest
+                               receipt_json, receipt_records, validate_source_windows)
+from pv_next_eval import clean, require, utc_time, valid_hash, validate_manifest
 from pv_next_stats import bounded_cluster_ratio_interval, poisson_rate_lower_bound, poisson_rate_upper_bound
 
 
@@ -30,7 +30,7 @@ def bound(rows, tail):
 
 def paired_opportunity_verdicts(settings, root, rows, publications, evidence, trace, categories,
                                 *, ratings_key="critical_ratings"):
-    opportunities = indexed(load_jsonl(receipt(root, settings["opportunities"])), "opportunity_id")
+    opportunities = indexed(receipt_records(root, settings["opportunities"]), "opportunity_id")
     trace["opportunities_sha256"] = settings["opportunities"]["sha256"]
     distinct = set()
     for item in opportunities.values():
@@ -46,7 +46,7 @@ def paired_opportunity_verdicts(settings, root, rows, publications, evidence, tr
     for arm in ARMS:
         run = evidence[arm]
         require(run["critical_rating_source"] == "blinded_semantic_adjudication", "Critical verdicts must be blinded semantic judgments")
-        grades = indexed(load_jsonl(receipt(root, run[ratings_key])), "opportunity_id")
+        grades = indexed(receipt_records(root, run[ratings_key]), "opportunity_id")
         require(set(grades) == set(opportunities), "Critical verdicts must cover all frozen opportunities")
         for key, grade in grades.items():
             require(type(grade["correct"]) is bool
@@ -150,11 +150,11 @@ def check_run_identity(record, run):
 
 
 def positive_control(root, run):
-    control, _ = read_json(receipt(root, run["positive_control"]))
+    control, _ = receipt_json(root, run["positive_control"])
     check_run_identity(control, run)
     publication_id = control["publication_id"]
-    sent, _ = read_json(receipt(root, control["send_evidence"]))
-    display, _ = read_json(receipt(root, control["display_evidence"]))
+    sent, _ = receipt_json(root, control["send_evidence"])
+    display, _ = receipt_json(root, control["display_evidence"])
     check_run_identity(sent, run)
     check_run_identity(display, run)
     require(clean(publication_id) and publication_id == sent["publication_id"] == display["publication_id"]
@@ -172,7 +172,7 @@ def raw_coverage(root, run, sources, captures):
     records = {}
     require(set(captures) == COVERAGE, "Require original observations for all four coverage channels")
     for kind, capture in captures.items():
-        rows = indexed(load_jsonl(receipt(root, capture)), "utterance_id")
+        rows = indexed(receipt_records(root, capture), "utterance_id")
         require(rows.keys() == sources.keys(), "Original monitor coverage differs from frozen negative windows")
         for uid, row in rows.items():
             check_run_identity(row, run)
@@ -187,7 +187,7 @@ def observations(root, run, rows, public_trace):
     publication_id, sent_at, seen_at = positive_control(root, run)
     captures = run["negative_capture_sources"]
     originals = raw_coverage(root, run, rows, captures)
-    windows = indexed(load_jsonl(receipt(root, run["negative_observations"])), "utterance_id")
+    windows = indexed(receipt_records(root, run["negative_observations"]), "utterance_id")
     require(set(windows) == set(rows), "Qualified negative windows must all have recorded coverage")
     public_trace.update(negative_observations_sha256=run["negative_observations"]["sha256"],
                         positive_control_sha256=run["positive_control"]["sha256"],
@@ -241,8 +241,7 @@ def observations(root, run, rows, public_trace):
 
 
 def negative_sources(settings, root, trace):
-    manifest = receipt(root, settings["negative_manifest"])
-    rows, _ = validate_manifest(list(load_jsonl(manifest)))
+    rows, _ = validate_manifest(list(receipt_records(root, settings["negative_manifest"])))
     require(all(row["research_role"] == "D-negative" and row["split"] == "confirmation"
                 and row["qc_status"] == "checked" for row in rows.values()),
             "Only reviewed confirmation D-negative windows may qualify")
@@ -292,13 +291,13 @@ def false_publication(gate, root, evidence, trace, confidence, rows):
 
 
 def fixture_regressions(gate, settings, root, evidence, trace):
-    fixtures, sha = read_json(receipt(root, settings["fixtures"]))
+    fixtures, sha = receipt_json(root, settings["fixtures"])
     require(set(fixtures.values()) == set(gate["deterministic_regressions"]["fixtures"])
             and all(valid_hash(key) for key in fixtures), "Frozen deterministic fixtures do not cover all categories")
     trace["fixtures_sha256"] = sha
     violations = {}
     for arm in ARMS:
-        record, digest = read_json(receipt(root, evidence[arm]["fixture_results"]))
+        record, digest = receipt_json(root, evidence[arm]["fixture_results"])
         require(record["run_id"] == evidence[arm]["run_id"] and set(record["violated"]) == set(fixtures)
                 and all(type(value) is bool for value in record["violated"].values()), "Fixture outcomes differ from frozen scope")
         violations[arm] = {key for key, value in record["violated"].items() if value}
@@ -312,6 +311,35 @@ def decide_critical(gate, policy, policy_sha, evidence, root, result, *,
                     trusted_signers=None, include_custody_statement=False):
     trace = {"gates_sha256": policy_sha}
     prereg, frozen, _, rows = confirmation_inputs(policy_sha, evidence, root, {"trace": trace})
+    evaluate_critical(gate, policy, evidence, root, result, prereg, frozen, rows, trace,
+                      cohort_scope="D-core", trusted_signers=trusted_signers,
+                      include_custody_statement=include_custody_statement)
+
+
+def bind_dadapt_quality_state(evidence, root, negative_rows, custodian_id, profiles):
+    for arm in ARMS:
+        run = evidence[arm]
+        require(clean(run["operator_id"]) and run["operator_id"] != custodian_id,
+                "D-adapt critical custodian is not independent of the run operator")
+        sender = indexed(receipt_records(root, run["negative_capture_sources"]["sender_monitor"]), "utterance_id")
+        require(sender.keys() == negative_rows.keys() and all(
+            item["effective_backend"] == run["environment"]["backend"]
+            and item["active_configuration_sha256"] == run["configuration_sha256"]
+            and item["active_profile_sha256"] == profiles[arm]
+            for item in sender.values()), "D-adapt negative exposure used a different backend or configuration")
+        fixtures, _ = receipt_json(root, run["fixture_results"])
+        require(fixtures["configuration_sha256"] == run["configuration_sha256"]
+                and fixtures["effective_backend"] == run["environment"]["backend"]
+                and fixtures["active_profile_sha256"] == profiles[arm]
+                and utc_time(run["started_at"]) <= utc_time(fixtures["observed_at"]) <= utc_time(run["completed_at"]),
+                "D-adapt fixture outcomes use a different calibration configuration")
+
+
+def evaluate_critical(gate, policy, evidence, root, result, prereg, frozen, rows, trace, *,
+                      cohort_scope, trusted_signers=None, include_custody_statement=False):
+    require(cohort_scope in {"D-core", "D-adapt"} and rows
+            and all(row["research_role"] == cohort_scope for row in rows.values()),
+            "Critical evidence has the wrong confirmation cohort")
     settings = prereg["g04"]
     require(settings["method"] == METHOD and settings["poisson_assumption"] == "independent_stationary_counts"
             and settings["harmful_grouping"] == "pooled_B0_correct",
@@ -322,13 +350,15 @@ def decide_critical(gate, policy, policy_sha, evidence, root, result, *,
             "Unsupported G04 metric or denominator")
     confidence = policy["comparison"]["confidence_level"]
     require(type(confidence) in {int, float} and 0 < confidence < 1, "Invalid G04 confidence")
-    rights, rights_sha = read_json(receipt(root, settings["rights"]))
-    require(rights["scope"] == "G04 confirmation" and clean(rights["custodian_id"])
+    rights, rights_sha = receipt_json(root, settings["rights"])
+    rights_scope = "G04 confirmation" if cohort_scope == "D-core" else f"G04 {cohort_scope} confirmation"
+    require(rights["scope"] == rights_scope and clean(rights["custodian_id"])
             and utc_time(rights["authorized_at"]) <= frozen
             and sorted(rights["critical_audio_sha256"]) == sorted(row["audio_sha256"] for row in rows.values()),
             "Critical audio authorization differs from frozen scope")
     trace["rights_sha256"] = rights_sha
-    publications, _ = final_publications(policy, evidence, root, prereg, frozen, rows, trace)
+    publications, _ = final_publications(policy, evidence, root, prereg, frozen, rows, trace,
+                                         require_run_identity=cohort_scope == "D-adapt")
     critical, pooled_harm, statuses = critical_opportunities(
         gate, settings, root, rows, publications, evidence, trace, confidence)
     negative_rows = negative_sources(settings, root, trace)
@@ -336,13 +366,16 @@ def decide_critical(gate, policy, policy_sha, evidence, root, result, *,
     validate_source_windows({**rows, **negative_rows}, "G04 combined scope")
     require(sorted(rights["negative_audio_sha256"]) == sorted(row["audio_sha256"] for row in negative_rows.values()),
             "Negative audio authorization differs from frozen scope")
+    if cohort_scope == "D-adapt":
+        bind_dadapt_quality_state(evidence, root, negative_rows, rights["custodian_id"],
+                                 trace["negative_and_fixture_profile_sha256"])
     negative = false_publication(gate, root, evidence, trace, confidence, negative_rows)
     fixtures = fixture_regressions(gate, settings, root, evidence, trace)
     statuses.extend((negative["absolute_status"], negative["comparative_status"],
                      "pass" if fixtures["new_violations"] <= gate["deterministic_regressions"]["max_new_errors"] else "fail"))
     status = "fail" if "fail" in statuses else "pass" if set(statuses) == {"pass"} else "undetermined"
     result["trace"].update(trace)
-    statement = dict(gate="G04", scope="D-core and D-negative", custodian_id=rights["custodian_id"], binding=trace)
+    statement = dict(gate="G04", scope=f"{cohort_scope} and D-negative", custodian_id=rights["custodian_id"], binding=trace)
     if include_custody_statement:
         result["custody_statement"] = statement
     missing = []
@@ -363,6 +396,7 @@ def decide_critical(gate, policy, policy_sha, evidence, root, result, *,
                   measurement=dict(method=METHOD, confidence=confidence, custody_seal_verified=has_seal,
                                    critical=critical, pooled_harm=pooled_harm, non_target=negative,
                                    deterministic=fixtures))
+    return publications
 
 
 def main():
