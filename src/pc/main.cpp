@@ -928,10 +928,14 @@ static int runWavVadMode(const std::string& wavPath, bool simulateLivePadding, b
 
     const size_t chunkSize = 1600;
     const auto replayStart = std::chrono::steady_clock::now();
+    if (realtime && g_captureTiming.enabled()) g_captureTiming.replayProgress(0);
     std::chrono::milliseconds maxReplayLag{};
     const size_t samplesPerMinute = static_cast<size_t>(sampleRate) * 60;
     size_t replayedSamples = 0;
+    size_t lastAuditedSamples = 0;
     const auto abortReplay = [&] {
+        if (g_captureTiming.enabled() && replayedSamples > lastAuditedSamples)
+            g_captureTiming.replayProgress(replayedSamples);
         printf("[Replay] aborted=phone_disconnected processed_samples=%zu planned_samples=%zu\n",
                replayedSamples, samples.size());
         g_networkClient.disconnect();
@@ -964,6 +968,10 @@ static int runWavVadMode(const std::string& wavPath, bool simulateLivePadding, b
             sendBufferedAudio();
             if (!g_networkClient.isConnected()) break;
             if (replayedSamples == samples.size() || offset / samplesPerMinute != replayedSamples / samplesPerMinute) {
+                if (g_captureTiming.enabled()) {
+                    g_captureTiming.replayProgress(replayedSamples);
+                    lastAuditedSamples = replayedSamples;
+                }
                 printf("[Replay] progress_samples=%zu mono_ms=%lld\n",
                        replayedSamples, static_cast<long long>(nowMillis()));
             }
@@ -1047,7 +1055,7 @@ static int runWavVadMode(const std::string& wavPath, bool simulateLivePadding, b
 
 void addPaddedSegmentToBuffer(const stt::SpeechSegment& segment, const float* samples, size_t numSamples,
                               size_t sourceStart) {
-    const uint64_t window = g_captureTiming.enabled()
+    const uint64_t window = g_captureTiming.audioProvenance()
         ? g_captureTiming.vadWindow(g_captureGeneration.load(), segment.start_sample,
                                    segment.start_sample + segment.samples.size(),
                                    sourceStart, sourceStart + numSamples)
@@ -1083,7 +1091,7 @@ static void sendBufferedAudio(bool force) {
         const auto preferred = g_networkClient.preferredAudioCapacity();
         const auto limit = preferred.value_or(capacity.value_or(0));
         std::vector<std::vector<stt::AudioSourceSpan>> sources;
-        const bool audit = g_captureTiming.enabled();
+        const bool audit = g_captureTiming.audioProvenance();
         auto chunks = g_buffer.getMergedAudioChunks(limit, limit ? stt::minimumRecognitionSamples : 0,
                                                     audit ? &sources : nullptr);
         g_buffer.clear();
@@ -1430,11 +1438,12 @@ int main(int argc, char* argv[]) {
     }
     if (!timingAuditPath.empty()) {
         const std::string_view input = argc >= 2 ? argv[1] : "";
-        if (useSimulationInput || listAudioDevices || input == "--wav" || input.ends_with("-wav-vad")) {
-            printf("[Error] --timing-audit requires live WASAPI capture\n");
+        if (useSimulationInput || listAudioDevices || input == "--wav" ||
+            (input.ends_with("-wav-vad") && !realtimeWav)) {
+            printf("[Error] --timing-audit requires live WASAPI capture or real-time WAV replay\n");
             return 1;
         }
-        if (!g_captureTiming.open(timingAuditPath, useAudioLoopback, timingAuditHashes)) {
+        if (!g_captureTiming.open(timingAuditPath, useAudioLoopback, timingAuditHashes, realtimeWav)) {
             printf("[Error] Could not create the timing audit file\n");
             return 1;
         }
@@ -1479,6 +1488,13 @@ int main(int argc, char* argv[]) {
         prepareWavModeOutputs();
         int exitCode = runWavVadMode(argv[2], true, realtimeWav, nonTargetInput);
         stopChatBoxQueue();
+        if (g_captureTiming.enabled()) {
+            g_networkClient.disconnect();
+            if (!g_captureTiming.finish(exitCode == 0)) {
+                printf("[Error] Could not complete the timing audit file\n");
+                return 1;
+            }
+        }
         return exitCode;
     }
     prepareAdbForward();

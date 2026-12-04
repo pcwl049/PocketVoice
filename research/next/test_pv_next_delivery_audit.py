@@ -122,6 +122,23 @@ class DeliveryAuditTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "closure"):
             reconcile(fixtures(False)[:-1])
 
+    def test_realtime_replay_progress_cannot_claim_capture_provenance(self):
+        events = fixtures(True)
+        events[0].update(input="realtime_wav", audio_provenance=0)
+        progress = [dict(type="replay_progress", samples=0, qpc_ticks=1),
+                    dict(type="replay_progress", samples=89784, qpc_ticks=8)]
+        events[1:1] = progress
+        self.assertTrue(reconcile(events)["complete_pc_delivery"])
+        with self.assertRaisesRegex(ValueError, "lacks measured progress"):
+            reconcile(events[:2] + events[3:])
+        progress[1]["samples"] = 0
+        with self.assertRaisesRegex(ValueError, "Unordered replay progress"):
+            reconcile(events)
+        progress[1]["samples"] = 89784
+        events[0]["audio_provenance"] = 1
+        with self.assertRaisesRegex(ValueError, "Invalid replay progress"):
+            reconcile(events)
+
 
 if __name__ == "__main__":
     unittest.main()

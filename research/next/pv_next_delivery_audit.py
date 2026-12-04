@@ -106,10 +106,20 @@ def reconcile(records, received=None, received_audio=None):
     require(provenance or received_audio is None, "Audio audit does not contain capture plans")
     audio, fragments, stable = defaultdict(list), defaultdict(list), {}
     datagrams, packets, plans, windows = [], [], {}, {}
+    replay_progress = []
     for row in records[1:-1]:
         kind = row["type"]
         if kind == "packet":
             packets.append(row)
+            continue
+        if kind == "replay_progress":
+            require(header.get("input") == "realtime_wav" and not provenance
+                    and type(row.get("samples")) is int and type(row.get("qpc_ticks")) is int
+                    and row["qpc_ticks"] > 0, "Invalid replay progress observation")
+            require((replay_progress and row["samples"] > replay_progress[-1]["samples"]
+                     and row["qpc_ticks"] > replay_progress[-1]["qpc_ticks"])
+                    or (not replay_progress and row["samples"] == 0), "Unordered replay progress")
+            replay_progress.append(row)
             continue
         if kind == "vad_window" and provenance:
             identifier, generation, padded_first, speech_first, speech_end, padded_end = (
@@ -159,6 +169,10 @@ def reconcile(records, received=None, received_audio=None):
                 datagrams.append(row)
         else:
             raise ValueError("Unexpected delivery audit record")
+
+    if header.get("input") == "realtime_wav":
+        require(len(replay_progress) >= 2 and not packets and not provenance,
+                "Replay audit lacks measured progress or contains WASAPI provenance")
 
     admitted = {}
     resolved = set()

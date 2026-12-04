@@ -20,17 +20,18 @@ namespace stt {
 // Optional numeric evidence. The normal runtime never opens this sink.
 class CaptureTimingAudit {
 public:
-    bool open(const std::filesystem::path& path, bool loopback, bool contentHashes) {
+    bool open(const std::filesystem::path& path, bool loopback, bool contentHashes, bool realtimeReplay) {
         LARGE_INTEGER frequency{};
         if (!QueryPerformanceFrequency(&frequency) || frequency.QuadPart <= 0) return false;
         if (contentHashes && BCryptOpenAlgorithmProvider(&m_sha, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0) return false;
         if (_wfopen_s(&m_file, path.c_str(), L"wbx") != 0) return false;
+        m_audioProvenance = !realtimeReplay;
         std::setvbuf(m_file, nullptr, _IOFBF, 64 * 1024);
         return std::fprintf(m_file, "{\"type\":\"header\",\"schema_version\":3,"
                             "\"input\":\"%s\",\"qpc_frequency_hz\":%lld,\"target_rate\":16000,\"content_hashes\":%d,"
-                            "\"audio_provenance\":1}\n",
-                            loopback ? "wasapi_loopback" : "wasapi_input",
-                            static_cast<long long>(frequency.QuadPart), contentHashes) > 0;
+                            "\"audio_provenance\":%d}\n",
+                            realtimeReplay ? "realtime_wav" : loopback ? "wasapi_loopback" : "wasapi_input",
+                            static_cast<long long>(frequency.QuadPart), contentHashes, m_audioProvenance) > 0;
     }
 
     ~CaptureTimingAudit() {
@@ -40,6 +41,15 @@ public:
 
     bool enabled() const { return m_file != nullptr; }
     bool contentHashes() const { return m_sha != nullptr; }
+    bool audioProvenance() const { return enabled() && m_audioProvenance; }
+
+    void replayProgress(size_t samples) {
+        LARGE_INTEGER time{};
+        if (!QueryPerformanceCounter(&time)) return;
+        std::lock_guard lock(m_mutex);
+        std::fprintf(m_file, "{\"type\":\"replay_progress\",\"samples\":%zu,\"qpc_ticks\":%lld}\n",
+                     samples, static_cast<long long>(time.QuadPart));
+    }
 
     void packet(uint64_t stream, uint64_t generation, bool admitted, size_t appFirst, size_t outputCount,
                 const WasapiCapture::PacketTiming& timing) {
@@ -175,6 +185,7 @@ private:
     uint64_t m_datagrams = 0;
     uint64_t m_vadWindows = 0;
     bool m_hashFailed = false;
+    bool m_audioProvenance = false;
     std::mutex m_mutex;
 };
 
