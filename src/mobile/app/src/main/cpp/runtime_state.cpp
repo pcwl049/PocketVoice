@@ -37,11 +37,11 @@ int RuntimeState::audioMs(size_t numSamples, uint32_t sampleRate) {
 CachedRecognition RuntimeState::findCached(const float* samples, size_t numSamples) {
     if (!samples || numSamples == 0) return {};
     std::lock_guard<std::mutex> lock(m_mutex);
-    if (!m_cacheEnabled) return {};
+    if (!m_cacheEnabled || !m_recognizerCacheable) return {};
     const uint64_t key = hashAudio(samples, numSamples);
     auto it = m_cache.find(key);
     if (it == m_cache.end()) return {};
-    return {true, it->second};
+    return it->second;
 }
 
 void RuntimeState::setRecognitionCacheEnabled(bool enabled) {
@@ -52,8 +52,15 @@ void RuntimeState::setRecognitionCacheEnabled(bool enabled) {
     }
 }
 
+void RuntimeState::beginRecognizer(bool cacheable) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_cache.clear();
+    m_recognizerCacheable = cacheable;
+}
+
 void RuntimeState::recordRecognition(const float* samples, size_t numSamples, uint32_t sampleRate,
-                                     int recognizeMs, const std::string& text) {
+                                     int recognizeMs, const std::string& text,
+                                     const std::string& emotion, const std::string& event) {
     std::lock_guard<std::mutex> lock(m_mutex);
     const int64_t updated = nowMs();
     const int durationMs = audioMs(numSamples, sampleRate);
@@ -63,11 +70,11 @@ void RuntimeState::recordRecognition(const float* samples, size_t numSamples, ui
     m_snapshot.lastUpdatedMs = updated;
     m_snapshot.totalRequests += 1;
 
-    if (m_cacheEnabled && !text.empty() && samples && numSamples > 0) {
+    if (m_cacheEnabled && m_recognizerCacheable && !text.empty() && samples && numSamples > 0) {
         if (m_cache.size() >= kMaxCacheEntries) {
             m_cache.clear();
         }
-        m_cache[hashAudio(samples, numSamples)] = text;
+        m_cache[hashAudio(samples, numSamples)] = {true, text, emotion, event};
     }
 
     pushHistoryLocked({text, durationMs, recognizeMs, updated, false});
@@ -92,11 +99,11 @@ RuntimeSnapshot RuntimeState::snapshot() const {
     return m_snapshot;
 }
 
-void RuntimeState::reset() {
+void RuntimeState::clearSession() {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_snapshot = RuntimeSnapshot{};
     m_cache.clear();
-    m_cacheEnabled = false;
+    m_recognizerCacheable = false;
 }
 
 void RuntimeState::pushHistoryLocked(const RecognitionHistoryItem& item) {

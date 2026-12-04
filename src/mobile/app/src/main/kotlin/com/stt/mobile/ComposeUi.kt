@@ -113,7 +113,6 @@ private fun PocketVoiceApp(host: ComposeUiHost) {
     // as soon as it acknowledges the command; an ignored permission request times out.
     var pendingTarget by remember(host) { mutableStateOf<String?>(null) }
     val status = snapshot.status
-    val busy = status == "starting" || status == "stopping"
     LaunchedEffect(pendingTarget) {
         if (pendingTarget != null) {
             delay(3000)
@@ -121,7 +120,8 @@ private fun PocketVoiceApp(host: ComposeUiHost) {
         }
     }
     LaunchedEffect(status, pendingTarget) {
-        if (pendingTarget != null && (busy || status == pendingTarget)) pendingTarget = null
+        val acknowledged = if (pendingTarget == "stopped") status == "stopping" else status == "starting"
+        if (pendingTarget != null && (acknowledged || status == pendingTarget || status == "error")) pendingTarget = null
     }
     val onBack: () -> Unit = { page = if (page == "logs") logsParent else "home" }
     BackHandler(enabled = page != "home", onBack = onBack)
@@ -174,8 +174,8 @@ private fun PocketVoiceApp(host: ComposeUiHost) {
                         onSettings = { page = "settings" }, onHistory = { page = "history" },
                         onLogs = { logsParent = "home"; page = "logs" },
                         onToggle = {
-                            if (pendingTarget == null && !busy && hasSnapshot && !syncWarning) {
-                                val stop = status == "running"
+                            if (pendingTarget == null && status != "stopping" && hasSnapshot && !syncWarning) {
+                                val stop = status == "running" || status == "starting"
                                 pendingTarget = if (stop) "stopped" else "running"
                                 if (stop) host.stop() else host.start()
                             }
@@ -514,14 +514,14 @@ private fun ServiceDock(
     onSettings: () -> Unit, onToggle: () -> Unit,
 ) {
     val running = snapshot.status == "running"
-    val busy = snapshot.status == "starting" || snapshot.status == "stopping" || pendingTarget != null
-    val enabled = ready && !busy
+    val starting = snapshot.status == "starting"
+    val stopping = pendingTarget == "stopped" || snapshot.status == "stopping"
+    val enabled = ready && !stopping && pendingTarget == null
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val buttonScale by animateFloatAsState(if (pressed && enabled) 0.985f else 1f)
 
-    val stopping = pendingTarget == "stopped" || snapshot.status == "stopping"
-    val dark = running || stopping
+    val dark = starting || running || stopping
     val modelTitle = backendName(snapshot.backend)
     val subLine = "${policyTitle(snapshot.backendPolicy)} · ${accelLabel(snapshot)}"
 
@@ -606,8 +606,9 @@ private fun ServiceDock(
                     )
                     val label = when {
                         stopping -> "正在停止…"
-                        busy -> "正在启动…"
+                        pendingTarget == "running" -> "正在启动…"
                         !ready -> "等待状态同步…"
+                        starting -> "取消启动"
                         running -> "停止服务"
                         snapshot.status == "error" -> "重试启动"
                         else -> "启动服务"

@@ -12,6 +12,7 @@ param(
     [string]$Aapt = 'aapt',
     [string]$Python = 'python',
     [switch]$PreflightOnly,
+    [switch]$UseDefaultPolling,
     [int]$CpuHz,
     [string]$CpuFallbackModel
 )
@@ -49,7 +50,9 @@ if ($PreflightOnly) {
 }
 
 & $shortScript @short
-& $Python -B -X utf8 -u $soak @fixtures --apk $Apk --short-receipt $shortPath --device $Device --output $soakPath
+$pollingArgs = @()
+if ($UseDefaultPolling) { $pollingArgs += '--use-default-polling' }
+& $Python -B -X utf8 -u $soak @fixtures @pollingArgs --apk $Apk --short-receipt $shortPath --device $Device --output $soakPath
 if ($LASTEXITCODE) { throw 'APK foreground soak failed' }
 $reportArgs = @($soakPath, $shortPath, '--require-current-evidence')
 if ($PSBoundParameters.ContainsKey('CpuHz')) { $reportArgs += @('--cpu-hz', $CpuHz) }

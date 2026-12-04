@@ -9,11 +9,16 @@
 #include <cstdlib>
 #include <utility>
 #include <sstream>
+#if STT_STAGE_AUDIO_TRIAL
+#include <filesystem>
+#endif
 #include "stt_engine.h"
 #include "network.h"
 #include "runtime_state.h"
 #include "audio_job_queue.h"
 #include "text_postprocess.h"
+#include "local_history.h"
+#include "wire_codec.h"
 
 #define LOG_TAG "STT_Native"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -33,6 +38,7 @@ static std::string g_nativeLibraryDir;
 static std::string g_lastError;
 static std::string g_backendName = "unknown";
 static stt::RuntimeState g_runtimeState;
+static stt::LocalHistory g_localHistory;
 static std::atomic<bool> g_recognitionCacheEnabled{false};
 
 static bool isCpuFallbackBackend(const std::string& backendName) {
@@ -46,67 +52,133 @@ static bool isCpuFallbackBackend(const std::string& backendName) {
         || backendName == "fire_red_asr2_ctc_qnn_cpu";  // QNN EP unavailable, ORT fell back to CPU
 }
 
-static void recognizeOneAudio(stt::SttEngine& engine, stt::NetworkServer& server, const stt::AudioData& audio) {
-    if (!g_running || !audio.request_active->load()) return;
+using TimingClock = std::chrono::steady_clock;
+
+static void logSegmentTiming(const stt::AudioData& audio, TimingClock::time_point engineRun,
+                             const char* stage, TimingClock::time_point timestamp,
+                             const char* path = "none", const char* configuredBackend = "unknown") {
+    // One Android process clock; these are not comparable to timestamps from the PC.
+    const auto micros = [](TimingClock::time_point point) {
+        return static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(
+            point.time_since_epoch()).count());
+    };
+    LOGI("PV_TIMING run_us=%lld connection=%llu segment=%u final=%d stage=%s mono_us=%lld path=%s configured_backend=%s",
+         micros(engineRun), static_cast<unsigned long long>(audio.connection_generation),
+         audio.segment_id, static_cast<int>(audio.is_final), stage, micros(timestamp), path, configuredBackend);
+}
+
+static void recognizeOneAudio(stt::SttEngine& engine, stt::NetworkServer& server, const stt::AudioData& audio,
+                              TimingClock::time_point engineRun, const char* configuredBackend) {
+    auto timing = [&](const char* stage, const char* path = "none") {
+        logSegmentTiming(audio, engineRun, stage, TimingClock::now(), path, configuredBackend);
+    };
+    timing("worker_start");
+    if (!g_running || !audio.request_active->load()) {
+        timing("no_reply_inactive");
+        return;
+    }
     if (audio.sample_rate != 16000 || audio.channels != 1) {
+        timing("no_reply_unsupported_audio");
         LOGE("Unsupported audio: %u Hz, %u channels", audio.sample_rate, audio.channels);
+        server.rejectAudio(audio, stt::wire::AudioFailure::InvalidAudio);
         return;
     }
     const float duration = static_cast<float>(audio.samples.size()) / audio.sample_rate;
     LOGI("Audio cb: %.2f sec, %zu samples, segment=%u", duration, audio.samples.size(), audio.segment_id);
 
-    if (duration < 0.3f) {
+    if (audio.samples.size() < stt::minimumRecognitionSamples) {
+        timing("no_reply_too_short");
         LOGI("  Too short, skipping");
+        if (!audio.samples.empty()) server.rejectAudio(audio, stt::wire::AudioFailure::InvalidAudio);
         return;
     }
 
+    // The worker owns the queued PCM and has validated its basic format.
+    server.acceptAudio(audio);
+    if (!g_running || !audio.request_active->load()) {
+        timing("no_reply_inactive");
+        return;
+    }
     auto cached = g_runtimeState.findCached(audio.samples.data(), audio.samples.size());
-    if (!g_running || !audio.request_active->load()) return;
+    if (!g_running || !audio.request_active->load()) {
+        timing("no_reply_inactive", cached.hit ? "cache" : "none");
+        return;
+    }
+    auto sendTimed = [&](const std::string& text, const std::string& emotion, const std::string& event,
+                         const char* path) {
+        const bool sent = text.empty() ? server.finishAudio(audio) : server.sendText(text, emotion, event, audio);
+        // Empty text completes the segment without a Text packet.
+        // A successful non-empty send is local write completion, not client receipt.
+        timing(!sent ? "no_successful_reply" : text.empty() ? "no_reply_empty" : "reply_write_done", path);
+        return sent;
+    };
+    auto retain = [&](const std::string& text) {
+        if (audio.history_token && !text.empty() &&
+            !g_localHistory.store(audio.history_token, audio.samples, text)) {
+            timing("history_not_saved");
+        }
+    };
     if (cached.hit) {
-        if (server.sendText(cached.text, "", "", audio)) {
+        timing("cache_hit", "cache");
+        if (sendTimed(cached.text, cached.emotion, cached.event, "cache")) {
+            retain(cached.text);
             g_runtimeState.recordCacheHit(audio.samples.data(), audio.samples.size(), audio.sample_rate, cached.text);
-            LOGI("Recognize cache hit: \"%s\"", cached.text.c_str());
+            LOGI("Recognize cache hit: segment=%u", audio.segment_id);
         }
         return;
     }
 
-    auto recognizeStart = std::chrono::steady_clock::now();
+    const auto recognizeStart = TimingClock::now();
     auto outcome = engine.recognize(audio.samples, audio.request_active.get());
-    if (!g_running || !audio.request_active->load()) return;
-    auto recognizeMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now() - recognizeStart
-    ).count();
+    const auto recognizeDone = TimingClock::now();
+    logSegmentTiming(audio, engineRun, "inference_done", recognizeDone, "inference", configuredBackend);
+    if (!g_running || !audio.request_active->load()) {
+        timing("no_reply_inactive", "inference");
+        return;
+    }
+    auto recognizeMs = std::chrono::duration_cast<std::chrono::milliseconds>(recognizeDone - recognizeStart).count();
 
     if (outcome) {
         auto& result = *outcome;
         auto postprocessed = stt::postprocessRecognizedText(result.text);
         if (postprocessed.text != result.text) {
-            std::ostringstream rules;
-            for (size_t i = 0; i < postprocessed.appliedRules.size(); ++i) {
-                if (i > 0) rules << ",";
-                rules << postprocessed.appliedRules[i];
-            }
-            LOGI("Postprocess: \"%s\" -> \"%s\" rules=%s", result.text.c_str(), postprocessed.text.c_str(), rules.str().c_str());
+            LOGI("Postprocess: changed segment=%u", audio.segment_id);
             result.text = std::move(postprocessed.text);
         }
 
-        if (!g_running || !server.sendText(result.text, result.emotion, result.event, audio)) return;
+        if (!g_running) {
+            timing("no_reply_inactive", "inference");
+            return;
+        }
+        if (!sendTimed(result.text, result.emotion, result.event, "inference")) return;
+        retain(result.text);
         g_runtimeState.recordRecognition(
             audio.samples.data(),
             audio.samples.size(),
             audio.sample_rate,
             static_cast<int>(recognizeMs),
-            result.text);
-        LOGI("Recognize OK in %lld ms: \"%s\"", (long long)recognizeMs, result.text.c_str());
+            result.text,
+            result.emotion,
+            result.event);
+        LOGI("Recognize OK in %lld ms: segment=%u", static_cast<long long>(recognizeMs), audio.segment_id);
     } else {
         const char* reason = "backend failure";
         switch (outcome.error()) {
             case stt::RecognitionError::InvalidAudio: reason = "invalid audio"; break;
             case stt::RecognitionError::NotInitialized: reason = "engine not initialized"; break;
-            case stt::RecognitionError::Cancelled: return;
+            case stt::RecognitionError::Cancelled:
+                timing("no_reply_cancelled", "inference");
+                return;
             case stt::RecognitionError::BackendFailure: break;
         }
+        timing("no_reply_inference_error", "inference");
         LOGE("Recognize failed in %lld ms: %s", static_cast<long long>(recognizeMs), reason);
+        const auto capacity = engine.maxAudioSamples();
+        const auto failure = capacity && audio.samples.size() > capacity
+            ? stt::wire::AudioFailure::Capacity
+            : outcome.error() == stt::RecognitionError::InvalidAudio ? stt::wire::AudioFailure::InvalidAudio
+                                                                    : stt::wire::AudioFailure::DecodeFailed;
+        server.rejectAudio(audio, failure);
     }
 }
 
@@ -126,8 +198,8 @@ static std::string getBackendSnapshot() {
 }
 
 static std::string getStatusString() {
-    if (g_serverReady) return "running";
     if (g_starting) return "starting";
+    if (g_serverReady) return "running";
     std::lock_guard<std::mutex> lock(g_errorMutex);
     if (!g_lastError.empty()) return "error: " + g_lastError;
     return "stopped";
@@ -209,7 +281,6 @@ static void runEngine() {
     g_starting = true;
 
     stt::SttEngine engine;
-    g_runtimeState.setRecognitionCacheEnabled(g_recognitionCacheEnabled.load());
     if (!engine.init(g_modelDir, g_nativeLibraryDir)) {
         LOGE("Failed to init engine");
         setLastError("engine init failed");
@@ -218,20 +289,39 @@ static void runEngine() {
         return;
     }
     if (!g_running) return;
-    setBackendSnapshot(engine.backendName());
-    LOGI("Recognizer backend: %s", engine.backendName().c_str());
+    // AR1 may fall back to the CPU per request, but the effective route is not
+    // exposed by recognize(). A cached result must not mask route recovery.
+    g_runtimeState.beginRecognizer(engine.backendType() != stt::BackendType::Qwen3Ar1Qnn);
+    const std::string configuredBackend = engine.backendName();
+    setBackendSnapshot(configuredBackend);
+    LOGI("Recognizer backend: %s", configuredBackend.c_str());
 
     stt::NetworkServer server;
+    const auto budget = engine.tokenBudget();
+    server.setAudioCapacity(engine.maxAudioSamples(), budget.preferredSamples);
+#if STT_STAGE_AUDIO_TRIAL
+    std::error_code markerError;
+    server.setStagedAudioEnabled(std::filesystem::is_regular_file(
+        std::filesystem::path(g_modelDir) / "ar1-stage-audio.txt", markerError));
+#endif
+    if (!server.setProfileOffer({configuredBackend, budget.modelWidth, budget.contextTokens, budget.maxNewTokens})) {
+        LOGE("Recognizer profile unavailable");
+    }
     stt::AudioJobQueue audioQueue(1);
-    server.setAudioCallback([&audioQueue, &server](stt::AudioData audio) {
+    const auto engineRun = TimingClock::now();
+    server.setAudioCallback([&audioQueue, &server, engineRun](stt::AudioData audio) {
+        logSegmentTiming(audio, engineRun, "network_callback", TimingClock::now());
         if (!g_running) {
-            server.finishAudio(audio);
+            logSegmentTiming(audio, engineRun, "no_reply_stopped", TimingClock::now());
+            server.rejectAudio(audio, stt::wire::AudioFailure::Stopped);
             return;
         }
+        if (audio.is_final) audio.history_token = g_localHistory.token();
         if (!audioQueue.tryPush(std::move(audio))) {
+            logSegmentTiming(audio, engineRun, "no_reply_queue_rejected", TimingClock::now());
             const float duration = audio.sample_rate ? static_cast<float>(audio.samples.size()) / audio.sample_rate : 0.0f;
             LOGI("Audio queue full, dropping %.2f sec, %zu samples, segment=%u", duration, audio.samples.size(), audio.segment_id);
-            server.finishAudio(audio);
+            server.rejectAudio(audio, stt::wire::AudioFailure::Busy);
         }
     });
 
@@ -246,20 +336,31 @@ static void runEngine() {
     std::thread recognizerWorker([&]() {
         stt::AudioData audio;
         while (audioQueue.waitPop(audio)) {
-            recognizeOneAudio(engine, server, audio);
+            recognizeOneAudio(engine, server, audio, engineRun, configuredBackend.c_str());
             server.finishAudio(audio);
         }
         LOGI("Recognizer worker stopped");
     });
 
-    LOGI("Server listening on port 27000");
-    g_starting = false;
-    g_serverReady = true;
-    setLastError("");
+    {
+        std::lock_guard lock(g_stopMutex);
+        if (g_running) {
+            LOGI("Server listening on port 27000");
+            g_serverReady = true;
+            setLastError("");
+            g_starting = false;
+        }
+    }
 
     {
         std::unique_lock lock(g_stopMutex);
-        g_stopCv.wait(lock, [] { return !g_running; });
+        while (!g_stopCv.wait_for(lock, std::chrono::minutes(1), [] { return !g_running; })) {
+            lock.unlock();
+            if (g_localHistory.token() && !g_localHistory.expire()) {
+                LOGE("Local history expiration unavailable");
+            }
+            lock.lock();
+        }
     }
 
     audioQueue.cancel();
@@ -267,6 +368,7 @@ static void runEngine() {
     if (recognizerWorker.joinable()) {
         recognizerWorker.join();
     }
+    g_runtimeState.clearSession();
     g_serverReady = false;
     LOGI("Engine thread stopped");
 }
@@ -344,6 +446,25 @@ Java_com_stt_mobile_MainActivity_nativeSetRecognitionCacheEnabled(JNIEnv* /*env*
     g_recognitionCacheEnabled = value;
     g_runtimeState.setRecognitionCacheEnabled(value);
     LOGI("Recognition cache %s", value ? "enabled" : "disabled");
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_stt_mobile_MainActivity_nativeOpenLocalHistory(JNIEnv* env, jclass, jstring path) {
+    const char* directory = env->GetStringUTFChars(path, nullptr);
+    if (!directory) return JNI_FALSE;
+    const bool opened = g_localHistory.open(directory);
+    env->ReleaseStringUTFChars(path, directory);
+    return opened ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_stt_mobile_MainActivity_nativeSetLocalHistoryEnabled(JNIEnv*, jclass, jboolean enabled) {
+    return g_localHistory.setEnabled(enabled == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_stt_mobile_MainActivity_nativeIsLocalHistoryEnabled(JNIEnv*, jclass) {
+    return g_localHistory.token() ? JNI_TRUE : JNI_FALSE;
 }
 
 }

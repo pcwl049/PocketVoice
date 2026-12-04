@@ -327,10 +327,14 @@ def run(args, artifact, inventory, packet, expected, segment):
             raise RuntimeError("Installed model differs from the frozen fixture model")
         artifact["installed_apk_sha256"] = digest
         artifact["request_segment_base"] = segment
+        artifact["polling_mode"] = "default" if args.use_default_polling else "disabled_for_diagnostic"
         (args.output / "artifact.json").write_text(json.dumps(artifact, indent=2) + "\n", encoding="utf-8")
         (args.output / "bundle-sha256.txt").write_text(actual_inventory + "\n", encoding="utf-8")
-        trace, no_polling = f"{BUNDLE}/ar1-trace.txt", f"{BUNDLE}/ar1-disable-polling.txt"
-        root(f"touch {trace} {no_polling} && restorecon {trace} {no_polling}")
+        markers = [f"{BUNDLE}/ar1-trace.txt"]
+        if not args.use_default_polling:
+            markers.append(f"{BUNDLE}/ar1-disable-polling.txt")
+        marker_paths = " ".join(markers)
+        root(f"touch {marker_paths} && restorecon {marker_paths}")
         require_unlocked()
         launching = time.monotonic()
         shell(f"am start -W -n {ACTIVITY} --ez autoStart false --ez keepScreenOnForValidation true")
@@ -454,6 +458,8 @@ def main():
     parser.add_argument("--output", type=Path, help="new evidence directory")
     parser.add_argument("--seconds", type=int, default=1800)
     parser.add_argument("--interval", type=int, default=25)
+    parser.add_argument("--use-default-polling", action="store_true",
+                        help="Exercise the release runtime policy without the diagnostic polling override")
     args = parser.parse_args()
     if args.seconds < 1800 or args.interval < 2:
         parser.error("a continuous run needs at least 1800 seconds and a minimum 2-second interval")

@@ -3,6 +3,7 @@
 #include <atomic>
 #include <string>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <memory>
 #include <span>
@@ -46,6 +47,13 @@ enum class BackendType {
     Qwen3Ar1Qnn
 };
 
+struct RecognitionTokenBudget {
+    uint32_t modelWidth = 0;
+    uint32_t contextTokens = 0;
+    uint32_t maxNewTokens = 0;
+    uint32_t preferredSamples = 0;
+};
+
 class SttEngine {
 public:
     SttEngine();
@@ -59,11 +67,16 @@ public:
                                                const std::atomic<bool>* keepRunning = nullptr);
     [[nodiscard]] RecognizeResult recognize(const float* samples, std::size_t numSamples);
     bool isInitialized() const;
+    [[nodiscard]] uint32_t maxAudioSamples() const noexcept;
+    [[nodiscard]] RecognitionTokenBudget tokenBudget() const noexcept;
     BackendType backendType() const;
     const std::string& backendName() const;
     
 private:
     bool initQwen3Cpu(const std::string& modelDir);
+    bool initQwen3Cpu(const std::string& modelDir, int threads, const std::string& hotwords);
+    std::expected<void, RecognitionError> cacheAr1CpuFallback(int threads, std::string hotwords,
+                                                             const std::atomic<bool>* keepRunning);
     struct Impl;
     std::unique_ptr<Impl> m_impl;
     bool m_initialized = false;

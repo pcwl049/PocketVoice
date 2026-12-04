@@ -286,7 +286,10 @@ class Probe:
         samples = 7 * RATE
         long_pcm = (pcm * ((samples * 4 + len(pcm) - 1) // len(pcm)))[:samples * 4]
         baseline = self.log()
-        watch = (f"echo watch-ready; timeout 8 logcat -T 1 --pid={self.process} | "
+        # Replay from the run anchor so a late logcat attachment cannot miss
+        # the unique segment callback or its first inference marker.
+        anchor = shlex.quote(self.anchor)
+        watch = (f"echo watch-ready; timeout 8 logcat -T {anchor} --pid={self.process} | "
                  "while IFS= read -r line; do "
                  'case "$line" in *"Audio cb:"*"segment=351") armed=1;; esac; '
                  'if [ "${armed:-0}" = 1 ]; then case "$line" in *"AR1 trace: request start"*) '
@@ -320,7 +323,7 @@ class Probe:
         baseline = self.log()
         milestones = queue.Queue()
         with subprocess.Popen(
-            ["adb", "shell", f"echo watch-ready; exec logcat -T 1 --pid={self.process}"],
+            ["adb", "shell", f"echo watch-ready; exec logcat -T {shlex.quote(self.anchor)} --pid={self.process}"],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
             encoding="utf8", errors="replace",
         ) as observer:

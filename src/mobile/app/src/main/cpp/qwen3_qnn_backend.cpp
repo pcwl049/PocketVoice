@@ -147,9 +147,11 @@ struct Qwen3QnnBackend::Impl : qnn::TensorOps {
     int lastArgmax = 0;
     float lastLogitsSum = 0.0f;
 
+#if STT_QWEN_STARTUP_PROBES
     // Per-step diagnostic records (Gate 3)
     std::vector<Qwen3QnnBackend::StepDiag> diagRecords;
 
+#endif
     // Model paths
     std::string convFrontendPath;
     std::string encoderPath;
@@ -171,7 +173,9 @@ struct Qwen3QnnBackend::Impl : qnn::TensorOps {
 
     void resetCache() {
         currentStep = 0;
+#if STT_QWEN_STARTUP_PROBES
         diagRecords.clear();
+#endif
         for (auto& layer : fullKeyCache)
             for (auto& step : layer)
                 for (auto& head : step)
@@ -1067,7 +1071,11 @@ bool Qwen3QnnBackend::decodeStep(int inputToken, const float* audioFeatures,
     // 0-indexed position: step 0 → position 0 (past KV masked by position_scalar=0),
     // step 1+ → position > 0 (past KV unmasked). Matches sherpa-onnx cache_position semantics.
     const int position = m_impl->currentStep;
+#if STT_QWEN_STARTUP_PROBES
     LOGI("=== Decode step %d (position=%d), input token: %d ===", m_impl->currentStep, position, inputToken);
+#else
+    LOGI("=== Decode step %d (position=%d) ===", m_impl->currentStep, position);
+#endif
 
     auto* gi = m_impl->graphsInfo[0];
     if (!gi) {
@@ -1103,8 +1111,11 @@ bool Qwen3QnnBackend::decodeStep(int inputToken, const float* audioFeatures,
         m_impl->prepareWindow(valueWindows[i].data(), i, false);
     }
 
+#if STT_QWEN_STARTUP_PROBES
     LOGI("Cache state: step=%d position=%d nonzero=%d", m_impl->currentStep, position, m_impl->getCacheNonzeroCount());
+#endif
 
+#if STT_QWEN_STARTUP_PROBES
     // Gate 2: dump all inputs on the first few steps for reference alignment
     if (m_impl->currentStep <= 5) {
         LOGI("[DIAG-gate2] step=%d input_ids=%d attention_mask=1 position_scalar=%d",
@@ -1153,6 +1164,7 @@ bool Qwen3QnnBackend::decodeStep(int inputToken, const float* audioFeatures,
         LOGI("[DIAG-gate2] step=%d window_start=%d window_count=%d", m_impl->currentStep, windowStart, windowCount);
     }
 
+#endif
     // ============================================================
     // Set up input tensors by name
     // ============================================================
@@ -1271,7 +1283,9 @@ bool Qwen3QnnBackend::decodeStep(int inputToken, const float* audioFeatures,
     // Read outputs by tensor name
     // ============================================================
     int argmax = 0;
+#if STT_QWEN_STARTUP_PROBES
     float logitsSum = 0.0f;
+#endif
     std::vector<float> decodedTensor;
 
     for (uint32_t i = 0; i < gi->numOutputTensors; i++) {
@@ -1286,7 +1300,9 @@ bool Qwen3QnnBackend::decodeStep(int inputToken, const float* audioFeatures,
             float maxVal = -1e30f;
             for (int v = 0; v < VOCAB_SIZE; v++) {
                 const float value = decodedTensor[v];
+#if STT_QWEN_STARTUP_PROBES
                 logitsSum += value;
+#endif
                 if (value > maxVal) {
                     maxVal = value;
                     argmax = v;
@@ -1331,8 +1347,11 @@ bool Qwen3QnnBackend::decodeStep(int inputToken, const float* audioFeatures,
     }
 
     m_impl->lastArgmax = argmax;
+#if STT_QWEN_STARTUP_PROBES
     m_impl->lastLogitsSum = logitsSum;
+#endif
 
+#if STT_QWEN_STARTUP_PROBES
     // Gate 3: compute key_delta_0 / value_delta_0 absmax for StepDiag
     float kd0AbsMax = 0.0f;
     float vd0AbsMax = 0.0f;
@@ -1371,10 +1390,15 @@ bool Qwen3QnnBackend::decodeStep(int inputToken, const float* audioFeatures,
         inputToken, argmax, logitsSum, kd0AbsMax, vd0AbsMax
     });
 
+#endif
     m_impl->currentStep++;
 
+#if STT_QWEN_STARTUP_PROBES
     LOGI("Step %d complete: argmax=%d, logits_sum=%.2f, cache_nonzero=%d",
          m_impl->currentStep, argmax, logitsSum, m_impl->getCacheNonzeroCount());
+#else
+    LOGI("Step %d complete", m_impl->currentStep);
+#endif
 
     return true;
 }
@@ -2127,6 +2151,7 @@ bool Qwen3QnnBackend::runCacheBufferProbe() {
 }
 
 void Qwen3QnnBackend::dumpDiagRecords() const {
+#if STT_QWEN_STARTUP_PROBES
     if (!m_impl || m_impl->diagRecords.empty()) return;
     LOGI("=== StepDiag Records (%zu steps) ===", m_impl->diagRecords.size());
     LOGI("  %4s %8s %8s %8s %8s %8s %12s %10s %10s",
@@ -2137,13 +2162,16 @@ void Qwen3QnnBackend::dumpDiagRecords() const {
              r.inputToken, r.argmax, r.logitsSum, r.keyDelta0Max, r.valueDelta0Max);
     }
     LOGI("=== End StepDiag Records ===");
+#endif
 }
 
 void Qwen3QnnBackend::release() {
     if (m_impl) {
         m_impl->fullKeyCache.clear();
         m_impl->fullValueCache.clear();
+#if STT_QWEN_STARTUP_PROBES
         m_impl->diagRecords.clear();
+#endif
         m_impl->release();
 
         // Close libraries
@@ -2263,6 +2291,7 @@ bool Qwen3QnnBackend::runEncoder(const float* inputFeatures, int convFrames,
         LOGI("Encoder completed: conv_frames=%d valid_audio_tokens=%d output_frames=%lld",
              convFrames, validAudioTokens, static_cast<long long>(shape[1]));
 
+#if STT_QWEN_STARTUP_PROBES
         // [DIAG-audio-features] Log encoder output range
         {
             const float* data = output->data();
@@ -2283,6 +2312,7 @@ bool Qwen3QnnBackend::runEncoder(const float* inputFeatures, int convFrames,
                  data[0], data[1], data[2], data[3], data[4]);
         }
 
+#endif
         return true;
     } catch (const Ort::Exception& e) {
         LOGE("Encoder failed: %s", e.what());

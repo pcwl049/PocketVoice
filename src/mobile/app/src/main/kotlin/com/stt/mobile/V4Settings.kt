@@ -72,7 +72,25 @@ internal fun V4Settings(
                 Column(Modifier.fillMaxWidth().padding(4.dp)) {
                     ImportModelRow(snapshot.importStatus, host::importModelPack)
                     SettingsDivider()
-                    CacheRow(snapshot.cacheEnabled, host::setCacheEnabled)
+                    SettingsSwitch("识别结果缓存", "重复语句直接复用上次结果", snapshot.cacheEnabled, true, host::setCacheEnabled)
+                    SettingsDivider()
+                    if (snapshot.historyCleanupPending && !snapshot.historyUpdating) {
+                        VoiceActionRow(
+                            VoiceIcon.Cache, "重试清除本地历史", subtitle = snapshot.historyError,
+                            onClick = { host.setLocalHistoryEnabled(false) },
+                        )
+                    } else {
+                        SettingsSwitch(
+                            "本地历史",
+                            snapshot.historyError.ifBlank {
+                                if (snapshot.localHistoryAvailable) "在本机保存近期语音与文字，最长 7 天。关闭时清除。"
+                                else "本机识别引擎不可用"
+                            },
+                            snapshot.localHistoryEnabled,
+                            snapshot.localHistoryAvailable && !snapshot.historyUpdating,
+                            host::setLocalHistoryEnabled,
+                        )
+                    }
                     SettingsDivider()
                     VoiceActionRow(
                         VoiceIcon.Log, "运行日志",
@@ -257,10 +275,16 @@ private fun ImportModelRow(status: String, onImport: () -> Unit) {
 }
 
 @Composable
-private fun CacheRow(enabled: Boolean, onChange: (Boolean) -> Unit) {
+private fun SettingsSwitch(
+    title: String,
+    description: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-            .toggleable(enabled, role = Role.Switch, onValueChange = onChange)
+            .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -269,12 +293,12 @@ private fun CacheRow(enabled: Boolean, onChange: (Boolean) -> Unit) {
             VoiceGlyph(VoiceIcon.Cache, VoiceColors.ink, Modifier.size(18.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text("识别结果缓存", color = VoiceColors.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Text("重复语句直接复用上次结果", color = VoiceColors.secondary, fontSize = 12.sp,
+            Text(title, color = VoiceColors.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(description, color = VoiceColors.secondary, fontSize = 12.sp,
                 lineHeight = 17.sp, modifier = Modifier.padding(top = 2.dp))
         }
-        val offset by animateDpAsState(if (enabled) 20.dp else 0.dp)
-        val track by animateColorAsState(if (enabled) VoiceColors.accent else VoiceColors.borderStrong)
+        val offset by animateDpAsState(if (checked) 20.dp else 0.dp)
+        val track by animateColorAsState(if (checked) VoiceColors.accent else VoiceColors.borderStrong)
         Box(
             Modifier.size(48.dp, 28.dp).background(track, CircleShape).padding(3.dp),
             contentAlignment = Alignment.CenterStart,

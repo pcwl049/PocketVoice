@@ -4,20 +4,33 @@
 #include "qwen3_qnn_backend.h"
 #include "qwen3_tokenizer.h"
 #include "sherpa-onnx/c-api/c-api.h"
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#if defined(PV_TEST_JNI_STOP)
+#include "jni_busy_stop_fixture.h"
+#endif
 namespace fs = std::filesystem;
 static std::string mode;
 static int ar1Starts, legacyStarts, cpuStarts;
+static int cpuStops, streamStarts, streamStops;
+static bool failCpuInit, cancelCpuInit, failCpuResult;
 static std::atomic<bool> running{true};
 static fs::path cpu;
 static void require(bool x) {
     if (!x)
         throw std::runtime_error("routing assertion failed: " + mode);
 }
-int __android_log_print(int, const char *, const char *, ...) { return 0; }
+int __android_log_print(int, const char *, const char *format, ...) {
+#if defined(PV_TEST_JNI_STOP)
+    if (std::strcmp(format, "Server listening on port 27000") == 0) ++readinessLogCount;
+#else
+    (void)format;
+#endif
+    return 0;
+}
 namespace stt {
 struct Qwen3QnnBackend::Impl {};
 Qwen3QnnBackend::Qwen3QnnBackend() = default;
@@ -29,8 +42,13 @@ bool Qwen3QnnBackend::init(const std::string &, const std::string &) {
 struct Qwen3Ar1Backend::Impl {};
 Qwen3Ar1Backend::Qwen3Ar1Backend() = default;
 Qwen3Ar1Backend::~Qwen3Ar1Backend() = default;
+uint32_t Qwen3Ar1Backend::maxAudioSamples() const noexcept { return 128000; }
+RecognitionTokenBudget Qwen3Ar1Backend::tokenBudget() const noexcept { return {}; }
 bool Qwen3Ar1Backend::init(const std::string &, const std::string &) {
     ++ar1Starts;
+#if defined(PV_TEST_JNI_STOP)
+    if (!controlledStartup()) return false;
+#endif
     return mode != "init-failure" && mode != "no-cpu" && mode != "cpu-failure";
 }
 std::optional<std::vector<int>> Qwen3Ar1Backend::transcribe(std::span<const float>,
@@ -58,23 +76,38 @@ SherpaOnnxCreateOfflineRecognizer(const SherpaOnnxOfflineRecognizerConfig *cfg) 
     if (mode == "hotwords")
         require(cfg->model_config.qwen3_asr.hotwords &&
                 std::string(cfg->model_config.qwen3_asr.hotwords) == "fixture");
-    static SherpaOnnxOfflineRecognizer rec;
-    return mode == "cpu-failure" ? nullptr : &rec;
+    if (cancelCpuInit) running = false;
+    return mode == "cpu-failure" || failCpuInit ? nullptr : new SherpaOnnxOfflineRecognizer;
 }
-void SherpaOnnxDestroyOfflineRecognizer(const SherpaOnnxOfflineRecognizer *) {}
+void SherpaOnnxDestroyOfflineRecognizer(const SherpaOnnxOfflineRecognizer *recognizer) {
+    require(streamStarts == streamStops);
+    ++cpuStops;
+    delete recognizer;
+}
 const SherpaOnnxOfflineStream *SherpaOnnxCreateOfflineStream(const SherpaOnnxOfflineRecognizer *) {
-    static SherpaOnnxOfflineStream stream;
-    return &stream;
+    ++streamStarts;
+    return new SherpaOnnxOfflineStream;
 }
 void SherpaOnnxAcceptWaveformOffline(const SherpaOnnxOfflineStream *, int32_t, const float *, int32_t) {}
-void SherpaOnnxDecodeOfflineStream(const SherpaOnnxOfflineRecognizer *, const SherpaOnnxOfflineStream *) {}
+void SherpaOnnxDecodeOfflineStream(const SherpaOnnxOfflineRecognizer *, const SherpaOnnxOfflineStream *) {
+#if defined(PV_TEST_JNI_STOP)
+    busyStopDecode();
+#endif
+}
 const SherpaOnnxOfflineRecognizerResult *SherpaOnnxGetOfflineStreamResult(const SherpaOnnxOfflineStream *) {
     static SherpaOnnxOfflineRecognizerResult result{};
+#if defined(PV_TEST_JNI_STOP)
+    result.text = blockedDecodeResult ? "stale" : "CPU";
+#else
     result.text = "CPU";
-    return &result;
+#endif
+    return failCpuResult ? nullptr : &result;
 }
 void SherpaOnnxDestroyOfflineRecognizerResult(const SherpaOnnxOfflineRecognizerResult *) {}
-void SherpaOnnxDestroyOfflineStream(const SherpaOnnxOfflineStream *) {}
+void SherpaOnnxDestroyOfflineStream(const SherpaOnnxOfflineStream *stream) {
+    ++streamStops;
+    delete stream;
+}
 int main(int argc, char **argv) try {
     if (argc != 3)
         return 2;
@@ -95,8 +128,92 @@ int main(int argc, char **argv) try {
         touch(root / "qwen3-asr-0.6b-qnn" / file);
     if (mode == "hotwords")
         std::ofstream(cpu / "qwen3_hotwords.txt") << "fixture";
+    const bool prewarm = mode == "prewarm" || mode == "prewarm-failure";
+    if (mode == "reuse" || mode == "fresh-marker" || prewarm)
+        touch(ar1 / "ar1-cache-cpu-fallback.txt");
+    if (prewarm || mode == "fresh-marker")
+        touch(ar1 / "ar1-prewarm-cpu-fallback.txt");
+#if defined(PV_TEST_JNI_STOP)
+    if (mode == "jni-start-stop-after-bind") {
+        runStopAfterBind(ar1.string());
+        std::cout << mode << ": native STOP prevented late readiness after bind; retry was ready\n";
+        return 0;
+    }
+    if (mode == "jni-start-bind-failure") {
+        runBindFailure(ar1.string());
+        std::cout << mode << ": occupied port was reported and retry opened the listener\n";
+        return 0;
+    }
+    if (mode == "jni-start-failure" || mode == "jni-start-stop") {
+        failCpuInit = mode == "jni-start-failure";
+        runStartupLifecycle(ar1.string(), failCpuInit);
+        std::cout << mode << ": no early readiness; start was cleared and retry accepted a connection\n";
+        return 0;
+    }
+    if (mode == "jni-stop-cold" || mode == "jni-stop-warm") {
+        const bool warm = mode == "jni-stop-warm";
+        if (warm) touch(ar1 / "ar1-cache-cpu-fallback.txt");
+        runBusyStop(ar1.string(), warm);
+        require(cpuStarts == 2 && cpuStops == 2);
+        require(streamStarts == (warm ? 3 : 2) && streamStarts == streamStops);
+        std::cout << mode << ": Busy, old EOF before STOP return, restart accepted reused id, "
+                  << cpuStarts << " recognizers and " << streamStarts << " streams released\n";
+        return 0;
+    }
+#endif
     stt::SttEngine engine;
+    failCpuInit = mode == "prewarm-failure";
     bool ok = engine.init(mode == "generic" ? cpu.string() : ar1.string(), "");
+    if (prewarm) {
+        require(ok && cpuStarts == 1 && streamStarts == 0 && engine.backendName() == "qwen3_asr_ar1_qnn");
+        const bool failedAttempt = failCpuInit;
+        failCpuInit = false;
+        float sample = 0;
+        const auto result = engine.recognize(std::span<const float>(&sample, 1), &running);
+        require(result && result->text == "CPU" && streamStarts == 1 && streamStops == 1);
+        require(cpuStarts == (failedAttempt ? 2 : 1));
+        return 0;
+    }
+    if (mode == "reuse" || mode == "fresh" || mode == "fresh-marker") {
+        require(ok && cpuStarts == 0);
+        float sample = 0;
+        auto call = [&] { return engine.recognize(std::span<const float>(&sample, 1), &running); };
+        auto good = [&] {
+            auto result = call();
+            require(result && result->text == "CPU" && streamStarts == streamStops);
+        };
+        good();
+        good();
+        if (mode != "reuse") {
+            require(cpuStarts == 2 && cpuStops == 2 && streamStarts == 2);
+            return 0;
+        }
+        require(cpuStarts == 1 && cpuStops == 0 && streamStarts == 2);
+        std::ofstream(cpu / "cpu_threads.txt") << 3;
+        good();
+        require(cpuStarts == 2 && cpuStops == 1);
+        failCpuResult = true;
+        auto failed = call();
+        require(!failed && failed.error() == stt::RecognitionError::BackendFailure && cpuStops == 2);
+        failCpuResult = false;
+        failCpuInit = true;
+        failed = call();
+        require(!failed && failed.error() == stt::RecognitionError::BackendFailure && cpuStarts == 3);
+        failCpuInit = false;
+        cancelCpuInit = true;
+        const int previousStreams = streamStarts;
+        auto cancelled = call();
+        require(!cancelled && cancelled.error() == stt::RecognitionError::Cancelled
+                && streamStarts == previousStreams && cpuStops == 3);
+        running = true;
+        cancelCpuInit = false;
+        good();
+        require(cpuStarts == 5 && cpuStops == 3);
+        require(engine.init(ar1.string(), "") && cpuStops == 4);
+        good();
+        require(cpuStarts == 6 && cpuStops == 4 && engine.backendName() == "qwen3_asr_ar1_qnn");
+        return 0;
+    }
     if (ok && (mode == "transcribe" || mode == "cancel" || mode == "healthy")) {
         float sample = 0;
         auto result = engine.recognize(std::span<const float>(&sample, 1), &running);

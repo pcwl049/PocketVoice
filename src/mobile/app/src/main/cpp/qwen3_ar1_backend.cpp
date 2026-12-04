@@ -1,6 +1,10 @@
 
 #include "qwen3_ar1_backend.h"
 #include "qwen3_ar1_utterance_vote.h"
+#if STT_QWEN_REPEAT_ABORT_TRIAL
+#include "qwen3_ar1_repeat.h"
+#endif
+#include "stt_engine.h"
 
 #include "quant_io_power.hpp"
 #include "qwen_mel.hpp"
@@ -234,6 +238,10 @@ struct Qwen3Ar1Backend::Impl {
           traceEnabled(std::filesystem::is_regular_file(bundle / "ar1-trace.txt")),
           nominalOnly(std::filesystem::is_regular_file(bundle / "ar1-nominal-only.txt")),
           disablePolling(std::filesystem::is_regular_file(bundle / "ar1-disable-polling.txt")),
+#if STT_QWEN_REPEAT_ABORT_TRIAL
+          abortRepeatedSuffix(width == 1024 && slots == 128 &&
+                              std::filesystem::is_regular_file(bundle / "ar1-abort-repeated-suffix.txt")),
+#endif
 #if STT_QWEN_STARTUP_PROBES
           graphFailureMarker(bundle / "ar1-inject-graph-failure-once.txt"),
 #endif
@@ -245,7 +253,7 @@ struct Qwen3Ar1Backend::Impl {
           halfRow(width), headRow(width), decodeMask(slots + 1),
           prefillStates(prefillRows * width), prefillMask(prefillRows * (slots + prefillRows)) {
         if (rope.size() != slots * 2 * headWidth || norm.size() != width ||
-            prefix.empty() || suffix.empty() || prefix.size() + suffix.size() + 1 >= slots ||
+            prefix.empty() || suffix.empty() || maxAudioSamples() == 0 ||
             !table || std::filesystem::file_size(bundle / "embedding.fp16") != vocabSize * width * sizeof(_Float16)) {
             throw std::runtime_error("Qwen3 AR1 assets do not match bundle variant");
         }
@@ -269,10 +277,29 @@ struct Qwen3Ar1Backend::Impl {
         }
     }
 
+    uint32_t maxAudioSamples(unsigned reservedTokens = 1) const noexcept {
+        // Both mel frontends pad to 0.5s and use a 160-sample hop. Each full
+        // 100-frame CNN window emits 13 tokens, and a partial one rounds up by 8.
+        // The prompt must leave at least one decode position. This is an
+        // ingress bound, not a guarantee that a transcript will reach EOS.
+        const auto fits = [this, reservedTokens](uint32_t samples) {
+            const size_t frames = std::max<uint32_t>(samples, 8000) / 160;
+            const size_t audioTokens = (frames / 100) * 13 + (frames % 100 + 7) / 8;
+            return prefix.size() + audioTokens + suffix.size() + reservedTokens <= slots;
+        };
+        uint32_t lo = 0;
+        uint32_t hi = sampleRate * (width == 1024 ? 8 : 24);
+        while (lo < hi) {
+            const uint32_t mid = lo + (hi - lo + 1) / 2;
+            if (fits(mid)) lo = mid;
+            else hi = mid - 1;
+        }
+        return lo;
+    }
+
     std::vector<int> transcribe(std::span<const float> pcm, const std::atomic<bool>* keepRunning) {
         const RequestCancellation cancellation(runtime, keepRunning);
-        const auto maxSamples = static_cast<size_t>(sampleRate * (width == 1024 ? 8 : 24));
-        if (pcm.empty() || pcm.size() > maxSamples) throw std::runtime_error("Audio outside validated AR1 range");
+        if (pcm.empty() || pcm.size() > maxAudioSamples()) throw std::runtime_error("Audio outside validated AR1 range");
         trace("request start");
         UtteranceVote vote(runtime.api.deviceGetInfrastructure, sampleThermalStatus,
                            nominalOnly, disablePolling, traceEnabled);
@@ -316,6 +343,11 @@ struct Qwen3Ar1Backend::Impl {
             trace(i ? "decode head complete" : "first head complete");
             tokens.push_back(token);
             if (token == 151643 || token == 151645) return tokens;
+#if STT_QWEN_REPEAT_ABORT_TRIAL
+            if (abortRepeatedSuffix && hasAr1RepeatedSuffix(tokens)) {
+                throw std::runtime_error("AR1 repeated token suffix before EOS");
+            }
+#endif
         }
         throw std::runtime_error("AR1 token budget exhausted before EOS");
     }
@@ -326,6 +358,9 @@ struct Qwen3Ar1Backend::Impl {
 
     const size_t width, slots, audioWidth;
     const bool traceEnabled, nominalOnly, disablePolling;
+#if STT_QWEN_REPEAT_ABORT_TRIAL
+    const bool abortRepeatedSuffix;
+#endif
 #if STT_QWEN_STARTUP_PROBES
     const std::filesystem::path graphFailureMarker;
 #endif
@@ -509,6 +544,17 @@ bool Qwen3Ar1Backend::init(const std::string& modelDir, const std::string& runti
         __android_log_print(ANDROID_LOG_ERROR, tag, "Init: %s", error.what());
     }
     return impl_ != nullptr;
+}
+
+uint32_t Qwen3Ar1Backend::maxAudioSamples() const noexcept {
+    return impl_ ? impl_->maxAudioSamples() : 0;
+}
+
+RecognitionTokenBudget Qwen3Ar1Backend::tokenBudget() const noexcept {
+    if (!impl_) return {};
+    // Validated for the 06-128 profile. Count the actual loaded prompt affixes.
+    const auto preferred = impl_->width == 1024 && impl_->slots == 128 ? impl_->maxAudioSamples(40) : 0;
+    return {static_cast<uint32_t>(impl_->width), static_cast<uint32_t>(impl_->slots), maxNewTokens, preferred};
 }
 
 std::optional<std::vector<int>> Qwen3Ar1Backend::transcribe(std::span<const float> audio,

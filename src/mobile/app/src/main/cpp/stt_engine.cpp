@@ -348,8 +348,11 @@ static std::expected<std::string, RecognitionError> generateQwen3Text(
     Qwen3QnnBackend& backend,
     Qwen3Tokenizer& tokenizer,
     const std::vector<int64_t>& promptIds,
-    const std::vector<float>& audioFeatures,
-    std::vector<int>* generatedTokenIds) {
+    const std::vector<float>& audioFeatures
+#if STT_QWEN_STARTUP_PROBES
+    , std::vector<int>* generatedTokenIds
+#endif
+) {
     if (promptIds.empty()) {
         return std::unexpected(RecognitionError::BackendFailure);
     }
@@ -361,6 +364,7 @@ static std::expected<std::string, RecognitionError> generateQwen3Text(
     std::vector<int64_t> localGenerated;
     localGenerated.reserve(kQwen3MaxNewTokens);
 
+#if STT_QWEN_STARTUP_PROBES
     // [DIAG-prompt] Log prompt tokens
     LOGI("[DIAG-prompt] prompt length: %d tokens (max_total_len=%d)", contextLen, maxSeqLen);
     for (size_t i = 0; i < std::min<size_t>(20, promptIds.size()); ++i) {
@@ -370,6 +374,10 @@ static std::expected<std::string, RecognitionError> generateQwen3Text(
         LOGI("[DIAG-prompt] ... (%zu more tokens)", promptIds.size() - 20);
     }
 
+#else
+    // Log only the prompt size, not its tokens.
+    LOGI("[DIAG-prompt] prompt length: %d tokens (max_total_len=%d)", contextLen, maxSeqLen);
+#endif
     // Prompt prefill: token-by-token (required by W=4 fixed-window decoder)
     int currentToken = static_cast<int>(promptIds.front());
     for (size_t i = 1; i < promptIds.size(); ++i) {
@@ -380,11 +388,13 @@ static std::expected<std::string, RecognitionError> generateQwen3Text(
         currentToken = static_cast<int>(promptIds[i]);
     }
 
+#if STT_QWEN_STARTUP_PROBES
     const int endOfTextId = tokenizer.getTokenId("<|endoftext|>");
     const int imEndId = tokenizer.getTokenId("<|im_end|>");
     LOGI("[DIAG-gen] stop ids: eos=%d im_end=%d endoftext=%d",
          tokenizer.getEosTokenId(), imEndId, endOfTextId);
 
+#endif
     int curLen = contextLen;
 
     for (int step = 0; step < kQwen3MaxNewTokens; ++step) {
@@ -408,16 +418,26 @@ static std::expected<std::string, RecognitionError> generateQwen3Text(
         const int eosId = tokenizer.getEosTokenId();
         if (step == 0 && eosId >= 0 && selectedId == eosId) {
             selectedId = argmaxFromLogitsAvoiding(logits, eosId);
+#if STT_QWEN_STARTUP_PROBES
             LOGI("[DIAG-gen] first token was eos=%d, retry selected=%d", eosId, selectedId);
+#else
+            LOGI("[DIAG-gen] first token was EOS, retried");
+#endif
         }
 
+#if STT_QWEN_STARTUP_PROBES
         if (step < 20) {
             LOGI("[DIAG-gen] step=%d, input=%d, argmax=%d, selected=%d, logits_sum=%.2f",
                  step, currentToken, nextId, selectedId, backend.getLastLogitsSum());
         }
 
+#endif
         if (isQwen3StopToken(tokenizer, selectedId)) {
+#if STT_QWEN_STARTUP_PROBES
             LOGI("[DIAG-gen] stop at step=%d token=%d", step, selectedId);
+#else
+            LOGI("[DIAG-gen] stop at step=%d", step);
+#endif
             break;
         }
 
@@ -426,6 +446,7 @@ static std::expected<std::string, RecognitionError> generateQwen3Text(
         ++curLen;
     }
 
+#if STT_QWEN_STARTUP_PROBES
     if (generatedTokenIds) {
         generatedTokenIds->clear();
         generatedTokenIds->reserve(localGenerated.size());
@@ -434,6 +455,7 @@ static std::expected<std::string, RecognitionError> generateQwen3Text(
         }
     }
 
+#endif
     const std::vector<int64_t> cleanedIds = cleanQwen3GeneratedIds(tokenizer, localGenerated);
     std::string text = tokenizer.decode(cleanedIds);
     removeUtf8ReplacementChars(&text);
@@ -482,6 +504,10 @@ struct SttEngine::Impl {
 #if STT_HAVE_QWEN_AR1
     std::unique_ptr<Qwen3Ar1Backend> qwenAr1;
     std::string qwenAr1CpuModelDir;
+    bool reuseAr1CpuFallback = false;
+    std::unique_ptr<SttEngine> ar1CpuFallback;
+    int ar1CpuThreads = 0;
+    std::string ar1CpuHotwords;
 #endif
     const SherpaOnnxOnlineRecognizer* recognizer = nullptr;
     const SherpaOnnxOfflineRecognizer* offlineRecognizer = nullptr;
@@ -625,6 +651,12 @@ SttEngine::~SttEngine() = default;
 
 #if STT_USE_QNN
 bool SttEngine::initQwen3Cpu(const std::string& qwen3CpuModelDir) {
+    return initQwen3Cpu(qwen3CpuModelDir, readCpuFallbackThreads(qwen3CpuModelDir),
+                       readTextFile(qwen3CpuModelDir + "/qwen3_hotwords.txt"));
+}
+
+bool SttEngine::initQwen3Cpu(const std::string& qwen3CpuModelDir, int cpuFallbackThreads,
+                            const std::string& hotwords) {
     m_initialized = false;
     m_impl = std::make_unique<Impl>();
     m_backendType = BackendType::Qwen3AsrCpu;
@@ -634,8 +666,6 @@ bool SttEngine::initQwen3Cpu(const std::string& qwen3CpuModelDir) {
     const auto qwen3CpuEncoderPath = qwen3CpuModelDir + "/encoder.int8.onnx";
     const auto qwen3CpuDecoderPath = qwen3CpuModelDir + "/decoder.int8.onnx";
     const auto qwen3CpuTokenizerPath = qwen3CpuModelDir + "/tokenizer";
-    std::string hotwords = readTextFile(qwen3CpuModelDir + "/qwen3_hotwords.txt");
-    const int cpuFallbackThreads = readCpuFallbackThreads(qwen3CpuModelDir);
 
     SherpaOnnxOfflineRecognizerConfig config;
     memset(&config, 0, sizeof(config));
@@ -683,6 +713,21 @@ bool SttEngine::initQwen3Cpu(const std::string& qwen3CpuModelDir) {
     LOGI("Initialized OK, backend=%s", m_backendName.c_str());
     return true;
 }
+
+#if STT_HAVE_QWEN_AR1
+std::expected<void, RecognitionError> SttEngine::cacheAr1CpuFallback(int threads, std::string hotwords,
+                                                                    const std::atomic<bool>* keepRunning) {
+    auto fallback = std::make_unique<SttEngine>();
+    if (!fallback->initQwen3Cpu(m_impl->qwenAr1CpuModelDir, threads, hotwords)) {
+        return std::unexpected(RecognitionError::BackendFailure);
+    }
+    if (keepRunning && !keepRunning->load()) return std::unexpected(RecognitionError::Cancelled);
+    m_impl->ar1CpuFallback = std::move(fallback);
+    m_impl->ar1CpuThreads = threads;
+    m_impl->ar1CpuHotwords = std::move(hotwords);
+    return {};
+}
+#endif
 #endif
 
 bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) {
@@ -708,7 +753,19 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
             backend->init(modelDir, qnnLibDir)) {
             m_impl->qwen3Tokenizer = std::move(tokenizer);
             m_impl->qwenAr1 = std::move(backend);
-            if (hasCpuFallback) m_impl->qwenAr1CpuModelDir = cpuDir;
+            if (hasCpuFallback) {
+                m_impl->qwenAr1CpuModelDir = cpuDir;
+#if STT_QWEN_CPU_CACHE_TRIAL
+                m_impl->reuseAr1CpuFallback = fileExists(modelDir + "/ar1-cache-cpu-fallback.txt");
+                if (m_impl->reuseAr1CpuFallback && fileExists(modelDir + "/ar1-prewarm-cpu-fallback.txt")) {
+                    if (cacheAr1CpuFallback(readCpuFallbackThreads(cpuDir), {}, nullptr)) {
+                        LOGI("AR1 startup CPU prewarm ready");
+                    } else {
+                        LOGW("AR1 startup CPU prewarm failed; CPU fallback remains lazy");
+                    }
+                }
+#endif
+            }
             m_backendType = BackendType::Qwen3Ar1Qnn;
             m_backendName = "qwen3_asr_ar1_qnn";
             m_initialized = true;
@@ -1395,6 +1452,28 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio,
         }
         if (cancelled()) return std::unexpected(RecognitionError::Cancelled);
         if (!m_impl->qwenAr1CpuModelDir.empty()) {
+            if (m_impl->reuseAr1CpuFallback) {
+                const auto& dir = m_impl->qwenAr1CpuModelDir;
+                const int threads = readCpuFallbackThreads(dir);
+                auto hotwords = readTextFile(dir + "/qwen3_hotwords.txt");
+                auto& cached = m_impl->ar1CpuFallback;
+                if (cached && (threads != m_impl->ar1CpuThreads || hotwords != m_impl->ar1CpuHotwords)) {
+                    cached.reset();
+                }
+                const bool warm = bool(cached);
+                if (!warm) {
+                    auto prepared = cacheAr1CpuFallback(threads, std::move(hotwords), keepRunning);
+                    if (!prepared) return std::unexpected(prepared.error());
+                }
+                LOGI("AR1 CPU fallback lifetime: %s", warm ? "reused" : "created");
+                LOGW("Qwen3 AR1 utterance retried on CPU");
+                auto outcome = cached->recognize(audio, keepRunning);
+                if ((!outcome && outcome.error() == RecognitionError::BackendFailure)
+                    || (!warm && cancelled())) {
+                    cached.reset();
+                }
+                return outcome;
+            }
             SttEngine fallback;
             if (fallback.initQwen3Cpu(m_impl->qwenAr1CpuModelDir)) {
                 LOGW("Qwen3 AR1 utterance retried on CPU");
@@ -1424,8 +1503,6 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio,
                 result.emotion = metadata.emotion;
                 result.event = metadata.event;
             }
-            LOGI("Result: \"%s\"", result.text.c_str());
-            LOGI("JSON: %s", res->json ? res->json : "null");
             SherpaOnnxDestroyOfflineRecognizerResult(res);
         } else {
             LOGI("Result is null");
@@ -1455,7 +1532,6 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio,
         const bool hasResult = res != nullptr;
         if (hasResult) {
             if (res->text) result.text = res->text;
-            LOGI("Result: \"%s\"", result.text.c_str());
             LOGI("Decode time: %ld ms (audio %ld ms)", decodeMs, audioMs);
             SherpaOnnxDestroyOfflineRecognizerResult(res);
         } else {
@@ -1487,7 +1563,6 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio,
         const bool hasResult = res != nullptr;
         if (hasResult) {
             if (res->text) result.text = res->text;
-            LOGI("Result: \"%s\"", result.text.c_str());
             LOGI("Decode time: %ld ms", decodeMs);
             __android_log_print(ANDROID_LOG_INFO, "STT_GATE_D3",
                 "backend=%s decode_ms=%ld audio_ms=%ld", m_backendName.c_str(), decodeMs, audioMs);
@@ -1514,7 +1589,6 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio,
         const bool hasResult = res != nullptr;
         if (hasResult) {
             if (res->text) result.text = res->text;
-            LOGI("Result: \"%s\"", result.text.c_str());
             SherpaOnnxDestroyOfflineRecognizerResult(res);
         } else {
             LOGI("Result is null");
@@ -1593,7 +1667,6 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio,
 
         result.text = std::move(text);
         const long audioMs = static_cast<long>(numSamples * 1000 / 16000);
-        LOGI("Result: \"%s\"", result.text.c_str());
         LOGI("Decode time: %ld ms (feat %ld ms, qnn %d ms)", decodeMs, featMs,
              m_impl->fireRedModelLib ? m_impl->fireRedModelLib->lastDecodeMs()
                                      : m_impl->fireRedCtcQnn->lastDecodeMs());
@@ -1625,7 +1698,6 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio,
         const bool hasResult = res != nullptr;
         if (hasResult) {
             if (res->text) result.text = res->text;
-            LOGI("Result: \"%s\"", result.text.c_str());
             LOGI("Decode time: %ld ms", decodeMs);
             __android_log_print(ANDROID_LOG_INFO, "STT_GATE_D3",
                 "backend=%s decode_ms=%ld audio_ms=%ld", m_backendName.c_str(), decodeMs, audioMs);
@@ -1674,9 +1746,7 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio,
         if (hasResult) {
             if (res->text) result.text = res->text;
             __android_log_print(ANDROID_LOG_INFO, "STT_GATE_D1",
-                "result=\"%s\"", result.text.c_str());
-            LOGI("Result: \"%s\"", result.text.c_str());
-            LOGI("JSON: %s", res->json ? res->json : "null");
+                "result=available");
             SherpaOnnxDestroyOfflineRecognizerResult(res);
         } else {
             __android_log_print(ANDROID_LOG_INFO, "STT_GATE_D1", "result=null");
@@ -1735,6 +1805,7 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio,
             return std::unexpected(RecognitionError::BackendFailure);
         }
 
+#if STT_QWEN_STARTUP_PROBES
         // [DIAG-audio-features] Log trimmed audio features range
         {
             float minVal = std::numeric_limits<float>::max();
@@ -1751,6 +1822,7 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio,
                  decoderAudioFeatures.size(), minVal, maxVal, sum, nonzero);
         }
 
+#endif
         m_impl->qwen3QnnBackend->resetState();
 
         int promptAudioTokenLen = 0;
@@ -1773,22 +1845,26 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio,
             }
         }
 
+#if STT_QWEN_STARTUP_PROBES
         std::vector<int> generatedTokens;
+#endif
         auto decoded = generateQwen3Text(
             *m_impl->qwen3QnnBackend,
             *m_impl->qwen3Tokenizer,
             promptIds,
-            decoderAudioFeatures,
-            &generatedTokens);
+            decoderAudioFeatures
+#if STT_QWEN_STARTUP_PROBES
+            , &generatedTokens
+#endif
+        );
         if (!decoded) return std::unexpected(decoded.error());
         result.text = std::move(*decoded);
 
-        LOGI("Decoded text: %s", result.text.c_str());
-
-
+#if STT_QWEN_STARTUP_PROBES
         // Gate 3: dump per-step diagnostic records
         m_impl->qwen3QnnBackend->dumpDiagRecords();
 
+#endif
         LOGI("Qwen3 QNN recognition completed");
         return result;
     }
@@ -1837,8 +1913,6 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio,
             result.emotion = metadata.emotion;
             result.event = metadata.event;
         }
-        LOGI("Result: \"%s\"", result.text.c_str());
-        LOGI("JSON: %s", res->json ? res->json : "null");
         SherpaOnnxDestroyOnlineRecognizerResult(res);
     } else {
         LOGI("Result is null");
@@ -1858,6 +1932,24 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
 
 bool SttEngine::isInitialized() const {
     return m_initialized;
+}
+
+uint32_t SttEngine::maxAudioSamples() const noexcept {
+#if STT_HAVE_QWEN_AR1
+    if (m_backendType == BackendType::Qwen3Ar1Qnn && m_impl->qwenAr1) {
+        return m_impl->qwenAr1->maxAudioSamples();
+    }
+#endif
+    return 0;
+}
+
+RecognitionTokenBudget SttEngine::tokenBudget() const noexcept {
+#if STT_HAVE_QWEN_AR1
+    if (m_backendType == BackendType::Qwen3Ar1Qnn && m_impl->qwenAr1) {
+        return m_impl->qwenAr1->tokenBudget();
+    }
+#endif
+    return {};
 }
 
 BackendType SttEngine::backendType() const {

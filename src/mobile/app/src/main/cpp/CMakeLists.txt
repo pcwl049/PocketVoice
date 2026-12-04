@@ -5,7 +5,20 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 option(STT_QWEN_STARTUP_PROBES "Run experimental Qwen decoder diagnostics at startup" OFF)
+option(STT_QWEN_CPU_CACHE_TRIAL "Enable the isolated Qwen AR1 CPU lifetime trial" OFF)
+option(STT_QWEN_REPEAT_ABORT_TRIAL "Enable the isolated Qwen AR1 repeat abort trial" OFF)
+option(STT_STAGE_AUDIO_TRIAL "Enable the isolated staged PCM trial" OFF)
 option(STT_USE_QNN "Link against sherpa-onnx QNN Android libraries" OFF)
+
+if(STT_QWEN_CPU_CACHE_TRIAL)
+    add_compile_definitions(STT_QWEN_CPU_CACHE_TRIAL=1)
+endif()
+if(STT_QWEN_REPEAT_ABORT_TRIAL)
+    set_property(SOURCE qwen3_ar1_backend.cpp APPEND PROPERTY COMPILE_DEFINITIONS STT_QWEN_REPEAT_ABORT_TRIAL=1)
+endif()
+if(STT_STAGE_AUDIO_TRIAL)
+    set_property(SOURCE jni_bridge.cpp APPEND PROPERTY COMPILE_DEFINITIONS STT_STAGE_AUDIO_TRIAL=1)
+endif()
 
 set(SHERPA_ONNX_DIR "${CMAKE_SOURCE_DIR}/../../../../../../third_party")
 set(SHERPA_ONNX_ANDROID_LIB_DIR "${SHERPA_ONNX_DIR}/lib/android/${ANDROID_ABI}")
@@ -87,6 +100,7 @@ add_library(stt_native SHARED
     text_postprocess.h
     runtime_state.cpp
     runtime_state.h
+    local_history.cpp
     jni_bridge.cpp
     $<TARGET_OBJECTS:stt_vendor_objects>
 )

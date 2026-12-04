@@ -221,6 +221,12 @@ def measure(run, short, cpu_hz, require_current_evidence=False):
                 source=decision_source, samples=len(decisions), requests=len(rows),
                 reasons=dict(Counter(reason for _, _, reason, _, _ in decisions)),
                 natural_downshifts=natural_downshifts(segments, decisions))
+            if artifact.get("polling_mode") == "default":
+                if ({decision[0] for decision in decisions} != set(segments)
+                        or any(reason != "thermal_state" or
+                               (vote, polling) != (("turbo", 9999) if thermal in (0, 1) else ("nominal", 0))
+                               for _, thermal, reason, vote, polling in decisions)):
+                    raise ValueError("Missing or inconsistent evidence for the default polling policy")
     if segment_base is not None:
         confirmed = set()
         for _, heads, _, _ in traces:
@@ -233,6 +239,8 @@ def measure(run, short, cpu_hz, require_current_evidence=False):
             raise ValueError(f"Missing fresh HTP inference for {len(segments) - len(confirmed)} soak requests")
     if summary.get("head_trace_errors"):
         report["head_trace_errors"] = summary["head_trace_errors"]
+    if "polling_mode" in artifact:
+        report["polling_mode"] = artifact["polling_mode"]
 
     samples = []
     if require_current_evidence or "cleanup_verified" in summary:
