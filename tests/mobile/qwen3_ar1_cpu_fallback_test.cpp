@@ -10,6 +10,9 @@
 #include <iostream>
 #include <stdexcept>
 #if defined(PV_TEST_JNI_STOP)
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
 #include "jni_busy_stop_fixture.h"
 #endif
 namespace fs = std::filesystem;
@@ -26,6 +29,15 @@ static void require(bool x) {
 int __android_log_print(int, const char *, const char *format, ...) {
 #if defined(PV_TEST_JNI_STOP)
     if (std::strcmp(format, "Server listening on port 27000") == 0) ++readinessLogCount;
+    if (std::strncmp(format, "PV_QUEUE", 8) == 0 && std::getenv("PV_TEST_QUEUE_LOG")) {
+        char message[256];
+        std::va_list arguments;
+        va_start(arguments, format);
+        const int length = std::vsnprintf(message, sizeof(message), format, arguments);
+        va_end(arguments);
+        if (length < 0 || static_cast<size_t>(length) >= sizeof(message)) std::abort();
+        std::fprintf(stderr, "12-05 00:00:00.000 %d 0 I STT_Native: %s\n", getpid(), message);
+    }
 #else
     (void)format;
 #endif
