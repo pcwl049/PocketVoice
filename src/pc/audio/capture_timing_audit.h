@@ -12,6 +12,7 @@
 #include <string_view>
 #include <windows.h>
 #include <bcrypt.h>
+#include <psapi.h>
 
 #pragma comment(lib, "bcrypt.lib")
 
@@ -42,6 +43,11 @@ public:
     bool enabled() const { return m_file != nullptr; }
     bool contentHashes() const { return m_sha != nullptr; }
     bool audioProvenance() const { return enabled() && m_audioProvenance; }
+
+    bool replayOpened() {
+        m_replayResourceOpened = replayMemory("opening");
+        return m_replayResourceOpened;
+    }
 
     void replayProgress(size_t samples) {
         LARGE_INTEGER time{};
@@ -152,14 +158,31 @@ public:
     }
 
     bool finish(bool captureOk) {
+        const bool resourceOk = !m_replayResourceOpened || replayMemory("closing");
         std::lock_guard lock(m_mutex);
         if (m_hashFailed || std::ferror(m_file)) return false;
-        const bool wrote = std::fprintf(m_file, "{\"type\":\"end\",\"capture_ok\":%d}\n", captureOk) > 0;
+        const bool wrote = std::fprintf(m_file, "{\"type\":\"end\",\"capture_ok\":%d}\n", captureOk && resourceOk) > 0;
         const bool flushed = std::fflush(m_file) == 0;
-        return wrote && flushed;
+        return resourceOk && wrote && flushed;
     }
 
 private:
+    bool replayMemory(const char* phase) {
+        PROCESS_MEMORY_COUNTERS counters{};
+        counters.cb = sizeof(counters);
+        LARGE_INTEGER before{}, after{};
+        if (!QueryPerformanceCounter(&before)
+            || !GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))
+            || !QueryPerformanceCounter(&after)
+            || counters.WorkingSetSize == 0 || counters.PeakWorkingSetSize < counters.WorkingSetSize) return false;
+        std::lock_guard lock(m_mutex);
+        return std::fprintf(m_file, "{\"type\":\"replay_resource\",\"phase\":\"%s\","
+                            "\"qpc_before\":%lld,\"qpc_after\":%lld,\"pc_working_set_bytes\":%zu,"
+                            "\"pc_peak_working_set_bytes\":%zu}\n",
+                            phase, before.QuadPart, after.QuadPart, counters.WorkingSetSize,
+                            counters.PeakWorkingSetSize) > 0;
+    }
+
     static unsigned long long number(uint64_t value) { return static_cast<unsigned long long>(value); }
 
     std::array<char, 65> sha256(std::span<const uint8_t> bytes) {
@@ -186,6 +209,7 @@ private:
     uint64_t m_vadWindows = 0;
     bool m_hashFailed = false;
     bool m_audioProvenance = false;
+    bool m_replayResourceOpened = false;
     std::mutex m_mutex;
 };
 

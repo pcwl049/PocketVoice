@@ -107,6 +107,7 @@ def reconcile(records, received=None, received_audio=None):
     audio, fragments, stable = defaultdict(list), defaultdict(list), {}
     datagrams, packets, plans, windows = [], [], {}, {}
     replay_progress = []
+    replay_resources = []
     for row in records[1:-1]:
         kind = row["type"]
         if kind == "packet":
@@ -120,6 +121,17 @@ def reconcile(records, received=None, received_audio=None):
                      and row["qpc_ticks"] > replay_progress[-1]["qpc_ticks"])
                     or (not replay_progress and row["samples"] == 0), "Unordered replay progress")
             replay_progress.append(row)
+            continue
+        if kind == "replay_resource":
+            expected = ("opening", "closing")
+            require(header.get("input") == "realtime_wav" and not provenance
+                    and len(replay_resources) < len(expected) and row["phase"] == expected[len(replay_resources)]
+                    and all(type(row[key]) is int for key in ("qpc_before", "qpc_after", "pc_working_set_bytes",
+                                                             "pc_peak_working_set_bytes"))
+                    and 0 < row["qpc_before"] <= row["qpc_after"]
+                    and 0 < row["pc_working_set_bytes"] <= row["pc_peak_working_set_bytes"],
+                    "Invalid replay resource observation")
+            replay_resources.append(row)
             continue
         if kind == "vad_window" and provenance:
             identifier, generation, padded_first, speech_first, speech_end, padded_end = (
@@ -173,6 +185,14 @@ def reconcile(records, received=None, received_audio=None):
     if header.get("input") == "realtime_wav":
         require(len(replay_progress) >= 2 and not packets and not provenance,
                 "Replay audit lacks measured progress or contains WASAPI provenance")
+        if replay_resources:
+            require(len(replay_resources) == 2
+                    and records[-2] is replay_resources[1]
+                    and replay_resources[0]["qpc_after"] <= replay_progress[0]["qpc_ticks"]
+                    and replay_progress[-1]["qpc_ticks"] <= replay_resources[1]["qpc_before"]
+                    and all(row["qpc_ticks"] <= replay_resources[1]["qpc_before"] for row in datagrams)
+                    and replay_resources[0]["pc_peak_working_set_bytes"] <= replay_resources[1]["pc_peak_working_set_bytes"],
+                    "Replay resource readings do not bracket the playback")
 
     admitted = {}
     resolved = set()

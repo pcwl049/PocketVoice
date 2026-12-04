@@ -139,6 +139,20 @@ class DeliveryAuditTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Invalid replay progress"):
             reconcile(events)
 
+    def test_replay_resource_pair_brackets_the_last_datagram(self):
+        events = fixtures(True)
+        events[0].update(input="realtime_wav", audio_provenance=0)
+        opening = dict(type="replay_resource", phase="opening", qpc_before=1, qpc_after=2,
+                       pc_working_set_bytes=100, pc_peak_working_set_bytes=150)
+        closing = dict(opening, phase="closing", qpc_before=1000, qpc_after=1001, pc_peak_working_set_bytes=200)
+        events[1:1] = [opening, dict(type="replay_progress", samples=0, qpc_ticks=3),
+                       dict(type="replay_progress", samples=16, qpc_ticks=8)]
+        events.insert(-1, closing)
+        self.assertTrue(reconcile(events)["complete_pc_delivery"])
+        closing.update(qpc_before=100, qpc_after=101)
+        with self.assertRaisesRegex(ValueError, "do not bracket"):
+            reconcile(events)
+
 
 if __name__ == "__main__":
     unittest.main()

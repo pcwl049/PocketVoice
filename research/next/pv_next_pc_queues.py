@@ -154,7 +154,8 @@ def reconcile(rows):
             require(type(row.get("qpc_ticks")) is int and row["qpc_ticks"] > 0, "Invalid PC queue clock")
             (audio if kind == "audio_flow" else text).append(row)
         else:
-            require(kind in {"packet", "vad_window", "stage", "audio_plan", "stable_text", "replay_progress"},
+            require(kind in {"packet", "vad_window", "stage", "audio_plan", "stable_text", "replay_progress",
+                             "replay_resource"},
                     "Unknown or repeated PC audit boundary")
     for group in (audio, text):
         require(all(left["qpc_ticks"] <= right["qpc_ticks"] for left, right in zip(group, group[1:])),

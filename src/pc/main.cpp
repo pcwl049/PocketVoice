@@ -930,6 +930,11 @@ static int runWavVadMode(const std::string& wavPath, bool simulateLivePadding, b
         g_preRollBuffer.clear();
     }
 
+    if (realtime && g_captureTiming.enabled() && !g_captureTiming.replayOpened()) {
+        printf("[Error] Could not record replay process memory\n");
+        clearVadPaddingSource();
+        return 1;
+    }
     const size_t chunkSize = 1600;
     const auto replayStart = std::chrono::steady_clock::now();
     if (realtime && g_captureTiming.enabled()) g_captureTiming.replayProgress(0);
