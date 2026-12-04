@@ -1,5 +1,12 @@
+from io import StringIO
+from itertools import count
+import json
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
+import pv_next_android_resources as resources
+from pv_next_android_resource_verify import verify
 from pv_next_android_resources import memory_sample, service_snapshot
 
 
@@ -63,6 +70,63 @@ class AndroidResourceTests(unittest.TestCase):
         raw += "  User 10 active services:\n    isForeground" + foreground
         with self.assertRaisesRegex(ValueError, "resource field"):
             service_snapshot(raw, 17)
+
+    def capture(self, output, *, foreground_missing=False, fgs_each_sample=True):
+        boot = "1b26adca-5cbd-43b9-87e5-33ea1f647a20"
+        service_reads = count(1)
+        process = stat(17, 504)
+
+        def shell(*args):
+            if args[0] == "cat":
+                return boot
+            if args[0] == "pidof":
+                return "17"
+            if args[0] == "dumpsys":
+                state = "false" if next(service_reads) == 3 and foreground_missing else "true"
+                return ACTIVE + service("com.stt.mobile/.SttForegroundService", foreground=state)
+            if "__PV_STAT__" in args[0]:
+                return memory(process, process)
+            self.assertTrue(args[0].startswith("su -c "))
+            return process + "\nUid:\t10497\t10497\t10497\t10497"
+
+        with (patch.object(resources, "inspect_device", return_value={"status": "candidate_installed"}),
+              patch.object(resources.time, "get_clock_info",
+                           return_value=SimpleNamespace(implementation="QueryPerformanceCounter()")),
+              patch.object(resources.time, "perf_counter", return_value=0),
+              patch.object(resources.time, "perf_counter_ns", side_effect=count(1)),
+              patch.object(resources.time, "sleep")):
+            resources.collect(shell, 17, "a" * 64, 2, 15, not fgs_each_sample, output,
+                              fgs_each_sample=fgs_each_sample)
+        return [json.loads(line) for line in output.getvalue().splitlines()]
+
+    def test_periodic_fgs_capture_has_closed_and_recomputable_pairs(self):
+        rows = self.capture(StringIO())
+        report = verify(rows)
+        self.assertEqual(report["pid"], 17)
+        self.assertEqual(report["foreground_opening_qpc_ns"], [1, 2])
+        self.assertEqual(report["foreground_closing_qpc_ns"], [11, 12])
+        self.assertEqual(report["samples"], [
+            dict(sequence=1, memory_qpc_ns=[3, 4], foreground_qpc_ns=[5, 6],
+                 android_peak_rss_bytes=245760, android_pss_bytes=102400),
+            dict(sequence=2, memory_qpc_ns=[7, 8], foreground_qpc_ns=[9, 10],
+                 android_peak_rss_bytes=245760, android_pss_bytes=102400),
+        ])
+        rows[2]["android_pss_bytes"] += 1024
+        with self.assertRaisesRegex(ValueError, "differs from its raw process record"):
+            verify(rows)
+
+    def test_missing_periodic_fgs_does_not_close_the_capture(self):
+        output = StringIO()
+        with self.assertRaisesRegex(ValueError, "not foreground"):
+            self.capture(output, foreground_missing=True)
+        rows = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(rows[-1]["type"], "memory")
+        with self.assertRaisesRegex(ValueError, "Missing closure"):
+            verify(rows)
+        legacy = self.capture(StringIO(), fgs_each_sample=False)
+        self.assertEqual([row["phase"] for row in legacy if row["type"] == "fgs_snapshot"], ["opening", "closing"])
+        with self.assertRaisesRegex(ValueError, "per-sample"):
+            verify(legacy)
 
 
 if __name__ == "__main__":

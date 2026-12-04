@@ -1,4 +1,4 @@
-"""Read ordinary PocketVoice process memory and optional foreground-service bookends."""
+"""Read ordinary PocketVoice process memory and foreground-service snapshots."""
 
 import argparse
 from hashlib import sha256
@@ -74,7 +74,7 @@ def service_snapshot(raw, pid, uid=None):
                 android_foreground_service=True, raw_sha256=sha256(raw.encode("utf-8")).hexdigest())
 
 
-def collect(shell, pid, apk, count, interval, observe_fgs, output):
+def collect(shell, pid, apk, count, interval, observe_fgs, output, *, fgs_each_sample=False):
     require(0 < pid < 2**31 and valid_hash(apk) and count > 0 and math.isfinite(interval) and interval > 0,
             "Expected a PID, exact signed APK digest and positive sampling cadence")
     require("QueryPerformanceCounter" in time.get_clock_info("perf_counter").implementation,
@@ -104,7 +104,7 @@ def collect(shell, pid, apk, count, interval, observe_fgs, output):
         stat, uid_line = raw.splitlines()
         return (*process_identity(stat), int(one(r"^Uid:[ \t]+(\d+)\b", uid_line)))
 
-    def sample_service(phase):
+    def sample_service(phase, sequence=None):
         same_identity()
         require(read_identity() == (pid, start, uid), "Android process changed before foreground observation")
         before = time.perf_counter_ns()
@@ -112,18 +112,25 @@ def collect(shell, pid, apk, count, interval, observe_fgs, output):
         after = time.perf_counter_ns()
         same_identity()
         require(read_identity() == (pid, start, uid), "Android process changed during foreground observation")
-        write(dict(type="fgs_snapshot", phase=phase, pc_before_ns=before, pc_after_ns=after,
-                   snapshot=service_snapshot(raw, pid, uid), service_dump=raw))
+        row = dict(type="fgs_snapshot", phase=phase, pc_before_ns=before, pc_after_ns=after,
+                   snapshot=service_snapshot(raw, pid, uid), service_dump=raw)
+        if sequence is not None:
+            row["sample_sequence"] = sequence
+        write(row)
 
     same_identity()
     observed_pid, start, uid = read_identity()
     require(observed_pid == pid, "Initial Android process stat does not match the selected PID")
-    write(dict(type="header", clock="windows_qpc_ns", endpoint=SERIAL, installed_apk_sha256=apk,
-               boot_id=boot, pid=pid, uid=uid, process_start_ticks=start, foreground_bookends=observe_fgs))
-    if observe_fgs:
+    bookends = observe_fgs or fgs_each_sample
+    header = dict(type="header", clock="windows_qpc_ns", endpoint=SERIAL, installed_apk_sha256=apk,
+                  boot_id=boot, pid=pid, uid=uid, process_start_ticks=start, foreground_bookends=bookends)
+    if fgs_each_sample:
+        header["foreground_each_sample"] = True
+    write(header)
+    if bookends:
         sample_service("opening")
     due = time.perf_counter()
-    for _ in range(count):
+    for sequence in range(1, count + 1):
         delay = due - time.perf_counter()
         if delay > 0:
             time.sleep(delay)
@@ -136,12 +143,17 @@ def collect(shell, pid, apk, count, interval, observe_fgs, output):
         require(uid == sample["uid"] and sample["android_peak_rss_bytes"] >= peak,
                 "Android process UID or RSS high-water mark changed")
         peak = sample["android_peak_rss_bytes"]
-        write(dict(type="memory", pc_before_ns=before, pc_after_ns=after, raw=raw, **sample))
+        row = dict(type="memory", pc_before_ns=before, pc_after_ns=after, raw=raw, **sample)
+        if fgs_each_sample:
+            row["sample_sequence"] = sequence
+        write(row)
+        if fgs_each_sample:
+            sample_service("periodic", sequence)
         due += interval
         now = time.perf_counter()
         if due <= now:
             due = now + interval
-    if observe_fgs:
+    if bookends:
         sample_service("closing")
     require(inspect_device(shell, apk, None, "onyx")["status"] == "candidate_installed",
             "Ordinary APK changed during the resource observation")
@@ -157,12 +169,15 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--samples", type=int, required=True)
     parser.add_argument("--interval", type=float, default=15)
-    parser.add_argument("--fgs-bookends", action="store_true")
+    foreground = parser.add_mutually_exclusive_group()
+    foreground.add_argument("--fgs-bookends", action="store_true")
+    foreground.add_argument("--fgs-each-sample", action="store_true",
+                            help="Collect a verified foreground-service snapshot for every sample and at both bookends")
     parser.add_argument("--adb", default="adb")
     args = parser.parse_args()
     with args.out.open("x", encoding="utf-8") as file:
         collect(adb_shell(args.adb, SERIAL), args.pid, args.apk_sha256,
-                args.samples, args.interval, args.fgs_bookends, file)
+                args.samples, args.interval, args.fgs_bookends, file, fgs_each_sample=args.fgs_each_sample)
 
 
 if __name__ == "__main__":
