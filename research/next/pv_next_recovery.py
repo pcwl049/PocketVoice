@@ -3,18 +3,53 @@ import argparse
 from pathlib import Path
 
 from pv_next_confirmation_blind import statement_bytes, verify_custody
-from pv_next_decisions import bind_arm, confirmation_inputs, decide, read_json, receipt
+from pv_next_decisions import bind_arm, confirmation_inputs, decide, receipt, receipt_json
 from pv_next_eval import clean, load_jsonl, require, utc_time, valid_hash
 
 
 IDENTITY = {"configuration_sha256", "pc_sha256", "android_sha256",
             "android_signer_sha256", "model_manifest_sha256"}
+CAPTURE_METHOD = "separate-recovery-captures-v1"
+MARKERS = {"private_app_marker_sha256", "local_model_marker_sha256"}
 
 
 def verify_identity(value):
     require(isinstance(value, dict) and value.keys() == IDENTITY | {"effective_backend"}
             and all(valid_hash(value[key]) for key in IDENTITY) and clean(value["effective_backend"]),
             "Incomplete recovery configuration or artifact identity")
+
+
+def verify_state_manifest(value):
+    require(value.keys() == MARKERS and all(valid_hash(digest) for digest in value.values()),
+            "Retained-state manifest must cover private and model data")
+
+
+def verify_captures(root, row, frozen, used_sources):
+    operator, operator_sha = receipt_json(root, row["observation_capture"])
+    require(all(operator[key] == row[key] for key in (
+        "case", "run_id", "device_id", "operator_id", "entrypoint", "before", "after",
+        "observed_at",
+    )) and operator["automatic"] is row["automatic"] and operator["generic_mode"] is row["generic_mode"],
+            "Operator capture differs from the claimed transition")
+    for moment in ("before", "after"):
+        state, digest = receipt_json(root, operator["retained_" + moment])
+        verify_state_manifest(state)
+        require(digest == row[f"retained_{moment}_sha256"], "Retained-state readback differs from the observation")
+
+    probe = row["recovery_probe"]
+    display, display_sha = receipt_json(root, probe["display_observation"])
+    require(all(display[key] == row[key] for key in ("case", "run_id", "device_id", "observer_id"))
+            and display["operator_capture_sha256"] == operator_sha and utc_time(display["observed_at"]) > frozen
+            and all(display[key] == probe[key] for key in (
+                "observation_id", "audio_sha256", "input", "surface", "outcome", "rendered_text_sha256",
+            )), "Independent display observation differs from its recovery case or publication")
+
+    for source in (operator["transition_trace"], display["raw_capture"]):
+        path = receipt(root, source)
+        require(path.stat().st_size > 0 and source["sha256"] not in used_sources
+                and source["sha256"] not in (operator_sha, display_sha),
+                "Recovery cases require distinct nonempty original transition and display captures")
+        used_sources.add(source["sha256"])
 
 
 def measure_recovery(root, rows, settings, run, frozen, automatic, manual):
@@ -31,11 +66,11 @@ def measure_recovery(root, rows, settings, run, frozen, automatic, manual):
     require(any(targets["previous version"][key] != start[key] for key in ("pc_sha256", "android_sha256")),
             "Previous-version rollback must name a prior artifact")
 
-    state, state_sha = read_json(receipt(root, settings["retained_state"]))
-    markers = {"private_app_marker_sha256", "local_model_marker_sha256"}
-    require(state.keys() == markers and all(valid_hash(value) for value in state.values()),
-            "Frozen retained-state manifest must cover private and model data")
-    outcomes, proof_ids, captures = {}, set(), set()
+    state, state_sha = receipt_json(root, settings["retained_state"])
+    verify_state_manifest(state)
+    method = settings.get("capture_method")
+    require(method in (None, CAPTURE_METHOD), "Unsupported frozen recovery capture method")
+    outcomes, proof_ids, captures, used_sources = {}, set(), set(), set()
     for row in rows:
         case = row["case"]
         require(case in expected and case not in outcomes, "Unexpected or repeated recovery case")
@@ -63,6 +98,10 @@ def measure_recovery(root, rows, settings, run, frozen, automatic, manual):
                      or (probe["outcome"] == "not_published" and probe["rendered_text_sha256"] is None)),
                 "Missing or reused independently observed post-recovery publication")
         proof_ids.add(identifier)
+        if method == CAPTURE_METHOD:
+            verify_captures(root, row, frozen, used_sources)
+        else:
+            require("display_observation" not in probe, "Freeze the separate recovery capture method")
         failed = []
         if row["automatic"] != (case in automatic):
             failed.append("wrong recovery control")

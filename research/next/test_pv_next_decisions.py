@@ -343,6 +343,39 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(outcomes["crash"]["failures"], ["no visible publication after recovery"])
         self.assertEqual(outcomes["previous version"]["failures"], ["retained state changed"])
 
+        self.prereg["g12"]["capture_method"] = "separate-recovery-captures-v1"
+        self.evidence["preregistration"] = self.receipt(self.put("prereg.json", self.prereg))
+        rows[0]["automatic"] = True
+        rows[1]["recovery_probe"].update(outcome="published", rendered_text_sha256=sha("result"))
+        absent["retained_after_sha256"] = state["sha256"]
+        displays = {}
+        for row in rows:
+            case = row["case"]
+            trace_file = self.receipt(self.put(f"{case}.trace", {"fixture_transition": case}))
+            operator = {name: row[name] for name in ("case", "run_id", "device_id", "operator_id", "entrypoint",
+                                                     "before", "after", "automatic", "generic_mode", "observed_at")}
+            operator.update(retained_before=state, retained_after=state, transition_trace=trace_file)
+            row["observation_capture"] = self.receipt(self.put(f"{case}.operator.json", operator))
+            probe = row["recovery_probe"]
+            display = {name: row[name] for name in ("case", "run_id", "device_id", "observer_id", "observed_at")}
+            display.update(probe, operator_capture_sha256=row["observation_capture"]["sha256"],
+                           raw_capture=self.receipt(self.put(f"{case}.display", {"fixture_display": case})))
+            displays[case] = display
+            probe["display_observation"] = self.receipt(self.put(f"{case}.display.json", display))
+        seal("separate-recovery-captures")
+        self.assertEqual(gate(trust)["status"], "pass")
+
+        first, second = rows[:2]
+        first_probe, second_probe = first["recovery_probe"], second["recovery_probe"]
+        old_capture = second_probe["display_observation"]
+        second_probe["display_observation"] = first_probe["display_observation"]
+        self.assertIn("differs from its recovery case", gate(trust)["missing"][0])
+        second_probe["display_observation"] = old_capture
+        display = displays[second["case"]]
+        display["raw_capture"] = displays[first["case"]]["raw_capture"]
+        second_probe["display_observation"] = self.receipt(self.put("copied.display.json", display))
+        self.assertIn("distinct nonempty original", gate(trust)["missing"][0])
+
     @patch.object(decisions, "validate_core_cohort", return_value={})
     def test_stability_seals_actual_sends_and_counts_boundary_violations(self, _cohort):
         from pv_next_confirmation_blind import statement_bytes
