@@ -23,7 +23,10 @@ class ReplayTests(unittest.TestCase):
         ]
         measured = summarize_requests(plan, observations)
         self.assertEqual((measured["terminal_requests"], measured["p95_start_lag_ns"]), (1, 5))
-        self.assertIsNone(summarize_requests(plan, observations[:-1])["elapsed_ns"])
+        partial = summarize_requests(plan, observations[:-1])
+        self.assertIsNone(partial["elapsed_ns"])
+        self.assertEqual(partial["observed_through_sample"], 16000)
+        self.assertEqual(partial["observed_to_last_terminal_ns"], 1000000010)
         wrong_deadline = observations.copy()
         wrong_deadline[3] = wrong_deadline[3].replace("deadline_ns=1000000010", "deadline_ns=1000000000")
         with self.assertRaisesRegex(ValueError, "Invalid request pacing"):

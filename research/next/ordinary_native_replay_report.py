@@ -65,6 +65,8 @@ def summarize_requests(plan, requests):
                 and elapsed >= max(expected_ns, previous_finish - origin), "Terminal counts or elapsed time disagree")
     return dict(pid=int(identity["pid"]), origin_ns=origin, planned_requests=len(windows), terminal_requests=len(records),
                 failures=failures, nonempty=nonempty, init_ns=int(ready["init_ns"]), elapsed_ns=elapsed,
+                observed_through_sample=windows[len(records) - 1][1] if records else 0,
+                observed_to_last_terminal_ns=previous_finish - origin,
                 planned_ns=expected_ns, p95_start_lag_ns=percentile(lags, 0.95),
                 max_start_lag_ns=max(lags, default=None), p95_decode_ns=percentile(decode, 0.95),
                 max_decode_ns=max(decode, default=None), peak_rss_kib=max(peaks, default=None))
@@ -124,16 +126,20 @@ def main():
     require(exit_code == host_exit, "Device and host exit codes disagree")
     measured = requests["elapsed_ns"]
     resources = summarize_resources((args.run / "resources.log").read_text().splitlines(), requests["pid"],
-                                    requests["origin_ns"], measured)
+                                    requests["origin_ns"],
+                                    measured if measured is not None else requests["observed_to_last_terminal_ns"])
+    resources["active_window"] = "completed_replay" if measured is not None else "observed_prefix"
     completed = (exit_code == 0 and measured is not None and requests["failures"] == 0
                  and requests["nonempty"] > 0 and measured * 100 <= requests["planned_ns"] * 101)
     cleaned = anchor.get("cleaned_owned_scratch")
     if cleaned is not None:
         require(cleaned is True and anchor["daily_apk_after"] == anchor["daily_apk_before"],
                 "Owned device scratch or daily package identity was not preserved")
+    stop_path = args.run / "stop-reason.txt"
+    stop_reason = stop_path.read_text().strip() if stop_path.is_file() else None
     print(json.dumps(dict(scope="direct_engine_development_replay", complete=completed, exit_code=exit_code,
                           apk_sha256=anchor["apk_sha256"], plan_sha256=plan_sha, requests=requests,
-                          resources=resources, cleaned_owned_scratch=cleaned,
+                          resources=resources, stop_reason=stop_reason, cleaned_owned_scratch=cleaned,
                           ordinary_app_acceptance=False), indent=2))
 
 
