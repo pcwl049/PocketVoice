@@ -263,6 +263,33 @@ def quality(gate, policy, policy_sha, evidence, root, result):
     )
 
 
+def decide_zero_calibration(policy, indexed, result):
+    gate = next(item for item in policy["gates"] if item["id"] == "G01")
+    required = {f"G{i:02}" for i in range(2, 7)}
+    if (policy["status"] != "frozen" or set(gate["required_gates"]) != required
+            or type(gate["calibration_seconds"]) is not int or gate["calibration_seconds"] != 0
+            or gate["personal_history_enabled"] is not False):
+        result["missing"].append("Frozen zero-calibration policy and G02–G06 dependencies")
+        return
+    operation = indexed["G06"]
+    measurement = operation.get("measurement", {})
+    if not measurement.get("custody_seal_verified"):
+        result["missing"].append("Sealed ordinary operating state from G06")
+        return
+    conditions = {name: measurement[name] for name in ("calibration_seconds", "personal_history_enabled")}
+    dependencies = {name: indexed[name]["status"] for name in sorted(required)}
+    result["measurement"] = dict(**conditions, dependencies=dependencies)
+    result["trace"]["operation_context_sha256"] = operation["trace"]["operation_context_sha256"]
+    if conditions != {"calibration_seconds": 0, "personal_history_enabled": False}:
+        result.update(status="fail", missing=["Candidate ran with calibration or personal history"])
+    elif "fail" in dependencies.values():
+        result.update(status="fail", missing=["A required G02–G06 gate failed"])
+    elif all(status == "pass" for status in dependencies.values()):
+        result["status"] = "pass"
+    else:
+        result["missing"].append("All required G02–G06 gates must pass for the same evidence")
+
+
 def decide(gates_path, evidence_path=None, trusted_signers=None, *, include_custody_statement=False):
     policy, policy_sha = read_json(gates_path)
     require(type(policy.get("schema_version")) is int and policy["schema_version"] == 1,
@@ -282,6 +309,8 @@ def decide(gates_path, evidence_path=None, trusted_signers=None, *, include_cust
         ledger.append(result)
         if evidence_sha:
             result["trace"]["evidence_sha256"] = evidence_sha
+        if gate_id == "G01":
+            continue  # Evaluate after the dependent gates.
         if gate_id == "G02":
             if policy["status"] != "frozen":
                 result["missing"].append("frozen gate policy")
@@ -335,6 +364,19 @@ def decide(gates_path, evidence_path=None, trusted_signers=None, *, include_cust
                                     include_custody_statement=include_custody_statement)
                 except (KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
                     result["missing"].append(f"G05 evidence incomplete or invalid: {exc}")
+        elif gate_id == "G06":
+            if policy["status"] != "frozen":
+                result["missing"].append("frozen gate policy")
+            if evidence is None or evidence["scope"] != "D-core" or "operation" not in evidence:
+                result["missing"].append("sealed ordinary operation context and per-utterance observations")
+            if not result["missing"]:
+                from pv_next_operation import decide_operation
+                try:
+                    decide_operation(gate, policy, policy_sha, evidence, evidence_path.resolve().parent,
+                                     result, trusted_signers=trusted_signers,
+                                     include_custody_statement=include_custody_statement)
+                except (KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
+                    result["missing"].append(f"G06 evidence incomplete or invalid: {exc}")
         else:
             # A report can omit an explicitly disabled optional feature for this
             # exact candidate/scope, but no unsupported gate can earn a pass.
@@ -362,6 +404,8 @@ def decide(gates_path, evidence_path=None, trusted_signers=None, *, include_cust
                 except (KeyError, OSError, TypeError, ValueError) as exc:
                     result["missing"].append(f"invalid scope-specific disabled-feature evidence: {exc}")
             result["missing"].append("gate-specific verified evidence and decision adapter")
+    indexed = {row["id"]: row for row in ledger}
+    decide_zero_calibration(policy, indexed, indexed["G01"])
     return {"schema_version": 1, "scope": evidence["scope"] if evidence else None,
             "gate_policy_status": policy["status"], "release_claim": None, "gates": ledger}
 
@@ -369,7 +413,7 @@ def decide(gates_path, evidence_path=None, trusted_signers=None, *, include_cust
 def add_commands(sub):
     gate = sub.add_parser("gate")
     gate.add_argument("--gates", required=True, type=Path)
-    gate.add_argument("--trusted-signers", type=Path, help="Operator-supplied SSH allowed-signers file for G03 custody")
+    gate.add_argument("--trusted-signers", type=Path, help="Operator-supplied SSH allowed-signers file for custody")
     source = gate.add_mutually_exclusive_group()
     source.add_argument("--evidence", type=Path)
     source.add_argument("--run", type=Path, help="run directory with optional gate_evidence.json")

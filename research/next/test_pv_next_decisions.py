@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -98,6 +99,85 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(result["status"], "undetermined")
         self.assertIn("at least 1000 original source segments", result["missing"][0])
         self.assertNotIn("measurement", result)
+
+    @patch.object(decisions, "validate_core_cohort", return_value={})
+    def test_operation_needs_observation_and_seal_and_counts_mandatory_actions(self, _cohort):
+        from pv_next_confirmation_blind import statement_bytes
+
+        def find(report, identifier):
+            return next(gate for gate in report["gates"] if gate["id"] == identifier)
+
+        identities = dict(pc_sha256=sha("pc"), android_sha256=sha("apk"))
+        cases = {"utterance_ids": ["z", "e"]}
+        self.prereg["g06"] = dict(**identities, custodian_id="fixture-steward",
+                                  cases=self.receipt(self.put("cases.json", cases)))
+        for arm in ("baseline", "candidate"):
+            self.evidence[arm].update(completed_at="2026-01-02T00:05:00Z", publication_source="observed_display",
+                                      final_publication=self.receipt(self.jsonl(f"display-{arm}.jsonl", [
+                                          dict(utterance_id=uid, audio_sha256=sha(uid), outcome="published",
+                                               published_text=raw) for uid, _, raw in self.ref_rows
+                                      ])))
+        run = {key: self.evidence["candidate"][key] for key in ("run_id", "configuration_sha256")}
+        context = dict(**run, **identities, startup="ordinary_pc_android", input="physical_microphone",
+                       display_surface="VRChat", operator_id="operator", observer_id="observer",
+                       calibration_seconds=0, personal_history_enabled=False)
+        rows = [dict(**run, utterance_id=uid, audio_sha256=sha(uid), outcome="published", actions=[])
+                for uid in cases["utterance_ids"]]
+        rows[0]["actions"] = [dict(kind="correction", required=False)]
+        record = self.evidence["operation"] = dict(context=self.receipt(self.put("context.json", context)))
+        self.evidence["preregistration"] = self.receipt(self.put("prereg.json", self.prereg))
+
+        def report(signers=None):
+            record["observations"] = self.receipt(self.jsonl("operation.jsonl", rows))
+            return decisions.decide(self.gates, self.put("evidence.json", self.evidence),
+                                    trusted_signers=signers, include_custody_statement=True)
+
+        pending = find(report(), "G06")
+        self.assertEqual(pending["status"], "undetermined")
+        self.assertEqual(pending["measurement"]["mandatory"]["correction"], 0)
+        self.assertEqual(pending["measurement"]["optional"]["correction"], 1)
+        missing = rows.pop()
+        self.assertIn("cover every frozen case", find(report(), "G06")["missing"][0])
+        rows.append(missing)
+        rows[0]["outcome"] = "not_published"
+        self.assertIn("differs from the actual display", find(report(), "G06")["missing"][0])
+        rows[0]["outcome"] = "published"
+
+        key, trust = self.root / "steward", self.root / "allowed"
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+        trust.write_text("fixture-steward " + key.with_suffix(".pub").read_text(encoding="utf-8"),
+                         encoding="utf-8")
+
+        def seal(label):
+            path = self.root / label
+            path.write_bytes(statement_bytes(find(report(), "G06")["custody_statement"]))
+            subprocess.run(["ssh-keygen", "-Y", "sign", "-n", "pocketvoice-g06", "-f", str(key), str(path)],
+                           check=True, capture_output=True)
+            record["custody_seal"] = dict(statement=self.receipt(path),
+                                           signature=self.receipt(Path(str(path) + ".sig")))
+
+        seal("pass")
+        passed = report(trust)
+        self.assertEqual(find(passed, "G06")["status"], "pass")
+        self.assertEqual(find(passed, "G01")["status"], "undetermined")
+        rows[0]["actions"][0]["required"] = True
+        self.assertEqual(find(report(trust), "G06")["status"], "undetermined")
+        seal("fail")
+        failed = report(trust)
+        self.assertEqual(find(failed, "G06")["status"], "fail")
+        self.assertEqual(find(failed, "G01")["status"], "fail")
+
+    def test_zero_calibration_requires_all_same_report_dependencies(self):
+        indexed = {f"G{i:02}": {"status": "pass"} for i in range(2, 7)}
+        indexed["G06"].update(measurement=dict(custody_seal_verified=True, calibration_seconds=0,
+                                               personal_history_enabled=False),
+                              trace=dict(operation_context_sha256=sha("context")))
+        result = dict(status="undetermined", missing=[], trace={})
+        decisions.decide_zero_calibration(self.policy, indexed, result)
+        self.assertEqual(result["status"], "pass")
+        indexed["G06"]["measurement"]["personal_history_enabled"] = True
+        decisions.decide_zero_calibration(self.policy, indexed, result)
+        self.assertEqual(result["status"], "fail")
 
     def test_canonical_speaker_floor_and_overlapping_windows(self):
         rows = {str(i): row(str(i), true_speaker_id=f"speaker-{i % 29}") for i in range(1000)}
