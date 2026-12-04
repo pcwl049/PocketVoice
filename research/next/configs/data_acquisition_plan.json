@@ -177,6 +177,40 @@
       "fallback": "Independently recruited, explicitly consented mixed speech; preserve the target speaking-style mix."
     },
     {
+      "id": "fsd50k_eval_environment",
+      "entry": "https://zenodo.org/records/4060432",
+      "revision": "FSD50K v1.0 official eval",
+      "material": "CC0 environmental candidates in the official evaluation partition; exclude every development uploader and clip ID. Use weak labels to prepare a listening shortlist.",
+      "license": "Verify per-clip CC0, corpus terms and confirmation-use scope before acquiring audio.",
+      "purposes": {
+        "sealed_confirmation_eval": "Provisional D-negative environmental candidates, after independent source identity checks and exact interval listening review",
+        "training_distillation": "excluded for the confirmation cohort",
+        "product_distribution": "excluded",
+        "audio_or_reference_redistribution": "excluded"
+      },
+      "metadata_gaps": [
+        "Uploader separation does not establish parent-recording and derived-audio separation.",
+        "Zip member lengths are candidate duration ceilings. Human-reviewed accepted intervals and successfully observed playback determine exposure."
+      ]
+    },
+    {
+      "id": "demand_environment_reserve",
+      "entry": "https://zenodo.org/records/1227121",
+      "revision": "DEMAND release 1227121, 16 kHz archive catalog",
+      "material": "Unreviewed environment scenes after excluding the already exercised NRIVER and DWASHING recordings. Use a single channel per recording for exposure.",
+      "license": "Verify the companion CC BY-SA 3.0 notice and archive attribution; Zenodo lists differing license metadata.",
+      "purposes": {
+        "sealed_confirmation_eval": "Provisional reserve after listening, exact interval decisions, prior exposure checks and independent custody",
+        "training_distillation": "excluded for the confirmation cohort",
+        "product_distribution": "excluded",
+        "audio_or_reference_redistribution": "excluded"
+      },
+      "metadata_gaps": [
+        "Scene names and recording descriptors do not establish presence or absence of voices.",
+        "Different channels and sample-rate conversions of one scene share the same source lineage."
+      ]
+    },
+    {
       "id": "approved_capture",
       "entry": "For locally collected material, use urn:pocketvoice:capture:<opaque-batch-id> as upstream_url. The custodian keeps its local source and consent records.",
       "revision": null,
@@ -262,6 +296,18 @@
       ],
       "pilot_product_recordings": 30,
       "notes": "For product evidence capture actual Windows chain pre/post and request events with natural pauses. Public and local file replay supplement but cannot replace live-mic evidence. Reuse D-adapt paired captures within a role only, not as independent samples."
+    },
+    "D-negative": {
+      "sources": [
+        "fsd50k_eval_environment",
+        "demand_environment_reserve",
+        "approved_capture"
+      ],
+      "targets": {
+        "pilot_observed_hours": 2,
+        "approximate_zero_event_hours_for_upper_rate_0p1": 30
+      },
+      "notes": "Freeze negative strata and review the exact retained input intervals. Include silence, playback and other non-target sounds as separate conditions. Collapse same-source channels and transformed audio. Bind accepted exposure and observed publication to the same PC, APK, model and runtime configuration. Count each independent source interval once."
     }
   },
   "manifest": {
