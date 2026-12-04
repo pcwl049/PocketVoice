@@ -329,6 +329,92 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(rejected["measurement"]["totals"],
                          dict(prefix_rewrites=1, late_sends=1, duplicate_sends=1))
 
+    @patch.object(decisions, "validate_core_cohort", return_value={})
+    def test_bounded_run_needs_continuous_sampling_and_queue_terminals(self, _cohort):
+        from pv_next_bounded import METRICS, NANOSECONDS
+        from pv_next_confirmation_blind import statement_bytes
+
+        policy = next(rule for rule in self.policy["gates"] if rule["id"] == "G11")
+        policy["required_explicit_caps"] = {k: dict.fromkeys(v, 100) for k, v in METRICS.items()}
+        self.put("gates.json", self.policy)
+        self.prereg["gates_sha256"] = self.receipt(self.gates)["sha256"]
+        assets = dict(pc_sha256=sha("PC"), android_sha256=sha("APK"))
+        self.prereg["g11"] = dict(**assets, mode="ordinary", custodian_id="fixture-steward", device_id="onyx-fixture",
+                                  minimum_voice_duty_ppm=700_000, maximum_playback_drift_ppm=1000,
+                                  minimum_segment_mix_ppm=dict(short=250_000, medium=250_000, long=350_000),
+                                  maximum_sample_gap_ns=60 * NANOSECONDS, overload_queue="pc_text_fragments",
+                                  overload_capacity_units=16)
+        self.evidence["preregistration"] = self.receipt(self.put("prereg.json", self.prereg))
+        run = {key: self.evidence["candidate"][key] for key in ("run_id", "configuration_sha256")}
+        identity = dict(pc_instance="fixture-pc-start", android_instance="fixture-android-start")
+        context = dict(**run, **assets, **identity, device_kind="physical_arm64", device_id="onyx-fixture",
+                       entrypoint="ordinary_pc_android", operator_id="operator", opened_ns=0,
+                       closed_ns=1800 * NANOSECONDS)
+        workload = [dict(start_ns=i * 60 * NANOSECONDS, end_ns=(i + 1) * 60 * NANOSECONDS,
+                         played_samples=960000, voiced_samples=672000,
+                         segment_samples=dict(short=200000, medium=200000, long=272000)) for i in range(30)]
+        samples = [dict(**identity, ns=i * 60 * NANOSECONDS, android_foreground_service=True,
+                        measurements={key: dict.fromkeys(values, 50 if key == "memory" else 0)
+                                      for key, values in METRICS.items()}) for i in range(31)]
+        queues = [dict(queue=queue, id=queue, event="admitted", amount=1, ns=1)
+                  for queue in sorted(METRICS["queues"])]
+        queues.extend(dict(row, event="completed", ns=2) for row in queues.copy())
+        overload = dict(**run, **assets, device_id=context["device_id"], queue="pc_text_fragments",
+                        capacity_units=16, offered_units=20, rejected_units=4, deferred_units=0,
+                        recovered=True, pending_at_close=dict.fromkeys(METRICS["queues"], 0))
+        record = self.evidence["resources"] = dict(context=self.receipt(self.put("resources.json", context)),
+                                                   workload=self.receipt(self.jsonl("workload.jsonl", workload)))
+
+        def gate(signers=None):
+            record.update(workload=self.receipt(self.jsonl("workload.jsonl", workload)),
+                          samples=self.receipt(self.jsonl("samples.jsonl", samples)),
+                          queue_events=self.receipt(self.jsonl("queues.jsonl", queues)),
+                          overload=self.receipt(self.put("overload.json", overload)))
+            report = decisions.decide(self.gates, self.put("evidence.json", self.evidence),
+                                      trusted_signers=signers, include_custody_statement=True)
+            return next(item for item in report["gates"] if item["id"] == "G11")
+
+        self.assertEqual(gate()["status"], "undetermined")
+        observed_mix = [row["segment_samples"] for row in workload]
+        for row in workload:
+            row["segment_samples"] = dict(short=672000, medium=0, long=0)
+        self.assertIn("duration mix", gate()["missing"][0])
+        for row, segment_counts in zip(workload, observed_mix, strict=True):
+            row["segment_samples"] = segment_counts
+        missing = samples.pop(1)
+        self.assertIn("unmeasured interval", gate()["missing"][0])
+        samples.insert(1, missing)
+        item = queues.pop()
+        self.assertIn("terminal queue balance", gate()["missing"][0])
+        queues.append(item)
+
+        key, trust = self.root / "bounded-key", self.root / "bounded-trust"
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+        trust.write_text("fixture-steward " + key.with_suffix(".pub").read_text(encoding="utf-8"),
+                         encoding="utf-8")
+
+        def seal(name):
+            path = self.root / name
+            path.write_bytes(statement_bytes(gate()["custody_statement"]))
+            subprocess.run(["ssh-keygen", "-Y", "sign", "-n", "pocketvoice-g11", "-f", str(key), str(path)],
+                           check=True, capture_output=True)
+            record["custody_seal"] = dict(statement=self.receipt(path),
+                                          signature=self.receipt(Path(str(path) + ".sig")))
+
+        seal("bounded")
+        self.assertEqual(gate(trust)["status"], "pass")
+        samples[-1]["measurements"]["memory"]["pc_peak_working_set_bytes"] = 101
+        queues.extend([dict(queue="pc_text_fragments", id="late", event="admitted", amount=1, ns=3),
+                       dict(queue="pc_text_fragments", id="late", event="expired", ns=7 * NANOSECONDS)])
+        overload["recovered"] = False
+        self.assertEqual(gate(trust)["status"], "undetermined")
+        seal("exceeded")
+        rejected = gate(trust)
+        self.assertEqual(rejected["status"], "fail")
+        self.assertCountEqual(rejected["measurement"]["violations"],
+                              ["memory.pc_peak_working_set_bytes", "pc_text_fragments.age",
+                               "overload_backpressure_or_recovery"])
+
     def test_canonical_speaker_floor_and_overlapping_windows(self):
         rows = {str(i): row(str(i), true_speaker_id=f"speaker-{i % 29}") for i in range(1000)}
         with self.assertRaisesRegex(ValueError, "at least 30 canonical speakers"):

@@ -390,6 +390,19 @@ def decide(gates_path, evidence_path=None, trusted_signers=None, *, include_cust
                                      include_custody_statement=include_custody_statement)
                 except (KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
                     result["missing"].append(f"G10 evidence incomplete or invalid: {exc}")
+        elif gate_id == "G11":
+            if policy["status"] != "frozen":
+                result["missing"].append("frozen gate policy and resource caps")
+            if evidence is None or evidence["scope"] != "D-core" or "resources" not in evidence:
+                result["missing"].append("sealed sustained input, resource samples, and terminal queue observations")
+            if not result["missing"]:
+                from pv_next_bounded import decide_bounded
+                try:
+                    decide_bounded(gate, policy, policy_sha, evidence, evidence_path.resolve().parent, result,
+                                   trusted_signers=trusted_signers,
+                                   include_custody_statement=include_custody_statement)
+                except (KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
+                    result["missing"].append(f"G11 evidence incomplete or invalid: {exc}")
         elif gate_id == "G12":
             if policy["status"] != "frozen":
                 result["missing"].append("frozen gate policy")
