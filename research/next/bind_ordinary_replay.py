@@ -1,7 +1,7 @@
 """Bind the verified R10 input schedule to an exact ordinary capacity trial."""
 
 import argparse
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import json
 from pathlib import Path
 import wave
@@ -11,13 +11,18 @@ from ordinary_native_replay_plan import RATE, TOTAL_SAMPLES, digest
 from pv_next_eval import require
 
 
-def bind(workload, pair_file, model_archive):
+def bind(workload, pair_file, model_archive, model_receipt):
     original = json.loads(workload.read_bytes())
     pair_bytes = pair_file.read_bytes()
     pair = json.loads(pair_bytes)
     require(original["pc_sha256"] == pair["pc"]["sha256"]
             and original["apk_sha256"] == pair["baseline_apk_sha256"],
             "The candidate is not paired with the original replay baseline")
+    context = json.loads(model_receipt.read_bytes())
+    require(context["archive_sha256"] == pair["model_archive"]["sha256"]
+            and context["base_archive_sha256"] == original["model_import_sha256"]
+            and context["candidate_apk_sha256"] == pair["baseline_apk_sha256"]
+            and context["firmware"] == pair["firmware"], "The model context belongs to a different baseline or device")
 
     inputs = {}
     for name in ("wav", "timeline", "planned_minutes"):
@@ -37,6 +42,12 @@ def bind(workload, pair_file, model_archive):
         expected = pair[key]["sha256"]
         require(path.is_file() and digest(path) == expected, f"Candidate artifact changed: {key}")
         artifacts[key] = {"name": path.name, "sha256": expected}
+    with ZipFile(model_archive) as archive:
+        member = archive.getinfo("sensevoice/model.bin")
+        with archive.open(member) as stream:
+            require(member.file_size == context["context_bytes"]
+                    and file_digest(stream, "sha256").hexdigest() == context["context_sha256"],
+                    "The archived model context differs from its receipt")
     pc_package = pc.parent.parent
     pc_receipt = json.loads((pc_package / "ordinary-pair-verification.json").read_bytes())
     pc_archive = pc_package / pc_receipt["archive"]
@@ -57,7 +68,8 @@ def bind(workload, pair_file, model_archive):
                 inputs=inputs, artifacts=artifacts, pc_archive_sha256=pc_receipt["archive_sha256"],
                 pc_runtime_files=pc_files, expected_advertised_capacity_samples=capacity,
                 sample_rate=RATE, planned_samples=TOTAL_SAMPLES,
-                model_context_firmware=pair["firmware"])
+                model_context=dict(firmware=context["firmware"], producer_apk_sha256=context["candidate_apk_sha256"],
+                                   sha256=context["context_sha256"], size=context["context_bytes"]))
 
 
 def main():
@@ -65,9 +77,10 @@ def main():
     parser.add_argument("--workload", type=Path, required=True)
     parser.add_argument("--pair", type=Path, required=True)
     parser.add_argument("--model-archive", type=Path, required=True)
+    parser.add_argument("--model-receipt", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    result = bind(args.workload, args.pair, args.model_archive)
+    result = bind(args.workload, args.pair, args.model_archive, args.model_receipt)
     with args.out.open("x", encoding="utf-8") as output:
         json.dump(result, output, indent=2)
         output.write("\n")
