@@ -879,6 +879,10 @@ static int runWavVadMode(const std::string& wavPath, bool simulateLivePadding, b
     if (!readWav16Mono(wavPath, samples, sampleRate)) {
         return 1;
     }
+    if (realtime && samples.empty()) {
+        printf("[WAV] Real-time replay requires nonempty audio\n");
+        return 1;
+    }
     if (sampleRate != 16000) {
         printf("[WAV] Expected 16000Hz, got %dHz\n", sampleRate);
         return 1;
