@@ -117,6 +117,7 @@
       },
       "metadata_gaps": [
         "RTTM diarization codes and turn intervals are provisional. Confirm speaker identity across meetings and natural utterance boundaries with the steward.",
+        "The publication reports 36 training and 25 evaluation participants with one person in both. The pinned evaluation RTTM exposes only 12 reused codes; obtain the person mapping or keep the affected recordings out of independent confirmation.",
         "Far-field conference speech is a separate acoustic condition from headset, close-talk or VRChat microphone capture.",
         "Catalog digests describe the pinned FLAC deposit. Retain actual audio identity and reference receipt separately after qualified acquisition."
       ]
@@ -134,7 +135,8 @@
         "audio_or_reference_redistribution": "excluded"
       },
       "metadata_gaps": [
-        "A separate authenticated, label-free test speaker and meeting index has not been established.",
+        "The label-free third-party RTTM mirror ggfox00000/dia-alimeeting-test declares CC BY-NC 4.0 and is used to audit metadata structure only. Reproduce the mapping under custody from the original OpenSLR release with its separately verified terms.",
+        "Authenticate speaker identity and the near/far timeline against the publisher archive before actual scoring.",
         "Near-field and far-field channels of the same meeting share identity and cannot be counted as independent utterances."
       ]
     },
