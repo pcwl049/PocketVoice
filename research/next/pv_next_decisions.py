@@ -1,0 +1,410 @@
+"""Offline gate ledger. Recompute G02 from paired raw files; never a release verdict.
+
+Evidence JSON v1: record {schema_version, scope, preregistration, manifest,
+reference_root, baseline, candidate, disabled_features}. File receipts are
+{path, sha256}, relative to the evidence file; the reference root is a directory.
+Preregistration binds gates_sha256, split_hash, normalization, min_clusters,
+resamples, seed, frozen_at, and per-arm id + configuration_sha256. Arms also
+declare kind=measured, run_id, started_at, and predictions (a file receipt).
+Receipts verify local bytes, not the truth of run claims or provenance.
+"""
+import argparse
+from fractions import Fraction
+import hashlib
+import json
+import math
+from pathlib import Path
+
+from pv_next_eval import (RULES, clean, duplicate_keys, edits, invalid_constant,
+                          load_jsonl, normalize, reference_text, require, score,
+                          utc_time, valid_hash, validate_manifest)
+from pv_next_stats import ClusterTotals, paired_cluster_bootstrap
+
+
+def read_json(path):
+    data = path.read_bytes()
+    value = json.loads(data.decode("utf-8-sig"), object_pairs_hook=duplicate_keys,
+                       parse_constant=invalid_constant)
+    require(isinstance(value, dict), "expected a JSON object")
+    return value, hashlib.sha256(data).hexdigest()
+
+
+def local_path(root, name):
+    require(clean(name), "expected a relative evidence path")
+    path = Path(name)
+    require(not path.is_absolute() and not path.drive and ".." not in path.parts,
+            "evidence path must be relative and remain under the evidence directory")
+    path = (root / path).resolve(strict=True)
+    require(path.is_relative_to(root), "evidence path escaped the evidence directory")
+    return path
+
+
+def receipt(root, record):
+    path = local_path(root, record["path"])
+    require(valid_hash(record.get("sha256")), "file receipt needs lowercase SHA-256")
+    with path.open("rb") as file:
+        actual = hashlib.file_digest(file, "sha256").hexdigest()
+    require(actual == record["sha256"], "file receipt SHA-256 mismatch")
+    return path
+
+
+def classify(low, high, maximum):
+    require(all(type(v) in {int, float} and math.isfinite(v)
+                for v in (low, high, maximum)) and low <= high and maximum >= 0,
+            "invalid delta percentage-point bounds")
+    return "pass" if high <= maximum else "fail" if low > maximum else "undetermined"
+
+
+def clusters(rows):
+    """Connected components prevent dependent derivatives or speakers inflating N."""
+    parents = {uid: uid for uid in rows}
+    owners = {}
+
+    def find(uid):
+        while parents[uid] != uid:
+            parents[uid] = parents[parents[uid]]
+            uid = parents[uid]
+        return uid
+
+    for uid, row in sorted(rows.items()):
+        speakers = row["true_speaker_id"]
+        if isinstance(speakers, str):
+            speakers = [speakers]
+        for kind, value in (
+            ("recording", row["original_recording_id"]),
+            ("recording", row["parent_recording_id"]),
+            ("audio", row["audio_sha256"]),
+            ("audio", row["original_audio_sha256"]),
+            ("session", row["session_id"]),
+            ("dialogue", row["dialogue_pair_id"]),
+            ("group", row["split_group_id"]),
+            *(("speaker", speaker) for speaker in speakers),
+        ):
+            if value is not None:
+                a, b = sorted((find(uid), find(owners.setdefault((kind, value), uid))))
+                parents[b] = a
+    return {uid: find(uid) for uid in rows}
+
+
+def validate_source_windows(rows, scope):
+    """Reject repeated audio and overlapping source or parent recording windows."""
+    seen_audio = set()
+    speakers = set()
+    source_windows = {}
+    lineage = {}
+    languages = {}
+
+    def root(identity):
+        while identity in lineage:
+            identity = lineage[identity]
+        return identity
+
+    for row in rows.values():
+        original = ("recording", row["original_recording_id"])
+        aliases = [("digest", row["original_audio_sha256"])]
+        if row["parent_recording_id"] is not None:
+            aliases.append(("recording", row["parent_recording_id"]))
+        for alias in aliases:
+            base, other = root(original), root(alias)
+            if base != other:
+                lineage[other] = base
+
+    for row in rows.values():
+        audio = row["audio_sha256"]
+        require(audio not in seen_audio, f"{scope} contains duplicate audio")
+        seen_audio.add(audio)
+        people = row["true_speaker_id"]
+        speakers.update([people] if isinstance(people, str) else people)
+        rate = row["sample_rate"]
+        window = Fraction(row["start_sample"], rate), Fraction(row["end_sample"], rate)
+        source_windows.setdefault(root(("recording", row["original_recording_id"])), []).append(window)
+        language = "+".join(sorted(row["language_tags"]))
+        languages[language] = languages.get(language, 0) + 1
+    for windows in source_windows.values():
+        end = Fraction(0)
+        for start, stop in sorted(windows):
+            require(start >= end, f"{scope} overlaps a source or parent recording window")
+            end = stop
+    return {"original_segments": len(rows), "canonical_speakers": len(speakers), "language_counts": languages}
+
+
+def validate_core_cohort(rows):
+    """Enforce the section 6.1 D-core floor on distinct source windows and speakers."""
+    cohort = validate_source_windows(rows, "D-core")
+    require(len(rows) >= 1000, "D-core requires at least 1000 original source segments")
+    require(cohort["canonical_speakers"] >= 30, "D-core requires at least 30 canonical speakers")
+    return cohort
+
+
+def confirmation_inputs(policy_sha, evidence, root, result):
+    require(evidence["scope"] == "D-core", "Confirmation requires D-core, not D-dev")
+    prereg_path = receipt(root, evidence["preregistration"])
+    prereg, prereg_sha = read_json(prereg_path)
+    require(prereg_sha == evidence["preregistration"]["sha256"],
+            "preregistration changed after receipt verification")
+    result["trace"]["preregistration_sha256"] = prereg_sha
+    require(type(prereg.get("schema_version")) is int and prereg["schema_version"] == 1
+            and prereg["scope"] == "D-core", "unsupported confirmation preregistration")
+    require(prereg["gates_sha256"] == policy_sha and prereg["normalization"] == RULES,
+            "preregistered gates or normalization mismatch")
+    require(prereg["split_hash"] and valid_hash(prereg["split_hash"]),
+            "missing valid preregistered split hash")
+    require(clean(prereg["frozen_at"]), "preregistration freeze time required")
+    frozen = utc_time(prereg["frozen_at"])
+    manifest_path = receipt(root, evidence["manifest"])
+    manifest, split_hash = validate_manifest(list(load_jsonl(manifest_path)))
+    require(split_hash == prereg["split_hash"], "frozen split hash mismatch")
+    result["trace"].update(split_hash=split_hash, manifest_sha256=evidence["manifest"]["sha256"])
+    selected = {uid: row for uid, row in manifest.items()
+                if row["split"] == "confirmation" and row["research_role"] == "D-core"}
+    require(set(map(frozenset, (row["language_tags"] for row in selected.values()))) ==
+            {frozenset({"zh"}), frozenset({"en"}), frozenset({"zh", "en"})},
+            "D-core must cover Chinese, English and code-switching")
+    result["trace"]["cohort"] = validate_core_cohort(selected)
+    return prereg, frozen, manifest_path, selected
+
+
+def bind_arm(arm, evidence, prereg, frozen):
+    run = evidence[arm]
+    binding = prereg[arm]
+    require(run["kind"] == "measured" and clean(run["run_id"]) and clean(run["id"]),
+            f"{arm}: measured run identity missing")
+    require(run["id"] == binding["id"] and valid_hash(run["configuration_sha256"])
+            and run["configuration_sha256"] == binding["configuration_sha256"],
+            f"{arm}: run configuration differs from preregistration")
+    require(utc_time(run["started_at"]) > frozen,
+            f"{arm}: run does not follow preregistration freeze")
+    return run
+
+
+def require_distinct_arms(policy, evidence):
+    require(evidence["baseline"]["id"] == policy["comparison"]["baseline"], "wrong comparison baseline")
+    require(all(evidence["baseline"][key] != evidence["candidate"][key]
+                for key in ("run_id", "id", "configuration_sha256")),
+            "baseline and candidate identities are not distinct")
+
+
+def final_publications(policy, evidence, root, prereg, frozen, rows, trace):
+    """Check per-arm display observations, including explicit no-publication outcomes."""
+    require_distinct_arms(policy, evidence)
+    publications, endings, paths = {}, [], []
+    for arm in ("baseline", "candidate"):
+        run = bind_arm(arm, evidence, prereg, frozen)
+        end = utc_time(run["completed_at"])
+        require(end > utc_time(run["started_at"]), f"{arm}: invalid capture interval")
+        require(run["publication_source"] == "observed_display", f"{arm}: displayed text capture required")
+        endings.append(end)
+        publication = run["final_publication"]
+        source = receipt(root, publication)
+        paths.append(source)
+        values = {}
+        for item in load_jsonl(source):
+            uid = item["utterance_id"]
+            require(uid in rows and uid not in values, f"{arm}: unknown or duplicate publication input")
+            require(item["audio_sha256"] == rows[uid]["audio_sha256"], f"{arm}: publication audio mismatch")
+            visible = item["published_text"]
+            require(isinstance(visible, str) and
+                    ((item["outcome"] == "published" and bool(visible.strip())) or
+                     (item["outcome"] == "not_published" and visible == "")),
+                    f"{arm}: expected displayed text or explicit no-publication outcome")
+            values[uid] = item
+        require(set(values) == set(rows), f"{arm}: expected final publication for every D-core input")
+        trace[arm] = dict(run_id=run["run_id"], id=run["id"],
+                          configuration_sha256=run["configuration_sha256"],
+                          started_at=run["started_at"], completed_at=run["completed_at"],
+                          publication_source=run["publication_source"],
+                          final_publication_sha256=publication["sha256"])
+        publications[arm] = values
+    require(not paths[0].samefile(paths[1]), "Require separate recorded arm publications")
+    return publications, max(endings)
+
+
+def quality(gate, policy, policy_sha, evidence, root, result):
+    prereg, frozen, _, selected = confirmation_inputs(policy_sha, evidence, root, result)
+    ref_root = local_path(root, evidence["reference_root"])
+    scores = {}
+    for arm in ("baseline", "candidate"):
+        run = bind_arm(arm, evidence, prereg, frozen)
+        pred_path = receipt(root, run["predictions"])
+        scores[arm] = score(selected, load_jsonl(pred_path), ref_root)
+        result["trace"][arm] = {k: run[k] for k in ("run_id", "id", "configuration_sha256")}
+        result["trace"][arm].update(predictions_sha256=run["predictions"]["sha256"])
+    require_distinct_arms(policy, evidence)
+    totals = {}
+    cluster = clusters(selected)
+    for left, right in zip(scores["baseline"]["utterances"], scores["candidate"]["utterances"], strict=True):
+        uid = left["utterance_id"]
+        require(uid == right["utterance_id"], "unpaired score IDs")
+        ref = normalize(reference_text(ref_root, selected[uid]), "MER")
+        require(ref, "MER needs a nonempty denominator")
+        values = totals.setdefault(cluster[uid], [0, 0, 0, 0])
+        for index, scored in enumerate((left, right)):
+            hyp = normalize(scored["raw_text"], "MER")
+            values[index * 2] += sum(edits(ref, hyp))
+            values[index * 2 + 1] += len(ref)
+
+    ci = paired_cluster_bootstrap(
+        [ClusterTotals(k, *v) for k, v in totals.items()],
+        min_clusters=prereg["min_clusters"], resamples=prereg["resamples"],
+        seed=prereg["seed"], confidence=policy["comparison"]["confidence_level"],
+    )
+    maximum = gate["max_delta_percentage_points"]
+    outcome = classify(ci.ci_low_pp, ci.ci_high_pp, maximum)
+    result.update(
+        measurement={"metric": gate["metric"], "units": "percentage_points",
+                     "low": ci.ci_low_pp, "high": ci.ci_high_pp,
+                     "point": ci.point_difference_pp, "maximum": maximum,
+                     "n_clusters": ci.n_clusters, "confidence": ci.confidence,
+                     "seed": ci.seed, "resamples": ci.resamples,
+                     "baseline_rate": ci.baseline_rate, "candidate_rate": ci.candidate_rate,
+                     "slices": {arm: scored["metrics"] for arm, scored in scores.items()}},
+        status=outcome,
+        missing=["interval does not resolve threshold"] if outcome == "undetermined" else [],
+    )
+
+
+def decide(gates_path, evidence_path=None, trusted_signers=None, *, include_custody_statement=False):
+    policy, policy_sha = read_json(gates_path)
+    require(type(policy.get("schema_version")) is int and policy["schema_version"] == 1,
+            "unsupported gate config")
+    gates = policy["gates"]
+    require(len(gates) == 12 and {g["id"] for g in gates} ==
+            {f"G{i:02}" for i in range(1, 13)}, "unexpected gate IDs")
+    evidence, evidence_sha = (None, None) if evidence_path is None else read_json(evidence_path)
+    if evidence is not None:
+        require(type(evidence.get("schema_version")) is int and evidence["schema_version"] == 1
+                and clean(evidence.get("scope")), "unsupported or unscoped decision evidence")
+    ledger = []
+    for gate in gates:
+        gate_id = gate["id"]
+        result = dict(id=gate_id, goal=gate["goal"], status="undetermined", missing=[],
+                      trace={"gates_sha256": policy_sha})
+        ledger.append(result)
+        if evidence_sha:
+            result["trace"]["evidence_sha256"] = evidence_sha
+        if gate_id == "G02":
+            if policy["status"] != "frozen":
+                result["missing"].append("frozen gate policy")
+            if gate.get("metric") != "candidate minus B0 MER" or gate.get("decision_statistic") != "upper confidence bound":
+                result["missing"].append("supported G02 metric domain and interval direction")
+            if evidence is None:
+                result["missing"].append("frozen D-core manifest, preregistration and paired measured raw predictions")
+            elif evidence["scope"] != "D-core":
+                result["missing"].append("confirmation D-core evidence; development data cannot qualify")
+            if not result["missing"]:
+                try:
+                    quality(gate, policy, policy_sha, evidence, evidence_path.resolve().parent, result)
+                except (KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
+                    result["missing"].append(f"G02 evidence incomplete or invalid: {exc}")
+        elif gate_id == "G03":
+            if policy["status"] != "frozen":
+                result["missing"].append("frozen gate policy")
+            if evidence is None or evidence["scope"] != "D-core" or "blind_review" not in evidence:
+                result["missing"].append("independent D-core blind packet, sealed reviews and frozen strata")
+            if not result["missing"]:
+                from pv_next_confirmation_blind import decide_blind_review
+                try:
+                    decide_blind_review(gate, policy, policy_sha, evidence, evidence_path.resolve().parent,
+                                        result, trusted_signers=trusted_signers,
+                                        include_custody_statement=include_custody_statement)
+                except (KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
+                    result["missing"].append(f"G03 evidence incomplete or invalid: {exc}")
+        elif gate_id == "G04":
+            if policy["status"] != "frozen":
+                result["missing"].append("frozen gate policy")
+            if evidence is None or evidence["scope"] != "D-core" or "critical" not in evidence:
+                result["missing"].append("frozen critical opportunities, paired observed negative exposure and fixture outcomes")
+            if not result["missing"]:
+                from pv_next_critical import decide_critical
+                try:
+                    decide_critical(gate, policy, policy_sha, evidence, evidence_path.resolve().parent,
+                                    result, trusted_signers=trusted_signers,
+                                    include_custody_statement=include_custody_statement)
+                except (KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
+                    result["missing"].append(f"G04 evidence incomplete or invalid: {exc}")
+        elif gate_id == "G05":
+            if policy["status"] != "frozen":
+                result["missing"].append("frozen gate policy and normal load")
+            if evidence is None or evidence["scope"] != "D-core" or "response" not in evidence:
+                result["missing"].append("paired microphone clocks, PC stable and send events, and VRChat display evidence")
+            if not result["missing"]:
+                from pv_next_response import decide_response
+                try:
+                    decide_response(gate, policy, policy_sha, evidence, evidence_path.resolve().parent,
+                                    result, trusted_signers=trusted_signers,
+                                    include_custody_statement=include_custody_statement)
+                except (KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
+                    result["missing"].append(f"G05 evidence incomplete or invalid: {exc}")
+        else:
+            # A report can omit an explicitly disabled optional feature for this
+            # exact candidate/scope, but no unsupported gate can earn a pass.
+            disabled = evidence.get("disabled_features", {}) if evidence else {}
+            if gate_id in {"G08", "G09"} and isinstance(disabled, dict) and gate_id in disabled:
+                try:
+                    root = evidence_path.resolve().parent
+                    declaration = disabled[gate_id]
+                    path = receipt(root, declaration)
+                    verification, digest = read_json(path)
+                    candidate = evidence["candidate"]
+                    require(digest == declaration["sha256"] and
+                            verification == {"gate_id": gate_id, "scope": evidence["scope"],
+                                             "candidate_id": candidate["id"],
+                                             "configuration_sha256": candidate["configuration_sha256"],
+                                             "enabled": False} and
+                            verification["enabled"] is False and
+                            clean(candidate["id"]) and valid_hash(candidate["configuration_sha256"]),
+                            "disabled-feature verification does not match this scope and candidate")
+                    result.update(status="not_applicable")
+                    result["trace"].update(disabled_verification_sha256=digest,
+                                           candidate_id=candidate["id"],
+                                           configuration_sha256=candidate["configuration_sha256"])
+                    continue
+                except (KeyError, OSError, TypeError, ValueError) as exc:
+                    result["missing"].append(f"invalid scope-specific disabled-feature evidence: {exc}")
+            result["missing"].append("gate-specific verified evidence and decision adapter")
+    return {"schema_version": 1, "scope": evidence["scope"] if evidence else None,
+            "gate_policy_status": policy["status"], "release_claim": None, "gates": ledger}
+
+
+def add_commands(sub):
+    gate = sub.add_parser("gate")
+    gate.add_argument("--gates", required=True, type=Path)
+    gate.add_argument("--trusted-signers", type=Path, help="Operator-supplied SSH allowed-signers file for G03 custody")
+    source = gate.add_mutually_exclusive_group()
+    source.add_argument("--evidence", type=Path)
+    source.add_argument("--run", type=Path, help="run directory with optional gate_evidence.json")
+    report = sub.add_parser("report")
+    report.add_argument("--runs", required=True, type=Path)
+    report.add_argument("--out", type=Path)
+
+
+def evaluate(args):
+    if args.task == "gate":
+        evidence = args.evidence
+        if args.run:
+            require(args.run.is_dir(), "run directory not found")
+            candidate = args.run / "gate_evidence.json"
+            evidence = candidate if candidate.is_file() else None
+        result = decide(args.gates, evidence, trusted_signers=args.trusted_signers)
+        statuses = {"pass": "passed", "fail": "failed", "undetermined": "inconclusive"}
+        for gate in result["gates"]:
+            gate["status"] = statuses.get(gate["status"], gate["status"])
+        return result
+
+    runs = []
+    for child in sorted(args.runs.iterdir()):
+        manifest = child / "run.json"
+        if not manifest.is_file():
+            continue
+        metadata, _ = read_json(manifest)
+        record = {"run_id": metadata.get("run_id", child.name), "manifest": str(manifest),
+                  "status": metadata.get("status", "inconclusive"), "evidence": {}}
+        for name in ("metrics.json", "failures.jsonl", "gate_decision.json", "report.md"):
+            evidence = child / name
+            record["evidence"][name] = str(evidence) if evidence.is_file() else None
+        runs.append(record)
+    result = {"runs": runs, "release_claim": None}
+    if args.out:
+        args.out.mkdir()
+        (args.out / "report.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    return result

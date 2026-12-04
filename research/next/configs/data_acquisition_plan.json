@@ -1,0 +1,290 @@
+{
+  "schema_version": 1,
+  "status": "planned_not_acquired",
+  "plan_reference": "PocketVoice target research plan v2.0 §§6.2–6.4",
+  "seed": 20261203,
+  "owners": {
+    "data_steward": {
+      "assignment": "pending",
+      "duties": "Verify official release, rights and metadata; acquire eligible archives only."
+    },
+    "independent_evaluator": {
+      "assignment": "pending",
+      "duties": "Hold confirmation audio/references and split seed outputs; run frozen candidate."
+    },
+    "research_lead": {
+      "assignment": "pending",
+      "duties": "Define candidate, four arms, pre-registered metrics and stop rules. No confirmation access."
+    },
+    "recruitment_and_annotation": {
+      "assignment": "pending",
+      "duties": "Consent, capture, transcription and second-pass critical-span QC."
+    }
+  },
+  "rights": {
+    "default": "deny_pending_verified_receipt",
+    "purposes": [
+      "internal_development_eval",
+      "sealed_confirmation_eval",
+      "training_distillation",
+      "product_distribution",
+      "audio_or_reference_redistribution"
+    ],
+    "permit_only_if": "Per-source/version and per-purpose decision, license text/hash, attribution, scope, approver and checked date recorded; none of these are granted by the plan.",
+    "consented_capture": "Separate permissions for recording, evaluation, retention, third-party access, training and redistribution; minimize identifiers, publish no raw participant material; log opt-out/withdrawal and purge affected artifacts per approved terms."
+  },
+  "sources": [
+    {
+      "id": "ascend_historical",
+      "entry": "https://github.com/HLTCHKUST/ASCEND",
+      "revision": "737e980",
+      "material": "Frozen official test: 1315 original recordings/1410 scored segments; preserve matching archived identifiers, scoring, references and hashes.",
+      "license": "Verify license snapshot and applicable archived-use rights",
+      "purposes": {
+        "internal_development_eval": "D-regression only, subject to existing archived-use rights",
+        "sealed_confirmation_eval": "excluded",
+        "training_distillation": "excluded",
+        "product_distribution": "excluded",
+        "audio_or_reference_redistribution": "excluded"
+      },
+      "metadata_gaps": [
+        "Verify archive/split lineage; do not infer date from old artifacts."
+      ]
+    },
+    {
+      "id": "aishell_1",
+      "entry": "https://www.openslr.org/33",
+      "revision": null,
+      "material": "resource_aishell.tgz and data_aishell.tgz, validate official dev/test and stable speaker IDs before extracting selected audio.",
+      "license": "Verify exact official archive license and notices; cache snapshot before use.",
+      "purposes": {
+        "internal_development_eval": "D-dev official dev; Mandarin read",
+        "sealed_confirmation_eval": "D-core official test, independent evaluator only",
+        "training_distillation": "separate approval; held-out material excluded",
+        "product_distribution": "separate approval",
+        "audio_or_reference_redistribution": "separate approval"
+      },
+      "metadata_gaps": [
+        "Cross-day sessions unverified; use null.",
+        "Quiet read speech does not establish product conditions."
+      ]
+    },
+    {
+      "id": "librispeech",
+      "entry": "https://www.openslr.org/12",
+      "revision": null,
+      "material": "dev-clean/dev-other first; test-clean/test-other only in sealed evaluation after candidate freeze.",
+      "license": "Verify official archive license and attribution for identified release.",
+      "purposes": {
+        "internal_development_eval": "D-dev official dev; English read",
+        "sealed_confirmation_eval": "D-core official test, independent evaluator only",
+        "training_distillation": "separate approval; held-out material excluded",
+        "product_distribution": "separate approval",
+        "audio_or_reference_redistribution": "separate approval"
+      },
+      "metadata_gaps": [
+        "Reader identity distinct from chapter; chapter only a content/session proxy, not a date."
+      ]
+    },
+    {
+      "id": "cs_dialogue",
+      "entry": "https://huggingface.co/datasets/BAAI/CS-Dialogue",
+      "revision": null,
+      "material": "Inspect data/index, speaker and device metadata, long recording to short clip offsets, then acquire only eligible mapped archives.",
+      "license": "v2 records CC BY-NC-SA 4.0; verify live release and intended purpose, including NC/SA obligations.",
+      "purposes": {
+        "internal_development_eval": "D-dev spontaneous Mandarin-English and replay, subject to written purpose clearance",
+        "sealed_confirmation_eval": "D-core disjoint components only after permission",
+        "training_distillation": "blocked pending explicit clearance",
+        "product_distribution": "blocked pending explicit clearance",
+        "audio_or_reference_redistribution": "blocked pending explicit clearance"
+      },
+      "metadata_gaps": [
+        "Date evidence unverified; not cross-day evidence.",
+        "If pair membership or segment mapping missing, quarantine the relevant component."
+      ],
+      "fallback": "Independently recruited, explicitly consented mixed speech; preserve the target speaking-style mix."
+    },
+    {
+      "id": "approved_capture",
+      "entry": null,
+      "revision": null,
+      "material": "Internal consent protocol, capture profile and annotation version assigned prior to recruitment; record session dates and evidence.",
+      "license": "Consent- and use-specific controlled data; no reuse by default.",
+      "purposes": {
+        "internal_development_eval": "D-dev gap fillers; D-terms/D-adapt/D-stream pilot",
+        "sealed_confirmation_eval": "D-core gap fillers; independent D-terms/D-adapt/D-stream cohorts",
+        "training_distillation": "separate express opt-in and eligible development-only records",
+        "product_distribution": "excluded by default",
+        "audio_or_reference_redistribution": "excluded by default"
+      },
+      "metadata_gaps": [
+        "Participants, consent owner, budget and reviewer commitments pending."
+      ]
+    }
+  ],
+  "groups": {
+    "D-regression": {
+      "sources": [
+        "ascend_historical"
+      ],
+      "goal": "Historical regressions and fixtures; no claims of algorithm-independent confirmation."
+    },
+    "D-dev": {
+      "sources": [
+        "aishell_1",
+        "librispeech",
+        "cs_dialogue",
+        "approved_capture"
+      ],
+      "targets": {
+        "mandarin": 100,
+        "english": 100,
+        "mixed": 100,
+        "minimum_unique_speakers_per_language_target": 10
+      },
+      "per_speaker_utterance_cap_initial": 10,
+      "shortfall": "Report realized counts and gaps. Expand only from eligible development pools, never consume confirmation."
+    },
+    "D-core": {
+      "sources": [
+        "aishell_1",
+        "librispeech",
+        "cs_dialogue",
+        "approved_capture"
+      ],
+      "targets": {
+        "mandarin": 500,
+        "english": 200,
+        "mixed": 300,
+        "minimum_unique_speakers_overall": 30,
+        "minimum_original_utterances": 1000
+      },
+      "notes": "Report CER/WER/MER denominators and language/style strata separately; expand if uncertainty is too wide. Public material is held out from this round, not guaranteed unseen during pretraining."
+    },
+    "D-terms": {
+      "sources": [
+        "approved_capture"
+      ],
+      "targets": {
+        "minimum_paired_positive_and_near_sound_negative_sets": 200
+      },
+      "notes": "Unseen entities, numbers, negation, wrong lexicon, topic changes; seal paired prompt/recording families together."
+    },
+    "D-adapt": {
+      "sources": [
+        "approved_capture"
+      ],
+      "targets": {
+        "pilot_people": 10,
+        "independent_confirmation_people": 30
+      },
+      "notes": "Day 0 no-calibration/3-minute/5-minute variants, plus new content and reserved health holdout. After >=24 hours three ~3 min natural excerpts (same device/new topic, changed condition, restored condition); add genuine day 7 sessions only if needed. Later refs never enter adaptation; memory cutoff explicit."
+    },
+    "D-stream": {
+      "sources": [
+        "approved_capture",
+        "cs_dialogue"
+      ],
+      "pilot_product_recordings": 30,
+      "notes": "For product evidence capture actual Windows chain pre/post and request events with natural pauses. Public and local file replay supplement but cannot replace live-mic evidence. Reuse D-adapt paired captures within a role only, not as independent samples."
+    }
+  },
+  "manifest": {
+    "required_fields": [
+      "dataset_name",
+      "upstream_url",
+      "upstream_revision",
+      "license_snapshot",
+      "archive_name",
+      "archive_sha256",
+      "source_split",
+      "utterance_id",
+      "original_recording_id",
+      "parent_recording_id",
+      "true_speaker_id",
+      "dialogue_pair_id",
+      "chapter_id",
+      "session_id",
+      "session_id_basis",
+      "recorded_at",
+      "recording_date_evidence",
+      "audio_sha256",
+      "original_format",
+      "sample_rate",
+      "channels",
+      "start_sample",
+      "end_sample",
+      "duration_ms",
+      "language_tags",
+      "speaking_style",
+      "input_device",
+      "acoustic_condition",
+      "reference_text_path",
+      "reference_version",
+      "annotation_method",
+      "qc_status",
+      "research_role",
+      "split_group_id",
+      "split_hash",
+      "adaptation_visibility",
+      "allowed_memory_cutoff"
+    ],
+    "rules": [
+      "Unknown session/date fields null; never substitute chapter, download time, mtime or publication date.",
+      "Use source namespaced IDs and approved aliases across sources where known; never equate a speaker proxy with known identity.",
+      "Check original checksums and exact or verified near-duplicate content across pools; inherited variants include resampling, speed, noise, reverb and slices.",
+      "Keep transcript revisions and lineage immutable; verify original sample offsets."
+    ]
+  },
+  "split": {
+    "unit": "Connected components from true speakers (all dialogue participants), original recordings, parent/derived links, confirmed identical recordings and any verified shared session. Group metadata-based proxies separately rather than asserting identity.",
+    "method": "Preserve official split restrictions; quarantine unresolved collisions or missing lineage. Stable sort canonical component keys, stratify language/style/condition, deterministically select seeded 20261203; version and hash selections; derive only after group assignment. Speaker/session/date uncertainty is reported, never fabricated.",
+    "confirmation_seal": "Independent evaluator holds hashed membership, audio and reference behind separate access scope. Freeze preprocessing/scorer, candidate artifacts/digests, thresholds, baseline, metrics and acceptance plan before first evaluation. Keep access/run log; return predeclared aggregate results and counts. Any inspected confirmation examples move to diagnosis; use a new sealed sample for further selection.",
+    "adaptation_exception": "A sealed speaker may contribute only earlier allowed unlabeled adaptation audio by timestamp, not later test references, quality labels, exact text or test-derived threshold choices."
+  },
+  "review": {
+    "objective": "Use approved public transcripts for objective scores; blind product usability review is separate.",
+    "capacity": {
+      "initial_utterances": 120,
+      "reviewers": 2,
+      "arbiter": 1,
+      "estimated_blind_review_hours": "2 x 120 x 45–90 s = 3–6 h; add ~0.5–1.5 h for adjudication, plus setup.",
+      "capture_floor": "Day 1 follow-up alone: 10 x 3 x 3 min = 90 audio minutes pilot; 30 x 3 x 3 min = 270 confirmation. Add day 0 and optional day 7 separately.",
+      "annotation_budget_rule": "Budget provisional 4–8 reviewer minutes per audio minute for transcription/QC, plus independent double check for key numbers, negations, entities and boundaries. Confirm using a paid/approved timed pilot before committing. Rates and total cost pending."
+    },
+    "method": "Two bilingual/appropriate-language reviewers, independently randomized opaque outputs, paired content but no model identifiers. Third reviewer arbitrates disagreement. Blind sampling by language/style and observed test condition before looking at model labels; publish counts, raw agreement and unresolved items.",
+    "unavailable": "Continue objective reports; G03 remains undetermined; do not treat model or LLM judgments as human review."
+  },
+  "attribution": {
+    "paired_paths": [
+      "standard_audio_verified_boundaries",
+      "actual_capture_verified_boundaries",
+      "actual_capture_auto_boundaries",
+      "live_full_chain_final_published"
+    ],
+    "classes": [
+      "input",
+      "boundary",
+      "capacity",
+      "candidate_absence",
+      "acoustic_model",
+      "lexicon_context",
+      "postprocess",
+      "publication"
+    ],
+    "controls": "Same source/segment/request identity, reference revision and comparable settings; capture pre/post source and event trace, include candidate logs only when available. Allow multiple tags; interventions support primary attribution, not candidate inspection alone.",
+    "gaps": [
+      "Public corpus only generally supports standardized correct-boundary scoring and offline replay, not live Windows input or queue/publish claims.",
+      "Do not assume first/last path difference uniquely identifies a cause; missing raw/processed pairing, candidate dump, reliable boundaries, clock synchronization, or display receipt yields explicit unknown.",
+      "No automatic inference of cross-day adaptation or product usability from objective benchmark scores."
+    ]
+  },
+  "readiness": [
+    "Verify metadata and capture/rights receipts",
+    "Approve split QA and confirmation steward",
+    "Assign reviewers and reviewer budget",
+    "Verify actual Windows capture/request identity",
+    "Only then acquire eligible audio; no acquisition performed by this plan."
+  ]
+}
