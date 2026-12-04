@@ -8,6 +8,7 @@ option(STT_QWEN_STARTUP_PROBES "Run experimental Qwen decoder diagnostics at sta
 option(STT_QWEN_CPU_CACHE_TRIAL "Enable the isolated Qwen AR1 CPU lifetime trial" OFF)
 option(STT_QWEN_REPEAT_ABORT_TRIAL "Enable the isolated Qwen AR1 repeat abort trial" OFF)
 option(STT_STAGE_AUDIO_TRIAL "Enable the isolated staged PCM trial" OFF)
+option(STT_SENSEVOICE_CAPACITY_TRIAL "Advertise the ten-second SenseVoice QNN trial capacity" OFF)
 option(STT_USE_QNN "Link against sherpa-onnx QNN Android libraries" OFF)
 
 if(STT_QWEN_CPU_CACHE_TRIAL)
@@ -18,6 +19,9 @@ if(STT_QWEN_REPEAT_ABORT_TRIAL)
 endif()
 if(STT_STAGE_AUDIO_TRIAL)
     set_property(SOURCE jni_bridge.cpp APPEND PROPERTY COMPILE_DEFINITIONS STT_STAGE_AUDIO_TRIAL=1)
+endif()
+if(STT_SENSEVOICE_CAPACITY_TRIAL AND STT_USE_QNN)
+    set_property(SOURCE jni_bridge.cpp APPEND PROPERTY COMPILE_DEFINITIONS STT_SENSEVOICE_CAPACITY_TRIAL=1)
 endif()
 
 set(SHERPA_ONNX_DIR "${CMAKE_SOURCE_DIR}/../../../../../../third_party")

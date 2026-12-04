@@ -298,7 +298,14 @@ static void runEngine() {
 
     stt::NetworkServer server;
     const auto budget = engine.tokenBudget();
-    server.setAudioCapacity(engine.maxAudioSamples(), budget.preferredSamples);
+    uint32_t capacity = engine.maxAudioSamples();
+#if STT_SENSEVOICE_CAPACITY_TRIAL
+    if (engine.backendType() == stt::BackendType::SenseVoiceQnn) {
+        capacity = 160000;
+        LOGI("SenseVoice capacity trial: %u samples", capacity);
+    }
+#endif
+    server.setAudioCapacity(capacity, budget.preferredSamples);
 #if STT_STAGE_AUDIO_TRIAL
     std::error_code markerError;
     server.setStagedAudioEnabled(std::filesystem::is_regular_file(
