@@ -372,7 +372,7 @@ def run_metadata(path):
     return receipts, 0
 
 
-def bind_confirmation(metadata_path, manifest_path, budget_ms, *, expected_path=None):
+def confirmation_cohort(metadata_path, manifest_path, budget_ms, *, expected_path=None):
     """Bind the sealed cross-day cohort without opening audio or references."""
     require(type(budget_ms) is int and budget_ms in ARMS[1:], "Choose one nonzero calibration arm")
     with metadata_path.open("rb") as stream:
@@ -422,6 +422,11 @@ def bind_confirmation(metadata_path, manifest_path, budget_ms, *, expected_path=
         expected, _ = read_json(expected_path)
         require(json.dumps(binding, sort_keys=True) == json.dumps(expected, sort_keys=True),
                 "D-adapt confirmation differs from the expected frozen binding")
+    return binding, metadata, prefixes
+
+
+def bind_confirmation(metadata_path, manifest_path, budget_ms, *, expected_path=None):
+    binding, _, _ = confirmation_cohort(metadata_path, manifest_path, budget_ms, expected_path=expected_path)
     return binding
 
 
