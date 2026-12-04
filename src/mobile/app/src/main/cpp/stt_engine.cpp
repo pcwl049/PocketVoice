@@ -1,7 +1,6 @@
 #include "stt_engine.h"
 #if STT_HAVE_QWEN_AR1
 #include "qwen3_ar1_backend.h"
-#include <filesystem>
 #endif
 #if STT_USE_QNN
 #include "qwen3_qnn_backend.h"
@@ -20,6 +19,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <thread>
@@ -535,15 +535,35 @@ static int readPositiveIntFile(const std::string& path) {
     return value > 0 ? value : 0;
 }
 
-static std::string readTextFile(const std::string& path) {
+static std::string readTextFile(const std::string& path, size_t maximumBytes) {
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error)) return {};
     std::ifstream is(path, std::ios::binary);
-    if (!is) return "";
-    std::string value((std::istreambuf_iterator<char>(is)), std::istreambuf_iterator<char>());
+    if (!is) return {};
+    std::string value(maximumBytes + 1, '\0');
+    is.read(value.data(), static_cast<std::streamsize>(value.size()));
+    const auto size = static_cast<size_t>(is.gcount());
+    if (is.bad() || size > maximumBytes) {
+        LOGW("Ignoring unreadable or oversized text configuration");
+        return {};
+    }
+    value.resize(size);
+    if (value.find('\0') != std::string::npos) {
+        LOGW("Ignoring text configuration with a NUL byte");
+        return {};
+    }
     while (!value.empty() && (value.back() == '\n' || value.back() == '\r' || value.back() == ' ' || value.back() == '\t')) {
         value.pop_back();
     }
     return value;
 }
+
+#if STT_USE_QNN
+static std::string readQwen3Hotwords(const std::string& modelDir) {
+    constexpr size_t maxHotwordsBytes = 4096;
+    return readTextFile(modelDir + "/qwen3_hotwords.txt", maxHotwordsBytes);
+}
+#endif
 
 static bool endsWith(const std::string& value, const std::string& suffix) {
     return value.size() >= suffix.size() &&
@@ -573,7 +593,7 @@ static int readQnnSocId(const std::string& modelDir) {
 
 static std::string readQnnDspArch(const std::string& modelDir) {
     // Must match the device HTP arch (SM8735 -> v73, SM8750 -> v79, SM8550 -> v73).
-    std::string fileValue = readTextFile(modelDir + "/qnn_dsp_arch.txt");
+    std::string fileValue = readTextFile(modelDir + "/qnn_dsp_arch.txt", 64);
     if (!fileValue.empty()) return fileValue;
     const char* raw = std::getenv("STT_QNN_DSP_ARCH");
     if (raw && *raw) return std::string(raw);
@@ -652,7 +672,7 @@ SttEngine::~SttEngine() = default;
 #if STT_USE_QNN
 bool SttEngine::initQwen3Cpu(const std::string& qwen3CpuModelDir) {
     return initQwen3Cpu(qwen3CpuModelDir, readCpuFallbackThreads(qwen3CpuModelDir),
-                       readTextFile(qwen3CpuModelDir + "/qwen3_hotwords.txt"));
+                       readQwen3Hotwords(qwen3CpuModelDir));
 }
 
 bool SttEngine::initQwen3Cpu(const std::string& qwen3CpuModelDir, int cpuFallbackThreads,
@@ -743,9 +763,10 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
         const bool hasCpuFallback = !fileExists(cpuDir + "/qwen3_ar1.txt") &&
             fileExists(cpuDir + "/conv_frontend.onnx") && fileExists(cpuDir + "/encoder.int8.onnx") &&
             fileExists(cpuDir + "/decoder.int8.onnx") && fileExists(cpuDir + "/tokenizer/vocab.json");
-        if (hasCpuFallback && !readTextFile(cpuDir + "/qwen3_hotwords.txt").empty()) {
+        const auto hotwords = hasCpuFallback ? readQwen3Hotwords(cpuDir) : std::string{};
+        if (!hotwords.empty()) {
             LOGI("Using Qwen3 CPU backend for configured hotwords");
-            return initQwen3Cpu(cpuDir);
+            return initQwen3Cpu(cpuDir, readCpuFallbackThreads(cpuDir), hotwords);
         }
         auto tokenizer = std::make_unique<Qwen3Tokenizer>();
         auto backend = std::make_unique<Qwen3Ar1Backend>();
@@ -1455,7 +1476,7 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio,
             if (m_impl->reuseAr1CpuFallback) {
                 const auto& dir = m_impl->qwenAr1CpuModelDir;
                 const int threads = readCpuFallbackThreads(dir);
-                auto hotwords = readTextFile(dir + "/qwen3_hotwords.txt");
+                auto hotwords = readQwen3Hotwords(dir);
                 auto& cached = m_impl->ar1CpuFallback;
                 if (cached && (threads != m_impl->ar1CpuThreads || hotwords != m_impl->ar1CpuHotwords)) {
                     cached.reset();

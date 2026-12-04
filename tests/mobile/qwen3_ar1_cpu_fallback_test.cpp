@@ -76,6 +76,10 @@ SherpaOnnxCreateOfflineRecognizer(const SherpaOnnxOfflineRecognizerConfig *cfg) 
     if (mode == "hotwords")
         require(cfg->model_config.qwen3_asr.hotwords &&
                 std::string(cfg->model_config.qwen3_asr.hotwords) == "fixture");
+    if (mode == "hotwords-at-limit")
+        require(cfg->model_config.qwen3_asr.hotwords && std::strlen(cfg->model_config.qwen3_asr.hotwords) == 4096);
+    if (mode == "generic-oversized-hotwords" || mode == "oversized-hotwords-fallback")
+        require(cfg->model_config.qwen3_asr.hotwords == nullptr);
     if (cancelCpuInit) running = false;
     return mode == "cpu-failure" || failCpuInit ? nullptr : new SherpaOnnxOfflineRecognizer;
 }
@@ -128,8 +132,14 @@ int main(int argc, char **argv) try {
         touch(root / "qwen3-asr-0.6b-qnn" / file);
     if (mode == "hotwords")
         std::ofstream(cpu / "qwen3_hotwords.txt") << "fixture";
+    if (mode == "hotwords-at-limit")
+        std::ofstream(cpu / "qwen3_hotwords.txt", std::ios::binary) << std::string(4096, 'x');
+    if (mode == "oversized-hotwords" || mode == "generic-oversized-hotwords" || mode == "oversized-hotwords-fallback")
+        std::ofstream(cpu / "qwen3_hotwords.txt", std::ios::binary) << std::string(4097, 'x');
+    if (mode == "null-hotwords")
+        std::ofstream(cpu / "qwen3_hotwords.txt", std::ios::binary).write("\0fixture", 8);
     const bool prewarm = mode == "prewarm" || mode == "prewarm-failure";
-    if (mode == "reuse" || mode == "fresh-marker" || prewarm)
+    if (mode == "reuse" || mode == "fresh-marker" || mode == "oversized-hotwords-fallback" || prewarm)
         touch(ar1 / "ar1-cache-cpu-fallback.txt");
     if (prewarm || mode == "fresh-marker")
         touch(ar1 / "ar1-prewarm-cpu-fallback.txt");
@@ -163,7 +173,8 @@ int main(int argc, char **argv) try {
 #endif
     stt::SttEngine engine;
     failCpuInit = mode == "prewarm-failure";
-    bool ok = engine.init(mode == "generic" ? cpu.string() : ar1.string(), "");
+    const bool generic = mode == "generic" || mode == "generic-oversized-hotwords";
+    bool ok = engine.init(generic ? cpu.string() : ar1.string(), "");
     if (prewarm) {
         require(ok && cpuStarts == 1 && streamStarts == 0 && engine.backendName() == "qwen3_asr_ar1_qnn");
         const bool failedAttempt = failCpuInit;
@@ -214,7 +225,7 @@ int main(int argc, char **argv) try {
         require(cpuStarts == 6 && cpuStops == 4 && engine.backendName() == "qwen3_asr_ar1_qnn");
         return 0;
     }
-    if (ok && (mode == "transcribe" || mode == "cancel" || mode == "healthy")) {
+    if (ok && (mode == "transcribe" || mode == "cancel" || mode == "healthy" || mode == "oversized-hotwords-fallback")) {
         float sample = 0;
         auto result = engine.recognize(std::span<const float>(&sample, 1), &running);
         if (mode == "cancel")
@@ -226,8 +237,10 @@ int main(int argc, char **argv) try {
     std::cout << mode << " init=" << ok << " ar1=" << ar1Starts << " legacy=" << legacyStarts
               << " cpu=" << cpuStarts << std::endl;
     require(ok == (mode != "no-cpu" && mode != "cpu-failure"));
-    require(legacyStarts == (mode == "generic") && ar1Starts == (mode != "hotwords" && mode != "generic"));
-    require(cpuStarts == (mode != "cancel" && mode != "healthy" && mode != "no-cpu"));
+    const bool explicitHotwords = mode == "hotwords" || mode == "hotwords-at-limit";
+    require(legacyStarts == generic && ar1Starts == (!explicitHotwords && !generic));
+    require(cpuStarts == (mode != "cancel" && mode != "healthy" && mode != "no-cpu"
+                          && mode != "oversized-hotwords" && mode != "null-hotwords"));
 } catch (const std::exception &error) {
     std::cerr << error.what() << "\n";
     return 1;

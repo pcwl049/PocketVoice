@@ -24,7 +24,8 @@ flags=(-std=c++23 -I. "-I$native" "-I$sherpa" "-I$knf" -DSHERPA_C_API_HAS_QNN_FI
 # Resolve the instrumented factory calls at run time. Other model implementations are unused.
 "${CXX:-g++}" "${flags[@]}" -rdynamic "$root/tests/mobile/qwen3_ar1_cpu_fallback_test.cpp" ./engine.so \
     -Wl,--allow-shlib-undefined -o route_test
-for mode in hotwords init-failure transcribe cancel healthy no-cpu cpu-failure generic fresh reuse prewarm prewarm-failure; do
+for mode in hotwords hotwords-at-limit oversized-hotwords null-hotwords generic-oversized-hotwords oversized-hotwords-fallback \
+            init-failure transcribe cancel healthy no-cpu cpu-failure generic fresh reuse prewarm prewarm-failure; do
     ./route_test "$mode" "$work/fixture-$mode"
 done
 if [[ ${PV_TEST_JNI_STOP:-0} == 1 ]]; then
