@@ -121,6 +121,21 @@ class ManifestTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "explicit null"):
             ev.validate_manifest([broken])
 
+    def test_approved_capture_provenance_is_local_and_still_checks_leakage(self):
+        capture = row("local", "confirmation", research_role="D-core", dataset_name="approved_capture",
+                      upstream_url="urn:pocketvoice:capture:batch-01",
+                      true_speaker_id=["capture-a", "capture-b"])
+        self.assertEqual(ev.validate_manifest([capture])[0]["local"], capture)
+        with self.assertRaisesRegex(ValueError, "speaker leakage"):
+            ev.validate_manifest([capture, row("dev", true_speaker_id="capture-b")])
+        for fields in (
+            {"dataset_name": "public-corpus"},
+            {"upstream_url": "urn:pocketvoice:capture:batch-01?contact=name"},
+            {"upstream_url": "file:///private/voice.wav"},
+        ):
+            with self.subTest(fields=fields), self.assertRaisesRegex(ValueError, "upstream_url"):
+                ev.validate_manifest([{**capture, **fields}])
+
 
 class ScoringTests(unittest.TestCase):
     def test_normalization_and_operations(self):

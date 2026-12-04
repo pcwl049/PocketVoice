@@ -108,7 +108,11 @@ def validate_row(row):
     require("reference_sha256" not in row or valid_hash(row["reference_sha256"]),
             "reference_sha256: expected SHA-256")
     source = urlsplit(row["upstream_url"])
-    require(source.scheme in {"http", "https"} and source.hostname, "upstream_url: expected HTTP(S) URL")
+    local_capture = row["dataset_name"] == "approved_capture" and re.fullmatch(
+        r"urn:pocketvoice:capture:[a-z0-9]+(?:-[a-z0-9]+)*", row["upstream_url"]
+    )
+    require(local_capture or (source.scheme in {"http", "https"} and source.hostname),
+            "upstream_url: expected HTTP(S) URL or an approved_capture batch URN")
     for key in POS_INT:
         require(type(row.get(key)) is int and row[key] > 0, f"{key}: expected positive integer")
     start, end = row.get("start_sample"), row["end_sample"]
