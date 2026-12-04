@@ -71,9 +71,9 @@
     },
     {
       "id": "common_voice_mandarin",
-      "entry": "https://commonvoice.mozilla.org/en/datasets",
-      "revision": null,
-      "material": "Find a publisher-issued Mandarin release with speaker keys. Check publisher split and deduplication metadata before selecting evaluation clips.",
+      "entry": "https://mozilladatacollective.com/datasets/cmu5lcunh00qimh078sdd5so8",
+      "revision": "cv-corpus-27.0-2026-09-11/zh-CN",
+      "material": "Check the publisher's 10,679 scripted test clips and pseudonymous client_id groups. Verify provenance and overlaps before selecting evaluation clips.",
       "license": "Verify the exact release and access terms. Use pseudonymous grouping keys and keep raw dataset files with the custodian.",
       "purposes": {
         "sealed_confirmation_eval": "Mandarin replacement candidate, pending release verification, historical checks and independent custody",
