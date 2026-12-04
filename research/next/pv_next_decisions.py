@@ -377,6 +377,19 @@ def decide(gates_path, evidence_path=None, trusted_signers=None, *, include_cust
                                      include_custody_statement=include_custody_statement)
                 except (KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
                     result["missing"].append(f"G06 evidence incomplete or invalid: {exc}")
+        elif gate_id == "G10":
+            if policy["status"] != "frozen":
+                result["missing"].append("frozen gate policy")
+            if evidence is None or evidence["scope"] != "D-core" or "stability" not in evidence:
+                result["missing"].append("sealed commitment and independent OSC observations across G10 boundaries")
+            if not result["missing"]:
+                from pv_next_stability import decide_stability
+                try:
+                    decide_stability(gate, policy_sha, evidence, evidence_path.resolve().parent, result,
+                                     trusted_signers=trusted_signers,
+                                     include_custody_statement=include_custody_statement)
+                except (KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
+                    result["missing"].append(f"G10 evidence incomplete or invalid: {exc}")
         elif gate_id == "G12":
             if policy["status"] != "frozen":
                 result["missing"].append("frozen gate policy")

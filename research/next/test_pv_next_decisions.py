@@ -252,6 +252,83 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(outcomes["crash"]["failures"], ["no visible publication after recovery"])
         self.assertEqual(outcomes["previous version"]["failures"], ["retained state changed"])
 
+    @patch.object(decisions, "validate_core_cohort", return_value={})
+    def test_stability_seals_actual_sends_and_counts_boundary_violations(self, _cohort):
+        from pv_next_confirmation_blind import statement_bytes
+
+        def packet(request, fragment, ns, text="same"):
+            body = text.encode() + b"\0"
+            data = b"/chatbox/input\0\0,sTF\0\0\0\0" + body + bytes(-len(body) % 4)
+            return dict(request_id=request, fragment_id=fragment, ns=ns, udp_payload_hex=data.hex(),
+                        packet_sha256=hashlib.sha256(data).hexdigest())
+
+        cases = {"cancel-case": "cancel", "reconnect-case": "reconnect", "switch-case": "profile switch"}
+        assets = dict(pc_sha256=sha("PC"), android_sha256=sha("APK"))
+        self.prereg["g10"] = dict(**assets, cases=self.receipt(self.put("cases.json", cases)),
+                                  custodian_id="fixture-steward", profile_switch=["auto", "standard"])
+        self.evidence["preregistration"] = self.receipt(self.put("prereg.json", self.prereg))
+        run = {key: self.evidence["candidate"][key] for key in ("run_id", "configuration_sha256")}
+        rows = [dict(**run, **assets, case=case, event=event, operator_id="operator", opened_ns=0, boundary_ns=10,
+                     connection_before=1, connection_after=2 if event == "reconnect" else 1,
+                     profiles=["auto", "standard"] if event == "profile switch" else ["auto", "auto"],
+                     retired_reply_ns=11, closed_ns=30, retired_request="old", recovered_request="fresh",
+                     commits=[dict(request_id="old", ns=1, text="same"),
+                              dict(request_id="fresh", ns=12, text="same")],
+                     sent=[packet("old", "1", 2), packet("fresh", "1", 13)])
+                for case, event in cases.items()]
+        # A final-only path can retire an unresolved request without any committed text.
+        rows[2]["commits"].pop(0)
+        rows[2]["sent"].pop(0)
+        record = self.evidence["stability"] = {}
+        originals = [self.receipt(self.put(f"{case}.capture", {"case": case})) for case in cases]
+
+        def gate(signers=None, *, drop_receiver=False):
+            received = [dict(**run, case=row["case"], observer_id="receiver", complete=True, raw_capture=capture,
+                             packets=[dict(sha256=p["packet_sha256"], bytes=len(bytes.fromhex(p["udp_payload_hex"])))
+                                      for p in row["sent"]]) for row, capture in zip(rows, originals, strict=True)]
+            if drop_receiver:
+                received[0]["packets"].pop()
+            record.update(sender_observations=self.receipt(self.jsonl("sender.jsonl", rows)),
+                          receiver_observations=self.receipt(self.jsonl("receiver.jsonl", received)))
+            report = decisions.decide(self.gates, self.put("evidence.json", self.evidence),
+                                      trusted_signers=signers, include_custody_statement=True)
+            return next(gate for gate in report["gates"] if gate["id"] == "G10")
+
+        self.assertIn("differs from the actual sender", gate(drop_receiver=True)["missing"][0])
+        rows[1]["connection_after"] = rows[1]["connection_before"]
+        self.assertIn("new connection", gate()["missing"][0])
+        rows[1]["connection_after"] = 2
+        rows[2]["profiles"] = ["auto", "auto"]
+        self.assertIn("frozen switch", gate()["missing"][0])
+        rows[2]["profiles"] = ["auto", "standard"]
+        unsigned = gate()
+        self.assertEqual(unsigned["status"], "undetermined")
+        self.assertEqual(unsigned["measurement"]["totals"]["duplicate_sends"], 0)
+        key, trust = self.root / "stability-key", self.root / "stability-trust"
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+        trust.write_text("fixture-steward " + key.with_suffix(".pub").read_text(encoding="utf-8"),
+                         encoding="utf-8")
+
+        def seal(name):
+            path = self.root / name
+            path.write_bytes(statement_bytes(gate()["custody_statement"]))
+            subprocess.run(["ssh-keygen", "-Y", "sign", "-n", "pocketvoice-g10", "-f", str(key), str(path)],
+                           check=True, capture_output=True)
+            record["custody_seal"] = dict(statement=self.receipt(path),
+                                          signature=self.receipt(Path(str(path) + ".sig")))
+
+        seal("stable")
+        self.assertEqual(gate(trust)["status"], "pass")
+        rows[0]["commits"].insert(1, dict(request_id="old", ns=9, text="rewrite"))
+        rows[0]["sent"].append(packet("old", "2", 15, "late"))
+        rows[1]["sent"].append(packet("fresh", "2", 15))
+        self.assertEqual(gate(trust)["status"], "undetermined")
+        seal("unstable")
+        rejected = gate(trust)
+        self.assertEqual(rejected["status"], "fail")
+        self.assertEqual(rejected["measurement"]["totals"],
+                         dict(prefix_rewrites=1, late_sends=1, duplicate_sends=1))
+
     def test_canonical_speaker_floor_and_overlapping_windows(self):
         rows = {str(i): row(str(i), true_speaker_id=f"speaker-{i % 29}") for i in range(1000)}
         with self.assertRaisesRegex(ValueError, "at least 30 canonical speakers"):
