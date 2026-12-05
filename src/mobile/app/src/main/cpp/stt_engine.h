@@ -1,7 +1,9 @@
 #pragma once
 
+#include <atomic>
 #include <string>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <memory>
 #include <span>
@@ -19,7 +21,7 @@ struct RecognizeResult : RecognizedSpeech {
     bool success = false;
 };
 
-enum class RecognitionError { InvalidAudio, NotInitialized, BackendFailure };
+enum class RecognitionError { InvalidAudio, NotInitialized, BackendFailure, Cancelled };
 // A successful decode with no speech has an empty text, not an error.
 using RecognitionOutcome = std::expected<RecognizedSpeech, RecognitionError>;
 
@@ -45,6 +47,13 @@ enum class BackendType {
     Qwen3Ar1Qnn
 };
 
+struct RecognitionTokenBudget {
+    uint32_t modelWidth = 0;
+    uint32_t contextTokens = 0;
+    uint32_t maxNewTokens = 0;
+    uint32_t preferredSamples = 0;
+};
+
 class SttEngine {
 public:
     SttEngine();
@@ -52,15 +61,23 @@ public:
     SttEngine(const SttEngine&) = delete;
     SttEngine& operator=(const SttEngine&) = delete;
     
-    bool init(const std::string& modelDir, const std::string& qnnLibDir);
+    bool init(const std::string& modelDir, const std::string& qnnLibDir, bool fireRedCpuOnly = false);
     
-    [[nodiscard]] RecognitionOutcome recognize(std::span<const float> audio);
+    [[nodiscard]] RecognitionOutcome recognize(std::span<const float> audio,
+                                               const std::atomic<bool>* keepRunning = nullptr);
     [[nodiscard]] RecognizeResult recognize(const float* samples, std::size_t numSamples);
     bool isInitialized() const;
+    [[nodiscard]] uint32_t maxAudioSamples() const noexcept;
+    [[nodiscard]] RecognitionTokenBudget tokenBudget() const noexcept;
     BackendType backendType() const;
     const std::string& backendName() const;
     
 private:
+    bool initFireRedCpu(const std::string& modelDir);
+    bool initQwen3Cpu(const std::string& modelDir);
+    bool initQwen3Cpu(const std::string& modelDir, int threads, const std::string& hotwords);
+    std::expected<void, RecognitionError> cacheAr1CpuFallback(int threads, std::string hotwords,
+                                                             const std::atomic<bool>* keepRunning);
     struct Impl;
     std::unique_ptr<Impl> m_impl;
     bool m_initialized = false;

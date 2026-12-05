@@ -10,13 +10,15 @@ constexpr uint16_t MAGIC = 0x5354;
 constexpr uint8_t FLAG_FINAL = 0x01;
 constexpr uint8_t FLAG_CANCEL = 0x02;
 constexpr uint8_t FLAG_HAS_SEGMENT_ID = 0x04;
+constexpr uint32_t minimumRecognitionSamples = 4800; // 300 ms of mono PCM at 16 kHz.
 
 enum class MessageType : uint8_t {
     Audio = 0x01,
     Text = 0x02,
     Heartbeat = 0x03,
     Error = 0x04,
-    Config = 0x05
+    Config = 0x05,
+    StagedAudio = 0x06
 };
 
 enum class Emotion : uint8_t {

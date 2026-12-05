@@ -136,11 +136,11 @@ assert(
   "STT engine should clamp CPU fallback recognizer threads to the 2-4 range",
 );
 assert(
-  mainActivity.includes("\"sensevoice\"") &&
-    mainActivity.includes("model.bin") &&
-    mainActivity.includes("libmodel.so") &&
-    mainActivity.includes("getApplicationInfo().nativeLibraryDir"),
-  "MainActivity should prefer the SenseVoice QNN model directory when a context or model library is present",
+  foregroundService.includes('new File(root, "sensevoice")') &&
+    foregroundService.includes('new File(sensevoice, "model.bin")') &&
+    foregroundService.includes('new File(sensevoice, "libmodel.so")') &&
+    mainActivity.includes("SttForegroundService.resolveModelDir(this, getBackendPolicy())"),
+  "The service and the Activity preview should use the same SenseVoice model selector",
 );
 assert(
     mainActivity.includes("extends ComponentActivity") &&
@@ -220,8 +220,8 @@ assert(
     mainActivity.includes("requestPermissions") &&
     mainActivity.includes("SttForegroundService.start") &&
     mainActivity.includes("SttForegroundService.stop") &&
-    mainActivity.includes("SttForegroundService.isRunning") &&
-    mainActivity.includes("started = SttForegroundService.isRunning()") &&
+    mainActivity.includes("SttForegroundService.getStatus()") &&
+    mainActivity.includes("SttForegroundService.isActive()") &&
     !mainActivity.includes("if (started) SttForegroundService.stop(this)") &&
     !mainActivity.includes("if (started) nativeStop()"),
   "MainActivity should request notification permission and delegate long-running STT work to the foreground service without stopping it on Activity destruction",
@@ -249,14 +249,15 @@ assert(
 assert(
   mainActivity.includes("lastLoggedStatus") &&
     mainActivity.includes("Status: ") &&
-    mainActivity.includes("private volatile boolean stopping") &&
-    mainActivity.includes('new Thread(() ->') &&
-    mainActivity.includes('"stt-stop"') &&
-    mainActivity.includes('addLog("Status: stopped")') &&
-    mainActivity.includes('lastLoggedStatus = "stopped"') &&
+    mainActivity.includes("lastLoggedStatus = status") &&
+    mainActivity.includes("SttForegroundService.restartForPolicy(this)") &&
+    !mainActivity.includes("pendingPolicyRestart") &&
+    /if \(restartRequested && !userStopRequested && !destroyed\)[\s\S]*prepareRecognition\(null, true\)/.test(foregroundService) &&
+    /nativeStatus\.equals\("running"\)[\s\S]*status = "running"/.test(foregroundService) &&
+    /new Thread\(\(\) -> \{\s*MainActivity\.nativeStop\(\);\s*ModelPackImport\.releaseEngine\(\);\s*handler\.post\(\(\) -> completeStop\(finalStatus\)\)/.test(foregroundService) &&
     !mainActivity.includes("addLog(\"[status] \" + status)") &&
     !mainActivity.includes("requires:"),
-  "MainActivity should log status transitions, stop native work off the UI thread, and avoid noisy setup/help rows",
+  "The foreground service should publish native readiness and own restart after STOP completes off the UI thread",
 );
 assert(
   manifest.includes('android:theme="@style/AppTheme"') &&
@@ -336,15 +337,28 @@ assert(
 assert(
   jniBridge.includes("audio.segment_id") &&
     networkSource.includes("FLAG_HAS_SEGMENT_ID") &&
-    networkSource.includes("audio.segment_id") &&
-    networkSource.includes("segmentId"),
+    networkSource.includes("message->segment_id") &&
+    networkSource.includes("request.segment_id") &&
+    /wire::encodeText\(text,[^\n]+segmentId\)/.test(networkSource),
   "Android native transport should parse audio segment ids and return them with text responses",
 );
+const stopNetwork = networkSource.match(/void NetworkServer::stop\(\) \{[\s\S]*?^\}/m)?.[0] ?? "";
+const closeNetworkClient =
+  networkSource.match(/void NetworkServer::closeClientIfCurrent\(int clientSocket\) \{[\s\S]*?^\}/m)?.[0] ?? "";
+const retireNetworkClient = networkSource.match(/void NetworkServer::retireClient\(\) \{[\s\S]*?^\}/m)?.[0] ?? "";
+const listenerShutdown = stopNetwork.indexOf("shutdown(m_impl->serverSocket, SHUT_RDWR)");
+const clientRetire = stopNetwork.indexOf("retireClient()");
+const acceptJoin = stopNetwork.indexOf("m_acceptThread.join()");
+const clientJoin = stopNetwork.indexOf("m_clientThread.join()");
 assert(
-  networkSource.includes("shutdown(m_impl->serverSocket, SHUT_RDWR)") &&
-    networkSource.includes("shutdown(clientSocket, SHUT_RDWR)") &&
-    networkSource.includes("closeClientIfCurrent") &&
-    networkSource.includes("if (m_clientThread.joinable())"),
+  listenerShutdown >= 0 &&
+    clientRetire >= 0 &&
+    retireNetworkClient.includes("shutdown(m_clientSocket, SHUT_RDWR)") &&
+    acceptJoin > Math.max(listenerShutdown, clientRetire) &&
+    clientJoin > acceptJoin &&
+    stopNetwork.slice(0, clientRetire).includes("lock(m_clientMutex)") &&
+    networkSource.includes("closeClientIfCurrent(clientSocket)") &&
+    /lock\(m_clientMutex\)[\s\S]*?m_clientSocket == clientSocket[\s\S]*?close\(m_clientSocket\)/.test(closeNetworkClient),
   "NetworkServer should shutdown sockets before joining worker threads and close client sockets through the shared lock",
 );
 assert(

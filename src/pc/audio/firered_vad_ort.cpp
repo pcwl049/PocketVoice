@@ -97,10 +97,6 @@ static void applyCmvn(const std::vector<float>& means,
     }
 }
 
-static std::wstring widenPath(const std::filesystem::path& path) {
-    return path.wstring();
-}
-
 }  // namespace
 
 struct FireRedVadOrt::Impl {
@@ -119,6 +115,7 @@ struct FireRedVadOrt::Impl {
     std::vector<float> cmvnIstd;
     std::deque<float> audioWindow;
     std::vector<float> pending;
+    size_t evaluatedSamples = 0;
     std::unique_ptr<vad::Fbank> fbank;
     float threshold = 0.4f;
 
@@ -202,8 +199,7 @@ bool FireRedVadOrt::init(const std::string& modelDir, float speechThreshold) {
     if (!m_impl->check(m_impl->api->CreateSessionOptions(&m_impl->sessionOptions), "create session options")) return false;
     m_impl->check(m_impl->api->SetIntraOpNumThreads(m_impl->sessionOptions, 1), "set intra threads");
     m_impl->check(m_impl->api->SetInterOpNumThreads(m_impl->sessionOptions, 1), "set inter threads");
-    std::wstring modelPath = widenPath(model);
-    if (!m_impl->check(m_impl->api->CreateSession(m_impl->env, modelPath.c_str(), m_impl->sessionOptions, &m_impl->session), "create session")) return false;
+    if (!m_impl->check(m_impl->api->CreateSession(m_impl->env, model.c_str(), m_impl->sessionOptions, &m_impl->session), "create session")) return false;
     if (!m_impl->check(m_impl->api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &m_impl->memoryInfo), "create memory info")) return false;
     if (!m_impl->collectNames()) return false;
     if (!loadKaldiCmvn(cmvn, m_impl->cmvnMeans, m_impl->cmvnIstd)) {
@@ -277,9 +273,14 @@ std::vector<FireRedVadFrame> FireRedVadOrt::process(const float* samples, size_t
 
         float* probs = nullptr;
         float* nextCache = nullptr;
-        m_impl->check(m_impl->api->GetTensorMutableData(outputs[0], reinterpret_cast<void**>(&probs)), "read probs");
-        m_impl->check(m_impl->api->GetTensorMutableData(outputs[1], reinterpret_cast<void**>(&nextCache)), "read cache");
+        const bool probsRead = m_impl->check(
+            m_impl->api->GetTensorMutableData(outputs[0], reinterpret_cast<void**>(&probs)), "read probs");
+        const bool cacheRead = m_impl->check(
+            m_impl->api->GetTensorMutableData(outputs[1], reinterpret_cast<void**>(&nextCache)), "read cache");
         float confidence = probs ? probs[0] : 0.0f;
+        if (probsRead && cacheRead && probs && nextCache && confidence >= 0.0f && confidence <= 1.0f) {
+            m_impl->evaluatedSamples += kFrameShiftSamples;
+        }
         if (nextCache) {
             std::memcpy(m_impl->cache.data(), nextCache, m_impl->cache.size() * sizeof(float));
         }
@@ -291,10 +292,15 @@ std::vector<FireRedVadFrame> FireRedVadOrt::process(const float* samples, size_t
     return frames;
 }
 
+size_t FireRedVadOrt::evaluatedSamples() const {
+    return m_impl->evaluatedSamples;
+}
+
 void FireRedVadOrt::reset() {
     if (!m_impl) return;
     m_impl->audioWindow.clear();
     m_impl->pending.clear();
+    m_impl->evaluatedSamples = 0;
     std::fill(m_impl->cache.begin(), m_impl->cache.end(), 0.0f);
     if (m_impl->fbank) m_impl->fbank->reset();
 }

@@ -13,8 +13,8 @@ public:
     void append(const float* samples, size_t numSamples);
     void clear();
 
-    std::vector<float> getRange(float startTimeSeconds, float endTimeSeconds) const;
-    float currentTimeSeconds() const;
+    std::vector<float> getRange(size_t startSample, size_t endSample) const;
+    size_t totalSamples() const;
     size_t sampleCount() const;
 
 private:

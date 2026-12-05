@@ -1,7 +1,6 @@
 #include "stt_engine.h"
 #if STT_HAVE_QWEN_AR1
 #include "qwen3_ar1_backend.h"
-#include <filesystem>
 #endif
 #if STT_USE_QNN
 #include "qwen3_qnn_backend.h"
@@ -13,6 +12,13 @@
 #include "kaldi-native-fbank/csrc/online-feature.h"
 #include "sherpa-onnx/csrc/math.h"
 #endif
+#if STT_USE_QNN && __has_include("QnnInterface.h") && __has_include("System/QnnSystemInterface.h")
+#define STT_HAVE_SENSEVOICE_CONTEXT_PROBE 1
+#include "qnn_common_helpers.h"
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#endif
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -20,6 +26,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <thread>
@@ -348,8 +355,11 @@ static std::expected<std::string, RecognitionError> generateQwen3Text(
     Qwen3QnnBackend& backend,
     Qwen3Tokenizer& tokenizer,
     const std::vector<int64_t>& promptIds,
-    const std::vector<float>& audioFeatures,
-    std::vector<int>* generatedTokenIds) {
+    const std::vector<float>& audioFeatures
+#if STT_QWEN_STARTUP_PROBES
+    , std::vector<int>* generatedTokenIds
+#endif
+) {
     if (promptIds.empty()) {
         return std::unexpected(RecognitionError::BackendFailure);
     }
@@ -361,6 +371,7 @@ static std::expected<std::string, RecognitionError> generateQwen3Text(
     std::vector<int64_t> localGenerated;
     localGenerated.reserve(kQwen3MaxNewTokens);
 
+#if STT_QWEN_STARTUP_PROBES
     // [DIAG-prompt] Log prompt tokens
     LOGI("[DIAG-prompt] prompt length: %d tokens (max_total_len=%d)", contextLen, maxSeqLen);
     for (size_t i = 0; i < std::min<size_t>(20, promptIds.size()); ++i) {
@@ -370,6 +381,10 @@ static std::expected<std::string, RecognitionError> generateQwen3Text(
         LOGI("[DIAG-prompt] ... (%zu more tokens)", promptIds.size() - 20);
     }
 
+#else
+    // Log only the prompt size, not its tokens.
+    LOGI("[DIAG-prompt] prompt length: %d tokens (max_total_len=%d)", contextLen, maxSeqLen);
+#endif
     // Prompt prefill: token-by-token (required by W=4 fixed-window decoder)
     int currentToken = static_cast<int>(promptIds.front());
     for (size_t i = 1; i < promptIds.size(); ++i) {
@@ -380,11 +395,13 @@ static std::expected<std::string, RecognitionError> generateQwen3Text(
         currentToken = static_cast<int>(promptIds[i]);
     }
 
+#if STT_QWEN_STARTUP_PROBES
     const int endOfTextId = tokenizer.getTokenId("<|endoftext|>");
     const int imEndId = tokenizer.getTokenId("<|im_end|>");
     LOGI("[DIAG-gen] stop ids: eos=%d im_end=%d endoftext=%d",
          tokenizer.getEosTokenId(), imEndId, endOfTextId);
 
+#endif
     int curLen = contextLen;
 
     for (int step = 0; step < kQwen3MaxNewTokens; ++step) {
@@ -408,16 +425,26 @@ static std::expected<std::string, RecognitionError> generateQwen3Text(
         const int eosId = tokenizer.getEosTokenId();
         if (step == 0 && eosId >= 0 && selectedId == eosId) {
             selectedId = argmaxFromLogitsAvoiding(logits, eosId);
+#if STT_QWEN_STARTUP_PROBES
             LOGI("[DIAG-gen] first token was eos=%d, retry selected=%d", eosId, selectedId);
+#else
+            LOGI("[DIAG-gen] first token was EOS, retried");
+#endif
         }
 
+#if STT_QWEN_STARTUP_PROBES
         if (step < 20) {
             LOGI("[DIAG-gen] step=%d, input=%d, argmax=%d, selected=%d, logits_sum=%.2f",
                  step, currentToken, nextId, selectedId, backend.getLastLogitsSum());
         }
 
+#endif
         if (isQwen3StopToken(tokenizer, selectedId)) {
+#if STT_QWEN_STARTUP_PROBES
             LOGI("[DIAG-gen] stop at step=%d token=%d", step, selectedId);
+#else
+            LOGI("[DIAG-gen] stop at step=%d", step);
+#endif
             break;
         }
 
@@ -426,6 +453,7 @@ static std::expected<std::string, RecognitionError> generateQwen3Text(
         ++curLen;
     }
 
+#if STT_QWEN_STARTUP_PROBES
     if (generatedTokenIds) {
         generatedTokenIds->clear();
         generatedTokenIds->reserve(localGenerated.size());
@@ -434,6 +462,7 @@ static std::expected<std::string, RecognitionError> generateQwen3Text(
         }
     }
 
+#endif
     const std::vector<int64_t> cleanedIds = cleanQwen3GeneratedIds(tokenizer, localGenerated);
     std::string text = tokenizer.decode(cleanedIds);
     removeUtf8ReplacementChars(&text);
@@ -482,6 +511,10 @@ struct SttEngine::Impl {
 #if STT_HAVE_QWEN_AR1
     std::unique_ptr<Qwen3Ar1Backend> qwenAr1;
     std::string qwenAr1CpuModelDir;
+    bool reuseAr1CpuFallback = false;
+    std::unique_ptr<SttEngine> ar1CpuFallback;
+    int ar1CpuThreads = 0;
+    std::string ar1CpuHotwords;
 #endif
     const SherpaOnnxOnlineRecognizer* recognizer = nullptr;
     const SherpaOnnxOfflineRecognizer* offlineRecognizer = nullptr;
@@ -501,6 +534,42 @@ static bool fileExists(const std::string& path) {
     return SherpaOnnxFileExists(path.c_str());
 }
 
+#if STT_HAVE_SENSEVOICE_CONTEXT_PROBE
+static bool senseVoiceContextReadable(const std::string& path, const std::string& systemLibrary) {
+    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    struct stat file {};
+    size_t bytes = 0;
+    void* buffer = MAP_FAILED;
+    if (fstat(fd, &file) == 0 && S_ISREG(file.st_mode) && file.st_size > 0
+        && static_cast<uintmax_t>(file.st_size) <= std::numeric_limits<size_t>::max()) {
+        bytes = static_cast<size_t>(file.st_size);
+        buffer = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+    }
+    close(fd);
+    if (buffer == MAP_FAILED) return false;
+    const auto unmap = [bytes](void* data) { munmap(data, bytes); };
+    const std::unique_ptr<void, decltype(unmap)> mapped(buffer, unmap);
+
+    void* library = nullptr;
+    QNN_SYSTEM_INTERFACE_VER_TYPE api{};
+    if (!qnn::loadSystem(std::filesystem::path(systemLibrary).parent_path().string(), library, api)) return false;
+    const auto closeLibrary = [](void* handle) { dlclose(handle); };
+    const std::unique_ptr<void, decltype(closeLibrary)> system(library, closeLibrary);
+    if (!api.systemContextCreate || !api.systemContextGetBinaryInfo || !api.systemContextFree) return false;
+
+    QnnSystemContext_Handle_t context = nullptr;
+    if (api.systemContextCreate(&context) != QNN_SUCCESS || !context) return false;
+    const QnnSystemContext_BinaryInfo_t* info = nullptr;
+    Qnn_ContextBinarySize_t infoSize = 0;
+    const auto status = api.systemContextGetBinaryInfo(context, mapped.get(), bytes, &info, &infoSize);
+    const bool readable = status == QNN_SUCCESS && info;
+    api.systemContextFree(context);
+    if (!readable) LOGW("SenseVoice QNN context metadata failed validation (%d)", static_cast<int>(status));
+    return readable;
+}
+#endif
+
 static int readPositiveIntFile(const std::string& path) {
     std::ifstream is(path, std::ios::binary);
     if (!is) return 0;
@@ -509,15 +578,35 @@ static int readPositiveIntFile(const std::string& path) {
     return value > 0 ? value : 0;
 }
 
-static std::string readTextFile(const std::string& path) {
+static std::string readTextFile(const std::string& path, size_t maximumBytes) {
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error)) return {};
     std::ifstream is(path, std::ios::binary);
-    if (!is) return "";
-    std::string value((std::istreambuf_iterator<char>(is)), std::istreambuf_iterator<char>());
+    if (!is) return {};
+    std::string value(maximumBytes + 1, '\0');
+    is.read(value.data(), static_cast<std::streamsize>(value.size()));
+    const auto size = static_cast<size_t>(is.gcount());
+    if (is.bad() || size > maximumBytes) {
+        LOGW("Ignoring unreadable or oversized text configuration");
+        return {};
+    }
+    value.resize(size);
+    if (value.find('\0') != std::string::npos) {
+        LOGW("Ignoring text configuration with a NUL byte");
+        return {};
+    }
     while (!value.empty() && (value.back() == '\n' || value.back() == '\r' || value.back() == ' ' || value.back() == '\t')) {
         value.pop_back();
     }
     return value;
 }
+
+#if STT_USE_QNN
+static std::string readQwen3Hotwords(const std::string& modelDir) {
+    constexpr size_t maxHotwordsBytes = 4096;
+    return readTextFile(modelDir + "/qwen3_hotwords.txt", maxHotwordsBytes);
+}
+#endif
 
 static bool endsWith(const std::string& value, const std::string& suffix) {
     return value.size() >= suffix.size() &&
@@ -547,7 +636,7 @@ static int readQnnSocId(const std::string& modelDir) {
 
 static std::string readQnnDspArch(const std::string& modelDir) {
     // Must match the device HTP arch (SM8735 -> v73, SM8750 -> v79, SM8550 -> v73).
-    std::string fileValue = readTextFile(modelDir + "/qnn_dsp_arch.txt");
+    std::string fileValue = readTextFile(modelDir + "/qnn_dsp_arch.txt", 64);
     if (!fileValue.empty()) return fileValue;
     const char* raw = std::getenv("STT_QNN_DSP_ARCH");
     if (raw && *raw) return std::string(raw);
@@ -623,12 +712,128 @@ static bool writeQnnHtpConfig(const std::string& path, const std::string& modelD
 SttEngine::SttEngine() = default;
 SttEngine::~SttEngine() = default;
 
-bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) {
+#if STT_USE_QNN
+bool SttEngine::initQwen3Cpu(const std::string& qwen3CpuModelDir) {
+    return initQwen3Cpu(qwen3CpuModelDir, readCpuFallbackThreads(qwen3CpuModelDir),
+                       readQwen3Hotwords(qwen3CpuModelDir));
+}
+
+bool SttEngine::initQwen3Cpu(const std::string& qwen3CpuModelDir, int cpuFallbackThreads,
+                            const std::string& hotwords) {
+    m_initialized = false;
+    m_impl = std::make_unique<Impl>();
+    m_backendType = BackendType::Qwen3AsrCpu;
+    m_backendName = "qwen3_asr_cpu";
+
+    const auto qwen3CpuConvFrontendPath = qwen3CpuModelDir + "/conv_frontend.onnx";
+    const auto qwen3CpuEncoderPath = qwen3CpuModelDir + "/encoder.int8.onnx";
+    const auto qwen3CpuDecoderPath = qwen3CpuModelDir + "/decoder.int8.onnx";
+    const auto qwen3CpuTokenizerPath = qwen3CpuModelDir + "/tokenizer";
+
+    SherpaOnnxOfflineRecognizerConfig config;
+    memset(&config, 0, sizeof(config));
+    config.feat_config.sample_rate = 16000;
+    config.feat_config.feature_dim = 128;
+    config.model_config.qwen3_asr.conv_frontend = qwen3CpuConvFrontendPath.c_str();
+    config.model_config.qwen3_asr.encoder = qwen3CpuEncoderPath.c_str();
+    config.model_config.qwen3_asr.decoder = qwen3CpuDecoderPath.c_str();
+    config.model_config.qwen3_asr.tokenizer = qwen3CpuTokenizerPath.c_str();
+    config.model_config.qwen3_asr.max_total_len = 512;
+    config.model_config.qwen3_asr.max_new_tokens = 128;
+    config.model_config.qwen3_asr.temperature = 0.000001f;
+    config.model_config.qwen3_asr.top_p = 0.8f;
+    config.model_config.qwen3_asr.seed = 42;
+    config.model_config.qwen3_asr.hotwords = hotwords.empty() ? nullptr : hotwords.c_str();
+    config.model_config.num_threads = cpuFallbackThreads;
+    config.model_config.provider = "cpu";
+    config.model_config.debug = 0;
+    config.decoding_method = "greedy_search";
+
+    LOGI("Selected backend: %s", m_backendName.c_str());
+    LOGI("CPU fallback threads: %d", cpuFallbackThreads);
+    LOGI("Qwen3 hotwords: %s", hotwords.empty() ? "empty" : "configured");
+    LOGI("Creating offline Qwen3-ASR recognizer...");
+
+    __android_log_print(ANDROID_LOG_INFO, "STT_GATE_D1", "backend=%s", m_backendName.c_str());
+    __android_log_print(ANDROID_LOG_INFO, "STT_GATE_D1", "init_start");
+    const auto initStart = std::chrono::steady_clock::now();
+    m_impl->offlineRecognizer = SherpaOnnxCreateOfflineRecognizer(&config);
+    const auto initEnd = std::chrono::steady_clock::now();
+    const long initMs = static_cast<long>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(initEnd - initStart).count());
+    const long initRssKb = readRssKb();
+
+    if (!m_impl->offlineRecognizer) {
+        __android_log_print(ANDROID_LOG_ERROR, "STT_GATE_D1",
+            "init_failed init_ms=%ld rss_kb=%ld", initMs, initRssKb);
+        LOGE("Failed to create offline Qwen3-ASR recognizer");
+        return false;
+    }
+
+    __android_log_print(ANDROID_LOG_INFO, "STT_GATE_D1",
+        "init_done init_ms=%ld rss_kb=%ld", initMs, initRssKb);
+    m_initialized = true;
+    LOGI("Initialized OK, backend=%s", m_backendName.c_str());
+    return true;
+}
+
+#if STT_HAVE_QWEN_AR1
+std::expected<void, RecognitionError> SttEngine::cacheAr1CpuFallback(int threads, std::string hotwords,
+                                                                    const std::atomic<bool>* keepRunning) {
+    auto fallback = std::make_unique<SttEngine>();
+    if (!fallback->initQwen3Cpu(m_impl->qwenAr1CpuModelDir, threads, hotwords)) {
+        return std::unexpected(RecognitionError::BackendFailure);
+    }
+    if (keepRunning && !keepRunning->load()) return std::unexpected(RecognitionError::Cancelled);
+    m_impl->ar1CpuFallback = std::move(fallback);
+    m_impl->ar1CpuThreads = threads;
+    m_impl->ar1CpuHotwords = std::move(hotwords);
+    return {};
+}
+#endif
+#endif
+
+bool SttEngine::initFireRedCpu(const std::string& modelDir) {
+    const auto model = modelDir + "/model.int8.onnx";
+    const auto tokens = modelDir + "/tokens.txt";
+    if (!fileExists(model) || !fileExists(tokens)) return false;
+    m_backendType = BackendType::FireRedAsr2Ctc;
+    m_backendName = "fire_red_asr2_ctc";
+
+    const int cpuFallbackThreads = readCpuFallbackThreads(modelDir);
+
+    SherpaOnnxOfflineRecognizerConfig config;
+    memset(&config, 0, sizeof(config));
+    config.feat_config.sample_rate = 16000;
+    config.feat_config.feature_dim = 80;
+    config.model_config.fire_red_asr_ctc.model = model.c_str();
+    config.model_config.tokens = tokens.c_str();
+    config.model_config.num_threads = cpuFallbackThreads;
+    config.model_config.provider = "cpu";
+    config.model_config.debug = 0;
+    config.decoding_method = "greedy_search";
+
+    LOGI("Selected backend: %s", m_backendName.c_str());
+    LOGI("FireRedASR2-CTC model: %s", model.c_str());
+    LOGI("CPU fallback threads: %d", cpuFallbackThreads);
+    LOGI("Creating offline FireRedASR2-CTC recognizer...");
+    m_impl->offlineRecognizer = SherpaOnnxCreateOfflineRecognizer(&config);
+    if (!m_impl->offlineRecognizer) {
+        LOGE("Failed to create offline FireRedASR2-CTC recognizer");
+        return false;
+    }
+    m_initialized = true;
+    LOGI("Initialized OK, backend=%s", m_backendName.c_str());
+    return true;
+}
+
+bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir, bool fireRedCpuOnly) {
     // Reinitialization releases all handles from the previous model or failed attempt.
     m_initialized = false;
     m_backendType = BackendType::Unknown;
     m_backendName = "unknown";
     m_impl = std::make_unique<Impl>();
+    if (fireRedCpuOnly) return initFireRedCpu(modelDir);
 #if STT_HAVE_QWEN_AR1
     if (fileExists(modelDir + "/qwen3_ar1.txt")) {
         const auto cpuDir = (std::filesystem::path(modelDir).parent_path() /
@@ -636,9 +841,10 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
         const bool hasCpuFallback = !fileExists(cpuDir + "/qwen3_ar1.txt") &&
             fileExists(cpuDir + "/conv_frontend.onnx") && fileExists(cpuDir + "/encoder.int8.onnx") &&
             fileExists(cpuDir + "/decoder.int8.onnx") && fileExists(cpuDir + "/tokenizer/vocab.json");
-        if (hasCpuFallback && !readTextFile(cpuDir + "/qwen3_hotwords.txt").empty()) {
+        const auto hotwords = hasCpuFallback ? readQwen3Hotwords(cpuDir) : std::string{};
+        if (!hotwords.empty()) {
             LOGI("Using Qwen3 CPU backend for configured hotwords");
-            return init(cpuDir, {});
+            return initQwen3Cpu(cpuDir, readCpuFallbackThreads(cpuDir), hotwords);
         }
         auto tokenizer = std::make_unique<Qwen3Tokenizer>();
         auto backend = std::make_unique<Qwen3Ar1Backend>();
@@ -646,7 +852,19 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
             backend->init(modelDir, qnnLibDir)) {
             m_impl->qwen3Tokenizer = std::move(tokenizer);
             m_impl->qwenAr1 = std::move(backend);
-            if (hasCpuFallback) m_impl->qwenAr1CpuModelDir = cpuDir;
+            if (hasCpuFallback) {
+                m_impl->qwenAr1CpuModelDir = cpuDir;
+#if STT_QWEN_CPU_CACHE_TRIAL
+                m_impl->reuseAr1CpuFallback = fileExists(modelDir + "/ar1-cache-cpu-fallback.txt");
+                if (m_impl->reuseAr1CpuFallback && fileExists(modelDir + "/ar1-prewarm-cpu-fallback.txt")) {
+                    if (cacheAr1CpuFallback(readCpuFallbackThreads(cpuDir), {}, nullptr)) {
+                        LOGI("AR1 startup CPU prewarm ready");
+                    } else {
+                        LOGW("AR1 startup CPU prewarm failed; CPU fallback remains lazy");
+                    }
+                }
+#endif
+            }
             m_backendType = BackendType::Qwen3Ar1Qnn;
             m_backendName = "qwen3_asr_ar1_qnn";
             m_initialized = true;
@@ -654,7 +872,7 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
             return true;
         }
         LOGW("Qwen3 AR1 initialization failed");
-        if (hasCpuFallback) return init(cpuDir, {});
+        if (hasCpuFallback) return initQwen3Cpu(cpuDir);
         return false;
     }
 #endif
@@ -692,7 +910,6 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
     std::string qwen3CpuEncoderPath = qwen3CpuModelDir + "/encoder.int8.onnx";
     std::string qwen3CpuDecoderPath = qwen3CpuModelDir + "/decoder.int8.onnx";
     std::string qwen3CpuTokenizerPath = qwen3CpuModelDir + "/tokenizer";
-    std::string qwen3CpuHotwordsPath = qwen3CpuModelDir + "/qwen3_hotwords.txt";
     
     LOGI("Check files...");
     LOGI("  model dir: %s", modelDir.c_str());
@@ -838,6 +1055,14 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
         if (!fileExists(qnnSystemLib)) {
             qnnSystemLib = "libQnnSystem.so";
         }
+#if STT_HAVE_SENSEVOICE_CONTEXT_PROBE
+        // Sherpa can exit the process when loading invalid context metadata.
+        // Validate the explicit context before starting that recognizer.
+        if (hasSenseVoiceContext && !senseVoiceContextReadable(senseVoiceQnnPath, qnnSystemLib)) {
+            LOGE("Cannot read SenseVoice QNN context metadata");
+            return false;
+        }
+#endif
         std::string htpConfigPath = modelDir + "/htp_config.json";
         if (writeQnnHtpConfig(htpConfigPath, modelDir)) {
             setenv("SHERPA_ONNX_QNN_HTP_EXTENSIONS_LIB", htpExtensionsLib.c_str(), 1);
@@ -1124,36 +1349,7 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
         return true;
     }
 
-    if (useFireRedAsr2Ctc) {
-        m_backendType = BackendType::FireRedAsr2Ctc;
-        m_backendName = "fire_red_asr2_ctc";
-
-        const int cpuFallbackThreads = readCpuFallbackThreads(modelDir);
-
-        SherpaOnnxOfflineRecognizerConfig config;
-        memset(&config, 0, sizeof(config));
-        config.feat_config.sample_rate = 16000;
-        config.feat_config.feature_dim = 80;
-        config.model_config.fire_red_asr_ctc.model = fireRedAsr2CtcModel.c_str();
-        config.model_config.tokens = tokensPath.c_str();
-        config.model_config.num_threads = cpuFallbackThreads;
-        config.model_config.provider = "cpu";
-        config.model_config.debug = 0;
-        config.decoding_method = "greedy_search";
-
-        LOGI("Selected backend: %s", m_backendName.c_str());
-        LOGI("FireRedASR2-CTC model: %s", fireRedAsr2CtcModel.c_str());
-        LOGI("CPU fallback threads: %d", cpuFallbackThreads);
-        LOGI("Creating offline FireRedASR2-CTC recognizer...");
-        m_impl->offlineRecognizer = SherpaOnnxCreateOfflineRecognizer(&config);
-        if (!m_impl->offlineRecognizer) {
-            LOGE("Failed to create offline FireRedASR2-CTC recognizer");
-            return false;
-        }
-        m_initialized = true;
-        LOGI("Initialized OK, backend=%s", m_backendName.c_str());
-        return true;
-    }
+    if (useFireRedAsr2Ctc) return initFireRedCpu(modelDir);
 
 #if STT_USE_QNN
     if (useQwen3AsrQnn) {
@@ -1226,59 +1422,7 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
 #endif
 
 #if STT_USE_QNN
-    if (useQwen3Asr) {
-        m_backendType = BackendType::Qwen3AsrCpu;
-        m_backendName = "qwen3_asr_cpu";
-
-        std::string hotwords = readTextFile(qwen3CpuHotwordsPath);
-        const int cpuFallbackThreads = readCpuFallbackThreads(qwen3CpuModelDir);
-
-        SherpaOnnxOfflineRecognizerConfig config;
-        memset(&config, 0, sizeof(config));
-        config.feat_config.sample_rate = 16000;
-        config.feat_config.feature_dim = 128;
-        config.model_config.qwen3_asr.conv_frontend = qwen3CpuConvFrontendPath.c_str();
-        config.model_config.qwen3_asr.encoder = qwen3CpuEncoderPath.c_str();
-        config.model_config.qwen3_asr.decoder = qwen3CpuDecoderPath.c_str();
-        config.model_config.qwen3_asr.tokenizer = qwen3CpuTokenizerPath.c_str();
-        config.model_config.qwen3_asr.max_total_len = 512;
-        config.model_config.qwen3_asr.max_new_tokens = 128;
-        config.model_config.qwen3_asr.temperature = 0.000001f;
-        config.model_config.qwen3_asr.top_p = 0.8f;
-        config.model_config.qwen3_asr.seed = 42;
-        config.model_config.qwen3_asr.hotwords = hotwords.empty() ? nullptr : hotwords.c_str();
-        config.model_config.num_threads = cpuFallbackThreads;
-        config.model_config.provider = "cpu";
-        config.model_config.debug = 0;
-        config.decoding_method = "greedy_search";
-
-        LOGI("Selected backend: %s", m_backendName.c_str());
-        LOGI("CPU fallback threads: %d", cpuFallbackThreads);
-        LOGI("Qwen3 hotwords: %s", hotwords.empty() ? "empty" : "configured");
-        LOGI("Creating offline Qwen3-ASR recognizer...");
-
-        __android_log_print(ANDROID_LOG_INFO, "STT_GATE_D1", "backend=%s", m_backendName.c_str());
-        __android_log_print(ANDROID_LOG_INFO, "STT_GATE_D1", "init_start");
-        const auto initStart = std::chrono::steady_clock::now();
-        m_impl->offlineRecognizer = SherpaOnnxCreateOfflineRecognizer(&config);
-        const auto initEnd = std::chrono::steady_clock::now();
-        const long initMs = static_cast<long>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(initEnd - initStart).count());
-        const long initRssKb = readRssKb();
-
-        if (!m_impl->offlineRecognizer) {
-            __android_log_print(ANDROID_LOG_ERROR, "STT_GATE_D1",
-                "init_failed init_ms=%ld rss_kb=%ld", initMs, initRssKb);
-            LOGE("Failed to create offline Qwen3-ASR recognizer");
-            return false;
-        }
-
-        __android_log_print(ANDROID_LOG_INFO, "STT_GATE_D1",
-            "init_done init_ms=%ld rss_kb=%ld", initMs, initRssKb);
-        m_initialized = true;
-        LOGI("Initialized OK, backend=%s", m_backendName.c_str());
-        return true;
-    }
+    if (useQwen3Asr) return initQwen3Cpu(qwen3CpuModelDir);
 #else
     if (useQwen3Asr) {
         LOGE("Qwen3-ASR requires the default QNN APK build because the CPU library bundle is older than the Qwen3 C API");
@@ -1360,7 +1504,10 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
     return true;
 }
 
-RecognitionOutcome SttEngine::recognize(std::span<const float> audio) {
+RecognitionOutcome SttEngine::recognize(std::span<const float> audio,
+                                              const std::atomic<bool>* keepRunning) {
+    const auto cancelled = [keepRunning] { return keepRunning && !keepRunning->load(); };
+    if (cancelled()) return std::unexpected(RecognitionError::Cancelled);
     if (audio.empty() || audio.size() > static_cast<size_t>(std::numeric_limits<int32_t>::max())) {
         return std::unexpected(RecognitionError::InvalidAudio);
     }
@@ -1371,7 +1518,7 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio) {
 
 #if STT_HAVE_QWEN_AR1
     if (m_backendType == BackendType::Qwen3Ar1Qnn) {
-        if (auto tokens = m_impl->qwenAr1->transcribe(audio)) {
+        if (auto tokens = m_impl->qwenAr1->transcribe(audio, keepRunning)) {
             tokens->pop_back();  // The backend includes EOS in its token trace.
             // Some tokenizer versions omit the marker when decoding. Delimit at the ID.
             const int marker = m_impl->qwen3Tokenizer->getTokenId("<asr_text>");
@@ -1381,11 +1528,34 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio) {
             result.text = m_impl->qwen3Tokenizer->decode(ids);
             return result;
         }
+        if (cancelled()) return std::unexpected(RecognitionError::Cancelled);
         if (!m_impl->qwenAr1CpuModelDir.empty()) {
-            SttEngine fallback;
-            if (fallback.init(m_impl->qwenAr1CpuModelDir, {})) {
+            if (m_impl->reuseAr1CpuFallback) {
+                const auto& dir = m_impl->qwenAr1CpuModelDir;
+                const int threads = readCpuFallbackThreads(dir);
+                auto hotwords = readQwen3Hotwords(dir);
+                auto& cached = m_impl->ar1CpuFallback;
+                if (cached && (threads != m_impl->ar1CpuThreads || hotwords != m_impl->ar1CpuHotwords)) {
+                    cached.reset();
+                }
+                const bool warm = bool(cached);
+                if (!warm) {
+                    auto prepared = cacheAr1CpuFallback(threads, std::move(hotwords), keepRunning);
+                    if (!prepared) return std::unexpected(prepared.error());
+                }
+                LOGI("AR1 CPU fallback lifetime: %s", warm ? "reused" : "created");
                 LOGW("Qwen3 AR1 utterance retried on CPU");
-                return fallback.recognize(audio);
+                auto outcome = cached->recognize(audio, keepRunning);
+                if ((!outcome && outcome.error() == RecognitionError::BackendFailure)
+                    || (!warm && cancelled())) {
+                    cached.reset();
+                }
+                return outcome;
+            }
+            SttEngine fallback;
+            if (fallback.initQwen3Cpu(m_impl->qwenAr1CpuModelDir)) {
+                LOGW("Qwen3 AR1 utterance retried on CPU");
+                return fallback.recognize(audio, keepRunning);
             }
         }
         return std::unexpected(RecognitionError::BackendFailure);
@@ -1411,8 +1581,6 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio) {
                 result.emotion = metadata.emotion;
                 result.event = metadata.event;
             }
-            LOGI("Result: \"%s\"", result.text.c_str());
-            LOGI("JSON: %s", res->json ? res->json : "null");
             SherpaOnnxDestroyOfflineRecognizerResult(res);
         } else {
             LOGI("Result is null");
@@ -1442,7 +1610,6 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio) {
         const bool hasResult = res != nullptr;
         if (hasResult) {
             if (res->text) result.text = res->text;
-            LOGI("Result: \"%s\"", result.text.c_str());
             LOGI("Decode time: %ld ms (audio %ld ms)", decodeMs, audioMs);
             SherpaOnnxDestroyOfflineRecognizerResult(res);
         } else {
@@ -1474,7 +1641,6 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio) {
         const bool hasResult = res != nullptr;
         if (hasResult) {
             if (res->text) result.text = res->text;
-            LOGI("Result: \"%s\"", result.text.c_str());
             LOGI("Decode time: %ld ms", decodeMs);
             __android_log_print(ANDROID_LOG_INFO, "STT_GATE_D3",
                 "backend=%s decode_ms=%ld audio_ms=%ld", m_backendName.c_str(), decodeMs, audioMs);
@@ -1501,7 +1667,6 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio) {
         const bool hasResult = res != nullptr;
         if (hasResult) {
             if (res->text) result.text = res->text;
-            LOGI("Result: \"%s\"", result.text.c_str());
             SherpaOnnxDestroyOfflineRecognizerResult(res);
         } else {
             LOGI("Result is null");
@@ -1580,7 +1745,6 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio) {
 
         result.text = std::move(text);
         const long audioMs = static_cast<long>(numSamples * 1000 / 16000);
-        LOGI("Result: \"%s\"", result.text.c_str());
         LOGI("Decode time: %ld ms (feat %ld ms, qnn %d ms)", decodeMs, featMs,
              m_impl->fireRedModelLib ? m_impl->fireRedModelLib->lastDecodeMs()
                                      : m_impl->fireRedCtcQnn->lastDecodeMs());
@@ -1612,7 +1776,6 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio) {
         const bool hasResult = res != nullptr;
         if (hasResult) {
             if (res->text) result.text = res->text;
-            LOGI("Result: \"%s\"", result.text.c_str());
             LOGI("Decode time: %ld ms", decodeMs);
             __android_log_print(ANDROID_LOG_INFO, "STT_GATE_D3",
                 "backend=%s decode_ms=%ld audio_ms=%ld", m_backendName.c_str(), decodeMs, audioMs);
@@ -1661,9 +1824,7 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio) {
         if (hasResult) {
             if (res->text) result.text = res->text;
             __android_log_print(ANDROID_LOG_INFO, "STT_GATE_D1",
-                "result=\"%s\"", result.text.c_str());
-            LOGI("Result: \"%s\"", result.text.c_str());
-            LOGI("JSON: %s", res->json ? res->json : "null");
+                "result=available");
             SherpaOnnxDestroyOfflineRecognizerResult(res);
         } else {
             __android_log_print(ANDROID_LOG_INFO, "STT_GATE_D1", "result=null");
@@ -1722,6 +1883,7 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio) {
             return std::unexpected(RecognitionError::BackendFailure);
         }
 
+#if STT_QWEN_STARTUP_PROBES
         // [DIAG-audio-features] Log trimmed audio features range
         {
             float minVal = std::numeric_limits<float>::max();
@@ -1738,6 +1900,7 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio) {
                  decoderAudioFeatures.size(), minVal, maxVal, sum, nonzero);
         }
 
+#endif
         m_impl->qwen3QnnBackend->resetState();
 
         int promptAudioTokenLen = 0;
@@ -1760,22 +1923,26 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio) {
             }
         }
 
+#if STT_QWEN_STARTUP_PROBES
         std::vector<int> generatedTokens;
+#endif
         auto decoded = generateQwen3Text(
             *m_impl->qwen3QnnBackend,
             *m_impl->qwen3Tokenizer,
             promptIds,
-            decoderAudioFeatures,
-            &generatedTokens);
+            decoderAudioFeatures
+#if STT_QWEN_STARTUP_PROBES
+            , &generatedTokens
+#endif
+        );
         if (!decoded) return std::unexpected(decoded.error());
         result.text = std::move(*decoded);
 
-        LOGI("Decoded text: %s", result.text.c_str());
-
-
+#if STT_QWEN_STARTUP_PROBES
         // Gate 3: dump per-step diagnostic records
         m_impl->qwen3QnnBackend->dumpDiagRecords();
 
+#endif
         LOGI("Qwen3 QNN recognition completed");
         return result;
     }
@@ -1824,8 +1991,6 @@ RecognitionOutcome SttEngine::recognize(std::span<const float> audio) {
             result.emotion = metadata.emotion;
             result.event = metadata.event;
         }
-        LOGI("Result: \"%s\"", result.text.c_str());
-        LOGI("JSON: %s", res->json ? res->json : "null");
         SherpaOnnxDestroyOnlineRecognizerResult(res);
     } else {
         LOGI("Result is null");
@@ -1845,6 +2010,24 @@ RecognizeResult SttEngine::recognize(const float* samples, size_t numSamples) {
 
 bool SttEngine::isInitialized() const {
     return m_initialized;
+}
+
+uint32_t SttEngine::maxAudioSamples() const noexcept {
+#if STT_HAVE_QWEN_AR1
+    if (m_backendType == BackendType::Qwen3Ar1Qnn && m_impl->qwenAr1) {
+        return m_impl->qwenAr1->maxAudioSamples();
+    }
+#endif
+    return 0;
+}
+
+RecognitionTokenBudget SttEngine::tokenBudget() const noexcept {
+#if STT_HAVE_QWEN_AR1
+    if (m_backendType == BackendType::Qwen3Ar1Qnn && m_impl->qwenAr1) {
+        return m_impl->qwenAr1->tokenBudget();
+    }
+#endif
+    return {};
 }
 
 BackendType SttEngine::backendType() const {

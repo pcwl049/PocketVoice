@@ -72,32 +72,42 @@ static void writeInt32(std::vector<uint8_t>& data, int32_t value) {
     data.push_back(value & 0xFF);
 }
 
+bool OscSender::canSendChatBox() const {
+    return canSendChatBox(std::chrono::steady_clock::now());
+}
+
+bool OscSender::canSendChatBox(std::chrono::steady_clock::time_point now) const {
+    return now - m_lastSendTime >= std::chrono::milliseconds(1500);
+}
+
 bool OscSender::sendChatBox(const std::string& text, bool immediate) {
+    return sendChatBoxObserved(text, immediate, {});
+}
+
+bool OscSender::sendChatBoxObserved(const std::string& text, bool immediate, const DatagramObserver& observe) {
     if (m_impl->socket == INVALID_SOCKET) return false;
     
     auto now = std::chrono::steady_clock::now();
-    auto elapsed = std::chrono::duration<float>(now - m_lastSendTime).count();
-    if (elapsed < 1.5f) {
+    if (!canSendChatBox(now)) {
         return false;
     }
     
-    std::vector<uint8_t> packet;
-    
-    writeString(packet, "/chatbox/input");
-    
-    std::string typeTag = ",s";
-    typeTag += immediate ? "T" : "F";
-    typeTag += "F";
-    writeString(packet, typeTag);
-    
-    writeString(packet, text);
-    
+    const auto packet = encodeChatBox(text, immediate);
     bool result = send(packet);
+    if (observe) observe(packet, result);
     if (result) {
         m_lastSendTime = now;
     }
     
     return result;
+}
+
+std::vector<uint8_t> OscSender::encodeChatBox(const std::string& text, bool immediate) {
+    std::vector<uint8_t> packet;
+    writeString(packet, "/chatbox/input");
+    writeString(packet, immediate ? ",sTF" : ",sFF");
+    writeString(packet, text);
+    return packet;
 }
 
 bool OscSender::sendChatBox(const std::wstring& text, bool immediate) {

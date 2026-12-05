@@ -12,6 +12,8 @@ namespace stt {
 struct CachedRecognition {
     bool hit = false;
     std::string text;
+    std::string emotion;
+    std::string event;
 };
 
 struct RecognitionHistoryItem {
@@ -36,12 +38,15 @@ class RuntimeState {
 public:
     CachedRecognition findCached(const float* samples, size_t numSamples);
     void setRecognitionCacheEnabled(bool enabled);
+    // Called once for each new engine after the previous worker has joined.
+    void beginRecognizer(bool cacheable);
     void recordRecognition(const float* samples, size_t numSamples, uint32_t sampleRate,
-                           int recognizeMs, const std::string& text);
+                           int recognizeMs, const std::string& text,
+                           const std::string& emotion, const std::string& event);
     void recordCacheHit(const float* samples, size_t numSamples, uint32_t sampleRate,
                         const std::string& text);
     RuntimeSnapshot snapshot() const;
-    void reset();
+    void clearSession();
 
 private:
     static uint64_t hashAudio(const float* samples, size_t numSamples);
@@ -50,8 +55,9 @@ private:
 
     mutable std::mutex m_mutex;
     RuntimeSnapshot m_snapshot;
-    std::unordered_map<uint64_t, std::string> m_cache;
+    std::unordered_map<uint64_t, CachedRecognition> m_cache;
     bool m_cacheEnabled = false;
+    bool m_recognizerCacheable = false;
 };
 
 }

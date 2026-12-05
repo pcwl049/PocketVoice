@@ -18,14 +18,10 @@ import android.view.Window;
 import android.view.WindowManager;
 import androidx.activity.ComponentActivity;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -51,15 +47,15 @@ public class MainActivity extends ComponentActivity {
     private final Handler handler = new Handler();
     private final Object logLock = new Object();
     private final List<String> logs = new ArrayList<>();
-    private boolean started = false;
     private volatile String modelDir = "";
-    private String qnnRuntimeDir = "";
     private volatile String lastError = "";
     private String lastLoggedStatus = "";
     private volatile String lastImportStatus = "";
     private volatile boolean recognitionCacheEnabled = false;
-    private volatile boolean stopping = false;
-    private boolean pendingPolicyRestart = false;
+    private volatile boolean historyUpdating = false;
+    private volatile boolean historyCleanupPending = false;
+    private volatile String historyError = "";
+    private RecognitionProcess recognitionProcess;
     private static MainActivity activeInstance = null;
 
     private static volatile boolean nativeLibLoaded = false;
@@ -85,6 +81,12 @@ public class MainActivity extends ComponentActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         activeInstance = this;
+        if (BuildConfig.PROCESS_ISOLATION_TRIAL && nativeLibLoaded) {
+            recognitionProcess = RecognitionProcess.get(this);
+            recognitionProcess.connect();
+        } else if (nativeLibLoaded && !openLocalHistory(this)) {
+            historyError = "无法读取本地历史";
+        }
 
         configureSystemBars();
         modelDir = resolveModelDir();
@@ -110,6 +112,11 @@ public class MainActivity extends ComponentActivity {
             }
 
             @Override
+            public void setLocalHistoryEnabled(boolean enabled) {
+                MainActivity.this.setLocalHistoryEnabled(enabled);
+            }
+
+            @Override
             public void clearLog() {
                 MainActivity.this.clearLog();
             }
@@ -128,7 +135,7 @@ public class MainActivity extends ComponentActivity {
         addLog("Model path: " + modelDir);
         addLog("Ready");
 
-        requestNotificationPermissionIfNeeded();
+        if (!isVisibleValidation(getIntent())) requestNotificationPermissionIfNeeded();
         handler.postDelayed(statusChecker, 1000);
         maybeAutoStart(getIntent());
     }
@@ -155,9 +162,17 @@ public class MainActivity extends ComponentActivity {
     }
 
     private void maybeAutoStart(Intent intent) {
+        if (isVisibleValidation(intent)) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
         if (intent != null && intent.getBooleanExtra("autoStart", false)) {
             handler.postDelayed(() -> startServer(), 500);
         }
+    }
+
+    private boolean isVisibleValidation(Intent intent) {
+        return intent != null && "com.stt.mobile.ar1validation".equals(getPackageName())
+                && intent.getBooleanExtra("keepScreenOnForValidation", false);
     }
 
     private void requestNotificationPermissionIfNeeded() {
@@ -225,6 +240,7 @@ public class MainActivity extends ComponentActivity {
     }
 
     private void importModelPack(Uri uri) {
+        if ("导入中".equals(lastImportStatus)) return;
         addLog("Importing model pack...");
         lastImportStatus = "导入中";
         Thread importThread = new Thread(() -> {
@@ -244,213 +260,15 @@ public class MainActivity extends ComponentActivity {
 
     private String unzipModelPack(Uri uri) throws IOException {
         File root = modelsRoot();
-        if (!root.exists() && !root.mkdirs()) {
-            throw new IOException("无法创建 models 目录");
-        }
-
-        String topLevelDir = null;
-        try (InputStream raw = getContentResolver().openInputStream(uri)) {
-            if (raw == null) {
-                throw new IOException("无法读取压缩包");
-            }
-            try (ZipInputStream zip = new ZipInputStream(raw)) {
-                ZipEntry entry;
-                byte[] buffer = new byte[1024 * 1024];
-                while ((entry = zip.getNextEntry()) != null) {
-                    String name = entry.getName();
-                    if (name == null || name.isEmpty()) {
-                        zip.closeEntry();
-                        continue;
-                    }
-                    String sanitized = sanitizeZipPath(name);
-                    if (sanitized.isEmpty()) {
-                        zip.closeEntry();
-                        continue;
-                    }
-                    int slash = sanitized.indexOf('/');
-                    if (slash <= 0) {
-                        throw new IOException("模型包必须包含顶层目录");
-                    }
-                    if (topLevelDir == null) {
-                        topLevelDir = sanitized.substring(0, slash);
-                    }
-                    File out = new File(root, sanitized.replace('/', File.separatorChar));
-                    ensureInsideRoot(root, out);
-                    if (entry.isDirectory()) {
-                        if (!out.exists() && !out.mkdirs()) {
-                            throw new IOException("无法创建目录: " + out.getName());
-                        }
-                    } else {
-                        File parent = out.getParentFile();
-                        if (parent != null && !parent.exists() && !parent.mkdirs()) {
-                            throw new IOException("无法创建目录: " + parent.getName());
-                        }
-                        try (FileOutputStream fos = new FileOutputStream(out)) {
-                            int read;
-                            while ((read = zip.read(buffer)) != -1) {
-                                fos.write(buffer, 0, read);
-                            }
-                        }
-                    }
-                    zip.closeEntry();
-                }
-            }
-        }
-        if (topLevelDir == null || topLevelDir.isEmpty()) {
-            throw new IOException("压缩包为空");
-        }
-        return topLevelDir;
-    }
-
-    private static String sanitizeZipPath(String path) {
-        String normalized = path.replace('\\', '/');
-        while (normalized.startsWith("/")) {
-            normalized = normalized.substring(1);
-        }
-        if (normalized.contains("..")) {
-            return "";
-        }
-        return normalized;
-    }
-
-    private static void ensureInsideRoot(File root, File target) throws IOException {
-        String rootPath = root.getCanonicalPath();
-        String targetPath = target.getCanonicalPath();
-        if (!targetPath.startsWith(rootPath + File.separator) && !targetPath.equals(rootPath)) {
-            throw new IOException("非法压缩包路径");
+        try (RecognitionLease lease = BuildConfig.PROCESS_ISOLATION_TRIAL ? RecognitionLease.acquire(this) : null) {
+            InputStream raw = getContentResolver().openInputStream(uri);
+            if (raw == null) throw new IOException("无法读取压缩包");
+            return ModelPackImport.install(root, raw);
         }
     }
 
     private String resolveModelDir() {
-        File root = new File(getApplicationContext().getExternalFilesDir(null), "models");
-        File sensevoice = new File(root, "sensevoice");
-        File qwen3 = new File(root, "qwen3-asr-0.6b");
-        File qwen3Qnn = new File(root, "qwen3-asr-0.6b-qnn");
-        File zipformer = new File(root, "zipformer-ctc");
-        File zipformerQnn = new File(root, "zipformer-ctc-qnn");
-        File paraformer = new File(root, "paraformer");
-        File qwen3QnnTokenizer = new File(qwen3Qnn, "tokenizer");
-        File paraformerQnn = new File(root, "paraformer-qnn");
-        File paraformerOffline = new File(root, "paraformer-offline");
-        File fireRedAsr2Ctc = new File(root, "fire-red-asr2-ctc");
-        File fireRedAsr2CtcQnn = new File(root, "fire-red-asr2-ctc-qnn");
-        String policy = getBackendPolicy();
-
-        if (POLICY_FIRERED.equals(policy)
-                && new File(fireRedAsr2Ctc, "model.int8.onnx").exists()
-                && new File(fireRedAsr2Ctc, "tokens.txt").exists()) {
-            Log.i(TAG, "Using firered backend policy -> fire-red-asr2-ctc");
-            return fireRedAsr2Ctc.getAbsolutePath();
-        }
-
-        if (POLICY_FIRERED_QNN.equals(policy)
-                && new File(fireRedAsr2CtcQnn, "model.onnx").exists()
-                && new File(fireRedAsr2CtcQnn, "tokens.txt").exists()) {
-            Log.i(TAG, "Using firered_qnn backend policy -> fire-red-asr2-ctc-qnn (QDQ model.onnx, ORT QNN EP)");
-            return fireRedAsr2CtcQnn.getAbsolutePath();
-        }
-
-        if (POLICY_ZIPFORMER_QNN.equals(policy)
-                && (new File(zipformerQnn, "libmodel.so").exists()
-                    || new File(zipformerQnn, "model.bin").exists())
-                && new File(zipformerQnn, "tokens.txt").exists()) {
-            Log.i(TAG, "Using zipformer_qnn backend policy -> zipformer-ctc-qnn (libmodel.so, HTP)");
-            return zipformerQnn.getAbsolutePath();
-        }
-
-
-        if (POLICY_STANDARD.equals(policy)
-                && (new File(sensevoice, "model.bin").exists()
-                || new File(sensevoice, "libmodel.so").exists())
-                && new File(sensevoice, "tokens.txt").exists()) {
-            return sensevoice.getAbsolutePath();
-        }
-
-        if (POLICY_FAST.equals(policy)
-                && new File(paraformerQnn, "libencoder.so").exists()
-                && new File(paraformerQnn, "libpredictor.so").exists()
-                && new File(paraformerQnn, "libdecoder.so").exists()
-                && new File(paraformerQnn, "tokens.txt").exists()) {
-            return paraformerQnn.getAbsolutePath();
-        }
-
-        if (POLICY_MIXED.equals(policy)
-                && paraformerOffline.exists()
-                && new File(paraformerOffline, "tokens.txt").exists()
-                && (new File(paraformerOffline, "model.int8.onnx").exists()
-                    || new File(paraformerOffline, "model.onnx").exists())) {
-            Log.i(TAG, "Found Paraformer offline model at: " + paraformerOffline.getAbsolutePath());
-            return paraformerOffline.getAbsolutePath();
-        }
-
-        if (POLICY_RESCUE.equals(policy)) {
-            File ar1 = SttForegroundService.findQwenAr1Model(this, root);
-            if (ar1 != null) return ar1.getAbsolutePath();
-        }
-
-        if (POLICY_RESCUE.equals(policy)
-                && new File(qwen3, "conv_frontend.onnx").exists()
-                && new File(qwen3, "encoder.int8.onnx").exists()
-                && new File(qwen3, "decoder.int8.onnx").exists()
-                && new File(qwen3, "tokenizer").exists()) {
-            return qwen3.getAbsolutePath();
-        }
-
-        // SenseVoice QNN is the default production path
-        if (POLICY_AUTO.equals(policy)
-                && (new File(sensevoice, "model.bin").exists()
-                || new File(sensevoice, "libmodel.so").exists())
-                && new File(sensevoice, "tokens.txt").exists()) {
-            return sensevoice.getAbsolutePath();
-        }
-
-        // FireRedASR2-CTC (high-accuracy zh-en+20 dialects, single-pass CTC, CPU/QNN friendly)
-        if (new File(fireRedAsr2Ctc, "model.int8.onnx").exists()
-                && new File(fireRedAsr2Ctc, "tokens.txt").exists()) {
-            Log.i(TAG, "Found FireRedASR2-CTC model at: " + fireRedAsr2Ctc.getAbsolutePath());
-            return fireRedAsr2Ctc.getAbsolutePath();
-        }
-
-        // Paraformer QNN is the fast alternative (73ms decode, HTP)
-        if (new File(paraformerQnn, "libencoder.so").exists()
-                && new File(paraformerQnn, "libpredictor.so").exists()
-                && new File(paraformerQnn, "libdecoder.so").exists()
-                && new File(paraformerQnn, "tokens.txt").exists()) {
-            return paraformerQnn.getAbsolutePath();
-        }
-
-        // Paraformer XNNPACK offline (quality fallback for mixed-language)
-        if (paraformerOffline.exists() && new File(paraformerOffline, "tokens.txt").exists()
-                && (new File(paraformerOffline, "model.int8.onnx").exists()
-                    || new File(paraformerOffline, "model.onnx").exists())) {
-            Log.i(TAG, "Found Paraformer offline model at: " + paraformerOffline.getAbsolutePath());
-            return paraformerOffline.getAbsolutePath();
-        }
-
-        if (new File(zipformer, "model.int8.onnx").exists()
-                && new File(zipformer, "bbpe.model").exists()
-                && new File(zipformer, "tokens.txt").exists()) {
-            return zipformer.getAbsolutePath();
-        }
-
-        // Qwen3 QNN is known broken (HTP KV cache override), kept as last resort
-        if (new File(qwen3Qnn, "decoder-w4/libmodel.so").exists()
-                && new File(qwen3Qnn, "conv_frontend/libmodel.so").exists()
-                && new File(qwen3Qnn, "encoder/libmodel.so").exists()
-                && new File(qwen3QnnTokenizer, "vocab.json").exists()
-                && new File(qwen3QnnTokenizer, "merges.txt").exists()
-                && new File(qwen3QnnTokenizer, "tokenizer_config.json").exists()) {
-            return qwen3Qnn.getAbsolutePath();
-        }
-
-        if (new File(qwen3, "conv_frontend.onnx").exists()
-                && new File(qwen3, "encoder.int8.onnx").exists()
-                && new File(qwen3, "decoder.int8.onnx").exists()
-                && new File(qwen3, "tokenizer").exists()) {
-            return qwen3.getAbsolutePath();
-        }
-
-        return paraformer.getAbsolutePath();
+        return SttForegroundService.resolveModelDir(this, getBackendPolicy());
     }
 
     private SharedPreferences preferences() {
@@ -482,10 +300,31 @@ public class MainActivity extends ComponentActivity {
 
     private void setCacheEnabled(boolean enabled) {
         recognitionCacheEnabled = enabled;
-        if (nativeLibLoaded) {
+        if (recognitionProcess != null) {
+            recognitionProcess.setCacheEnabled(enabled);
+        } else if (nativeLibLoaded) {
             nativeSetRecognitionCacheEnabled(enabled);
         }
         addLog("Cache: " + (enabled ? "on" : "off"));
+    }
+
+    private void setLocalHistoryEnabled(boolean enabled) {
+        if (!nativeLibLoaded || historyUpdating) return;
+        historyUpdating = true;
+        historyError = "";
+        new Thread(() -> {
+            try {
+                boolean applied = recognitionProcess != null
+                        ? recognitionProcess.setHistoryEnabled(enabled)
+                        : applyLocalHistory(this, enabled);
+                historyCleanupPending = !enabled && !applied;
+                if (!applied) {
+                    historyError = enabled ? "无法启用本地历史" : "未能完全清除本地历史，请重试";
+                }
+            } finally {
+                historyUpdating = false;
+            }
+        }, "PocketVoiceHistory").start();
     }
 
     private void clearLog() {
@@ -499,282 +338,24 @@ public class MainActivity extends ComponentActivity {
         String before = getBackendPolicy();
         setBackendPolicy(policy);
         modelDir = resolveModelDir();
-        if (started && !before.equals(getBackendPolicy())) {
+        if (SttForegroundService.isActive() && !before.equals(getBackendPolicy())) {
             addLog("Restarting to apply backend policy...");
-            pendingPolicyRestart = true;
-            stopServer();
-        }
-    }
-
-    private String prepareQnnRuntimeDir() {
-        String packagedRuntime = SttForegroundService.packagedQnnRuntimeDir(this);
-        if (packagedRuntime != null) {
-            return packagedRuntime;
-        }
-
-        File runtimeDir = new File(getFilesDir(), "qnn-runtime");
-        if (!runtimeDir.exists() && !runtimeDir.mkdirs()) {
-            addLog("QNN runtime dir unavailable: " + runtimeDir.getAbsolutePath());
-            return getApplicationInfo().nativeLibraryDir;
-        }
-
-        String[] libs = new String[] {
-                "libQnnHtp.so",
-                "libQnnHtpPrepare.so",
-                "libQnnHtpNetRunExtensions.so",
-                "libQnnHtpV68Stub.so",
-                "libQnnHtpV68CalculatorStub.so",
-                "libQnnHtpV68Skel.so",
-                "libQnnHtpV69Stub.so",
-                "libQnnHtpV69CalculatorStub.so",
-                "libQnnHtpV69Skel.so",
-                "libQnnHtpV73Stub.so",
-                "libQnnHtpV73CalculatorStub.so",
-                "libQnnHtpV73Skel.so",
-                "libQnnHtpV75Stub.so",
-                "libQnnHtpV75CalculatorStub.so",
-                "libQnnHtpV75Skel.so",
-                "libQnnHtpV79Stub.so",
-                "libQnnHtpV79CalculatorStub.so",
-                "libQnnHtpV79Skel.so",
-                "libQnnHtpV81Stub.so",
-                "libQnnHtpV81CalculatorStub.so",
-                "libQnnHtpV81Skel.so",
-                "libQnnSystem.so",
-                "libmodel.so"
-        };
-
-        File nativeDir = new File(getApplicationInfo().nativeLibraryDir);
-        for (String lib : libs) {
-            File source = new File(nativeDir, lib);
-            File target = new File(runtimeDir, lib);
-            if (!source.exists()) continue;
-            if (target.exists() && target.length() == source.length()) continue;
             try {
-                copyFile(source, target);
-            } catch (IOException e) {
-                addLog("QNN runtime copy failed: " + lib);
-                Log.e(TAG, "Failed to copy QNN runtime lib " + lib, e);
+                SttForegroundService.restartForPolicy(this);
+            } catch (RuntimeException error) {
+                lastError = "无法重新启动语音服务";
+                addLog(lastError);
+                Log.e(TAG, lastError, error);
             }
         }
-        return runtimeDir.getAbsolutePath();
-    }
-
-    /**
-     * Prepare Qwen3 QNN runtime directory.
-     * Copies decoder libmodel.so from external storage to internal storage if needed.
-     * @return Path to Qwen3 QNN runtime directory
-     */
-    private String prepareQwen3QnnRuntimeDir() {
-        File runtimeDir = new File(getFilesDir(), "qnn-runtime-qwen3");
-        if (!runtimeDir.exists() && !runtimeDir.mkdirs()) {
-            addLog("Qwen3 QNN runtime dir unavailable: " + runtimeDir.getAbsolutePath());
-            return null;
-        }
-        
-        // Check if we need to copy decoder libmodel.so
-        File qnnModelDir = modelDir.endsWith("-qnn") ? new File(modelDir) : new File(modelDir + "-qnn");
-        File decoderSource = new File(qnnModelDir, "decoder-w4/libmodel.so");
-        File decoderTarget = new File(runtimeDir, "libmodel.so");
-        
-        if (!decoderSource.exists()) {
-            addLog("Qwen3 QNN decoder not found: " + decoderSource.getAbsolutePath());
-            return null;
-        }
-        
-        // Copy decoder libmodel.so if size changed
-        if (!decoderTarget.exists() || decoderTarget.length() != decoderSource.length()) {
-            addLog("Copying Qwen3 QNN decoder libmodel.so...");
-            try {
-                copyFile(decoderSource, decoderTarget);
-                addLog("Qwen3 QNN decoder copied: " + decoderTarget.length() + " bytes");
-            } catch (IOException e) {
-                addLog("Qwen3 QNN decoder copy failed: " + e.getMessage());
-                Log.e(TAG, "Failed to copy Qwen3 QNN decoder", e);
-                return null;
-            }
-        }
-        
-        // Copy QNN runtime libs
-        File nativeDir = new File(getApplicationInfo().nativeLibraryDir);
-        String[] qnnLibs = {
-            "libQnnHtp.so",
-            "libQnnHtpPrepare.so",
-            "libQnnHtpNetRunExtensions.so",
-            "libQnnHtpV73Stub.so",
-            "libQnnHtpV73CalculatorStub.so",
-            "libQnnHtpV73Skel.so",
-            "libQnnSystem.so"
-        };
-        
-        for (String lib : qnnLibs) {
-            File source = new File(nativeDir, lib);
-            File target = new File(runtimeDir, lib);
-            if (!source.exists()) continue;
-            if (target.exists() && target.length() == source.length()) continue;
-            try {
-                copyFile(source, target);
-            } catch (IOException e) {
-                addLog("Qwen3 QNN runtime copy failed: " + lib);
-                Log.e(TAG, "Failed to copy Qwen3 QNN runtime lib " + lib, e);
-            }
-        }
-        
-        addLog("Qwen3 QNN runtime dir: " + runtimeDir.getAbsolutePath());
-        return runtimeDir.getAbsolutePath();
-    }
-
-    /**
-     * Prepare Paraformer QNN model directory.
-     * Copies model .so files from external storage to internal storage because
-     * Android linker does not allow dlopen from /sdcard/.
-     * @return Path to internal Paraformer QNN model directory, or original modelDir if not applicable
-     */
-    /**
-     * Prepare SenseVoice QNN model directory.
-     * Copies libmodel.so from external storage to internal storage because
-     * Android linker does not allow dlopen from /sdcard/.
-     * @return Path to internal SenseVoice QNN model directory, or original modelDir if not applicable
-     */
-    private String prepareSenseVoiceQnnModelDir() {
-        if (!modelDir.endsWith("sensevoice")) {
-            return modelDir;
-        }
-        File externalDir = new File(modelDir);
-        if (!new File(externalDir, "libmodel.so").exists()) {
-            return modelDir;
-        }
-        File internalDir = new File(getFilesDir(), "sensevoice");
-        if (!internalDir.exists() && !internalDir.mkdirs()) {
-            addLog("SenseVoice QNN dir unavailable: " + internalDir.getAbsolutePath());
-            return modelDir;
-        }
-
-        String[] modelFiles = new String[] {
-                "libmodel.so",
-                "model.bin",
-                "tokens.txt"
-        };
-
-        for (String name : modelFiles) {
-            File source = new File(externalDir, name);
-            File target = new File(internalDir, name);
-            if (!source.exists()) continue;
-            if (target.exists() && target.length() == source.length()) continue;
-            try {
-                copyFile(source, target);
-            } catch (IOException e) {
-                addLog("SenseVoice QNN copy failed: " + name);
-                Log.e(TAG, "Failed to copy SenseVoice QNN model " + name, e);
-            }
-        }
-        return internalDir.getAbsolutePath();
-    }
-
-    /**
-     * Prepare Zipformer-CTC QNN model directory.
-     * Copies libmodel.so from external storage to internal storage because
-     * Android linker does not allow dlopen from /sdcard/.
-     * @return Path to internal Zipformer QNN model directory, or original modelDir if not applicable
-     */
-    private String prepareZipformerQnnModelDir() {
-        if (!modelDir.endsWith("zipformer-ctc-qnn")) {
-            return modelDir;
-        }
-        File externalDir = new File(modelDir);
-        if (!new File(externalDir, "libmodel.so").exists()) {
-            return modelDir;
-        }
-        File internalDir = new File(getFilesDir(), "zipformer-ctc-qnn");
-        if (!internalDir.exists() && !internalDir.mkdirs()) {
-            addLog("Zipformer QNN dir unavailable: " + internalDir.getAbsolutePath());
-            return modelDir;
-        }
-
-        String[] modelFiles = new String[] {
-                "libmodel.so",
-                "model.bin",
-                "tokens.txt"
-        };
-
-        for (String name : modelFiles) {
-            File source = new File(externalDir, name);
-            File target = new File(internalDir, name);
-            if (!source.exists()) continue;
-            if (target.exists() && target.length() == source.length()) continue;
-            try {
-                copyFile(source, target);
-            } catch (IOException e) {
-                addLog("Zipformer QNN copy failed: " + name);
-                Log.e(TAG, "Failed to copy Zipformer QNN model " + name, e);
-            }
-        }
-        return internalDir.getAbsolutePath();
-    }
-
-    private String prepareParaformerQnnModelDir() {
-        if (!modelDir.endsWith("paraformer-qnn")) {
-            return modelDir;
-        }
-        File internalDir = new File(getFilesDir(), "paraformer-qnn");
-        if (!internalDir.exists() && !internalDir.mkdirs()) {
-            addLog("Paraformer QNN dir unavailable: " + internalDir.getAbsolutePath());
-            return modelDir;
-        }
-
-        File externalDir = new File(modelDir);
-        String[] modelFiles = new String[] {
-                "libencoder.so",
-                "libpredictor.so",
-                "libdecoder.so",
-                "tokens.txt"
-        };
-
-        for (String name : modelFiles) {
-            File source = new File(externalDir, name);
-            File target = new File(internalDir, name);
-            if (!source.exists()) continue;
-            if (target.exists() && target.length() == source.length()) continue;
-            try {
-                copyFile(source, target);
-            } catch (IOException e) {
-                addLog("Paraformer QNN copy failed: " + name);
-                Log.e(TAG, "Failed to copy Paraformer QNN model " + name, e);
-            }
-        }
-        return internalDir.getAbsolutePath();
-    }
-
-    private static void copyFile(File source, File target) throws IOException {
-        byte[] buffer = new byte[1024 * 1024];
-        try (FileInputStream in = new FileInputStream(source);
-             FileOutputStream out = new FileOutputStream(target)) {
-            int read;
-            while ((read = in.read(buffer)) != -1) {
-                out.write(buffer, 0, read);
-            }
-        }
-        target.setReadable(true, true);
-        target.setExecutable(true, true);
     }
 
     private String getStatusSafe() {
-        if (stopping) {
-            return "stopping";
+        String status = SttForegroundService.getStatus();
+        if (status.startsWith("error:")) {
+            lastError = status.substring("error:".length()).trim();
         }
-        if (started && nativeLibLoaded) {
-            try {
-                String status = nativeGetStatus();
-                if (status.startsWith("error:")) {
-                    lastError = status.substring("error:".length()).trim();
-                }
-                return status;
-            } catch (RuntimeException e) {
-                lastError = e.getMessage();
-                return "error: " + e.getMessage();
-            }
-        }
-        return "stopped";
+        return status;
     }
 
     private String snapshotJson() {
@@ -783,22 +364,22 @@ public class MainActivity extends ComponentActivity {
         if (nativeStatus.startsWith("error:")) {
             status = "error";
         }
-        if (stopping) {
-            status = "stopping";
-        }
 
         JSONObject json = new JSONObject();
         try {
             JSONObject runtime = nativeLibLoaded
-                    ? new JSONObject(nativeGetRuntimeSnapshot())
+                    ? new JSONObject(recognitionProcess != null ? recognitionProcess.snapshot() : nativeGetRuntimeSnapshot())
                     : new JSONObject();
             json.put("status", status);
+            String displayedModelDir = status.equals("running") ? runtime.optString("modelDir", "") : "";
+            if (displayedModelDir.isEmpty()) displayedModelDir = SttForegroundService.getActiveModelDir();
+            if (displayedModelDir.isEmpty()) displayedModelDir = modelDir;
             String fallbackBackend = "unknown";
-            if (modelDir.contains("sensevoice")) {
+            if (displayedModelDir.contains("sensevoice")) {
                 fallbackBackend = "sensevoice_qnn";
-            } else if (modelDir.contains("qwen3-asr-0.6b")) {
+            } else if (displayedModelDir.contains("qwen3-asr-0.6b")) {
                 fallbackBackend = "qwen3_asr_cpu";
-            } else if (modelDir.contains("fire-red-asr2-ctc")) {
+            } else if (displayedModelDir.contains("fire-red-asr2-ctc")) {
                 fallbackBackend = "fire_red_asr2_ctc";
             }
             String runtimeBackend = runtime.optString("backend", "");
@@ -811,7 +392,7 @@ public class MainActivity extends ComponentActivity {
             );
             json.put("cpuFallback", runtime.optBoolean("cpuFallback", false));
             json.put("backendPolicy", getBackendPolicy());
-            json.put("modelDir", modelDir);
+            json.put("modelDir", displayedModelDir);
             json.put("port", PORT);
             json.put("lastText", runtime.optString("lastText", ""));
             json.put("lastAudioMs", runtime.optInt("lastAudioMs", 0));
@@ -820,6 +401,12 @@ public class MainActivity extends ComponentActivity {
             json.put("totalRequests", runtime.optInt("totalRequests", 0));
             json.put("cacheHits", runtime.optInt("cacheHits", 0));
             json.put("cacheEnabled", runtime.optBoolean("cacheEnabled", recognitionCacheEnabled));
+            json.put("localHistoryAvailable", nativeLibLoaded && (recognitionProcess == null || recognitionProcess.available()));
+            json.put("localHistoryEnabled", nativeLibLoaded && (recognitionProcess != null
+                    ? recognitionProcess.isHistoryEnabled() : nativeIsLocalHistoryEnabled()));
+            json.put("historyUpdating", historyUpdating);
+            json.put("historyCleanupPending", historyCleanupPending);
+            json.put("historyError", historyError);
             json.put("importStatus", lastImportStatus);
             json.put("history", runtime.optJSONArray("history"));
             json.put("lastError", lastError);
@@ -839,20 +426,12 @@ public class MainActivity extends ComponentActivity {
     private final Runnable statusChecker = new Runnable() {
         @Override
         public void run() {
-            if (started && nativeLibLoaded) {
-                String status = nativeGetStatus();
-                if (!status.equals(lastLoggedStatus)) {
-                    addLog("Status: " + status);
-                    lastLoggedStatus = status;
-                }
-                if (status.startsWith("error:") || status.equals("stopped")) {
-                    started = SttForegroundService.isRunning();
-                    if (status.startsWith("error:")) {
-                        lastError = status.substring("error:".length()).trim();
-                    }
-                }
+            String status = getStatusSafe();
+            if (!status.equals(lastLoggedStatus)) {
+                addLog("Status: " + status);
+                lastLoggedStatus = status;
             }
-            handler.postDelayed(this, 3000);
+            handler.postDelayed(this, 1000);
         }
     };
 
@@ -863,103 +442,30 @@ public class MainActivity extends ComponentActivity {
         super.onDestroy();
     }
 
-    private String prepareFireRedQnnModelDir() {
-        // libmodel.so cannot be dlopened from /sdcard; copy to internal storage.
-        if (!modelDir.contains("fire-red-asr2-ctc")) {
-            return modelDir;
-        }
-        File externalDir = new File(modelDir);
-        if (!new File(externalDir, "libmodel.so").exists()) {
-            return modelDir;
-        }
-        File internalDir = new File(getFilesDir(), "fire_red_qnn_ml");
-        if (!internalDir.exists() && !internalDir.mkdirs()) {
-            addLog("FireRed QNN dir unavailable: " + internalDir.getAbsolutePath());
-            return modelDir;
-        }
-
-        String[] modelFiles = new String[] {
-                "libmodel.so",
-                "cmvn.txt",
-                "tokens.txt"
-        };
-
-        for (String name : modelFiles) {
-            File source = new File(externalDir, name);
-            File target = new File(internalDir, name);
-            if (!source.exists()) continue;
-            if (target.exists() && target.length() == source.length()) continue;
-            try {
-                copyFile(source, target);
-                addLog("FireRed QNN copied: " + name);
-            } catch (IOException e) {
-                addLog("FireRed QNN copy failed: " + name);
-                Log.e(TAG, "Failed to copy FireRed QNN model " + name, e);
-            }
-        }
-        return internalDir.getAbsolutePath();
-    }
-
     private void startServer() {
-        if (stopping) {
-            addLog("Start ignored while the server is stopping");
+        if (!nativeLibLoaded) {
+            lastError = "本机识别引擎不可用";
+            addLog(lastError);
             return;
         }
-        modelDir = resolveModelDir();
-        if (modelDir.endsWith("qwen3-asr-0.6b-qnn")) {
-            qnnRuntimeDir = prepareQwen3QnnRuntimeDir();
-            if (qnnRuntimeDir == null || qnnRuntimeDir.isEmpty()) {
-                qnnRuntimeDir = prepareQnnRuntimeDir();
-            }
-        } else if (modelDir.endsWith("paraformer-qnn")) {
-            modelDir = prepareParaformerQnnModelDir();
-            qnnRuntimeDir = prepareQnnRuntimeDir();
-        } else if (modelDir.endsWith("sensevoice")) {
-            // libmodel.so cannot be dlopened from /sdcard; copy to internal storage.
-            modelDir = prepareSenseVoiceQnnModelDir();
-            qnnRuntimeDir = prepareQnnRuntimeDir();
-        } else if (modelDir.endsWith("zipformer-ctc-qnn")) {
-            // libmodel.so cannot be dlopened from /sdcard; copy to internal storage.
-            modelDir = prepareZipformerQnnModelDir();
-            qnnRuntimeDir = prepareQnnRuntimeDir();
-        } else if (modelDir.contains("fire-red-asr2-ctc")) {
-            // libmodel.so cannot be dlopened from /sdcard; copy to internal storage.
-            modelDir = prepareFireRedQnnModelDir();
-            qnnRuntimeDir = prepareQnnRuntimeDir();
-        } else {
-            qnnRuntimeDir = prepareQnnRuntimeDir();
+        if (SttForegroundService.isActive()) return;
+        if ("导入中".equals(lastImportStatus)) {
+            lastError = "模型导入尚未完成";
+            addLog(lastError);
+            return;
         }
-        addLog("Starting server on port 27000...");
-        addLog("Model: " + modelDir);
-        SttForegroundService.start(this, modelDir, qnnRuntimeDir);
-        started = true;
-        lastLoggedStatus = "";
         lastError = "";
+        SttForegroundService.start(this);
     }
 
     private void stopServer() {
-        if (stopping) return;
-        stopping = true;
-        addLog("Stopping server...");
-        Thread stopThread = new Thread(() -> {
+        try {
             SttForegroundService.stop(this);
-            handler.post(() -> {
-                started = false;
-                stopping = false;
-                addLog("Server stopped");
-                addLog("Status: stopped");
-                lastLoggedStatus = "stopped";
-                if (pendingPolicyRestart) {
-                    pendingPolicyRestart = false;
-                    handler.postDelayed(() -> {
-                        if (!started && !stopping) {
-                            startServer();
-                        }
-                    }, 100);
-                }
-            });
-        }, "stt-stop");
-        stopThread.start();
+        } catch (RuntimeException error) {
+            lastError = "无法停止语音服务";
+            addLog(lastError);
+            Log.e(TAG, lastError, error);
+        }
     }
 
     public static class StartReceiver extends BroadcastReceiver {
@@ -977,11 +483,36 @@ public class MainActivity extends ComponentActivity {
         return nativeLibLoaded && nativeSupportsQwenAr1();
     }
 
+    static boolean hasNativeEngine() {
+        return nativeLibLoaded;
+    }
+
     private static native boolean nativeSupportsQwenAr1();
-    static native boolean nativeInit(String modelDir, String nativeLibraryDir);
+    static native boolean nativeInit(String modelDir, String nativeLibraryDir, boolean fireRedCpuOnly,
+                                     String fallbackFireRedCpuDir);
     static native void nativeStart();
+    static native void nativeEnableDecodeWatchdog();
+    static native long nativeStopOverdueDecode(long timeoutMs);
     static native void nativeStop();
     static native String nativeGetStatus();
     static native String nativeGetRuntimeSnapshot();
     static native void nativeSetRecognitionCacheEnabled(boolean enabled);
+    private static native boolean nativeOpenLocalHistory(String path);
+    static native boolean nativeSetLocalHistoryEnabled(boolean enabled);
+    private static native boolean nativeWithdrawLocalHistory(String path);
+    static native boolean nativeIsLocalHistoryEnabled();
+
+    static boolean openLocalHistory(Context context) {
+        return nativeLibLoaded && nativeOpenLocalHistory(localHistoryPath(context));
+    }
+
+    static boolean applyLocalHistory(Context context, boolean enabled) {
+        if (!nativeLibLoaded) return false;
+        return enabled ? openLocalHistory(context) && nativeSetLocalHistoryEnabled(true)
+                       : nativeWithdrawLocalHistory(localHistoryPath(context));
+    }
+
+    private static String localHistoryPath(Context context) {
+        return new File(context.getNoBackupFilesDir(), "pocketvoice-history").getAbsolutePath();
+    }
 }

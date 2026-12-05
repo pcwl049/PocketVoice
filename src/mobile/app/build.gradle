@@ -4,6 +4,7 @@ plugins {
 }
 
 def useQnn = project.findProperty('sttUseQnn') == 'true'
+def processIsolation = project.findProperty('sttProcessIsolationTrial') == 'true'
 
 android {
     namespace 'com.stt.mobile'
@@ -16,6 +17,7 @@ android {
         targetSdk 34
         versionCode 2
         versionName "1.1"
+        buildConfigField 'boolean', 'PROCESS_ISOLATION_TRIAL', processIsolation.toString()
         
         ndk {
             abiFilters 'arm64-v8a'
@@ -24,7 +26,15 @@ android {
         externalNativeBuild {
             cmake {
                 def qwenProbes = project.findProperty('sttQwenProbes') == 'true'
-                arguments "-DSTT_QWEN_STARTUP_PROBES=${qwenProbes ? 'ON' : 'OFF'}", "-DSTT_USE_QNN=${useQnn ? 'ON' : 'OFF'}"
+                def validation = project.android.defaultConfig.applicationId == 'com.stt.mobile.ar1validation'
+                def cpuCacheTrial = validation && project.findProperty('sttQwenCpuCacheTrial') == 'true'
+                def repeatAbortTrial = validation && project.findProperty('sttQwenRepeatAbortTrial') == 'true'
+                def stageAudioTrial = validation && project.findProperty('sttStageAudioTrial') == 'true'
+                def senseVoiceCapacityTrial = useQnn && project.findProperty('sttSenseVoiceCapacityTrial') == 'true'
+                arguments "-DSTT_QWEN_STARTUP_PROBES=${qwenProbes ? 'ON' : 'OFF'}", "-DSTT_USE_QNN=${useQnn ? 'ON' : 'OFF'}", "-DSTT_QWEN_CPU_CACHE_TRIAL=${cpuCacheTrial ? 'ON' : 'OFF'}"
+                arguments "-DSTT_QWEN_REPEAT_ABORT_TRIAL=${repeatAbortTrial ? 'ON' : 'OFF'}"
+                arguments "-DSTT_STAGE_AUDIO_TRIAL=${stageAudioTrial ? 'ON' : 'OFF'}"
+                arguments "-DSTT_SENSEVOICE_CAPACITY_TRIAL=${senseVoiceCapacityTrial ? 'ON' : 'OFF'}"
             }
         }
     }
@@ -46,6 +56,8 @@ android {
 
     buildFeatures {
         compose true
+        aidl true
+        buildConfig true
     }
 
     composeOptions {

@@ -21,6 +21,7 @@ struct VadConfig {
     float end_silence_duration = 0.9f;
     float min_speech_duration = 0.3f;
     float max_speech_duration = 18.0f;
+    bool trim_forced_split_padding = false;
     int sample_rate = 16000;
 };
 
@@ -56,6 +57,8 @@ struct NetworkConfig {
     int timeout = 5000;
     int retry_count = 3;
     int heartbeat_interval = 1000;
+    bool use_preferred_audio_capacity = false;
+    bool stage_audio = false;
 };
 
 struct SttConfig {
@@ -79,6 +82,7 @@ struct DisplayConfig {
     };
     int max_text_length = 144;
     int chatbox_clear_delay_ms = 6000;
+    bool pack_expiring_chatbox = false;
 };
 
 struct LogConfig {
@@ -149,6 +153,7 @@ inline ConfigResult parseConfig(std::string_view input) {
     field(vad, "vad", "end_silence_duration", cfg.vad.end_silence_duration, 0, 3600);
     field(vad, "vad", "min_speech_duration", cfg.vad.min_speech_duration, 0, 3600);
     field(vad, "vad", "max_speech_duration", cfg.vad.max_speech_duration, 0, 3600);
+    field(vad, "vad", "trim_forced_split_padding", cfg.vad.trim_forced_split_padding);
     const auto merge = section(&root, "merge");
     field(merge, "merge", "window", cfg.merge.window, 0, 3600);
     field(merge, "merge", "max_segments", cfg.merge.max_segments, 1);
@@ -166,10 +171,13 @@ inline ConfigResult parseConfig(std::string_view input) {
     field(network, "network", "mode", cfg.network.mode);
     field(network, "network", "host", cfg.network.host);
     field(network, "network", "port", cfg.network.port, 1, 65535);
+    field(network, "network", "use_preferred_audio_capacity", cfg.network.use_preferred_audio_capacity);
+    field(network, "network", "stage_audio", cfg.network.stage_audio);
     const auto display = section(&root, "display");
     field(display, "display", "max_text_length", cfg.display.max_text_length, 1);
     field(display, "display", "show_emotion_icon", cfg.display.show_emotion_icon);
     field(display, "display", "chatbox_clear_delay_ms", cfg.display.chatbox_clear_delay_ms);
+    field(display, "display", "pack_expiring_chatbox", cfg.display.pack_expiring_chatbox);
     if (!error.empty()) return std::unexpected(std::move(error));
     return cfg;
 }

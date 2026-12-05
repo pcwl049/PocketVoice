@@ -1,0 +1,452 @@
+{
+  "schema_version": 1,
+  "status": "planned_not_acquired",
+  "plan_reference": "PocketVoice target research plan v2.0 §§6.2–6.4",
+  "seed": 20261203,
+  "owners": {
+    "data_steward": {
+      "assignment": "pending",
+      "duties": "Verify official release, rights and metadata; acquire eligible archives only."
+    },
+    "independent_evaluator": {
+      "assignment": "pending",
+      "duties": "Hold confirmation audio/references and split seed outputs; run frozen candidate."
+    },
+    "research_lead": {
+      "assignment": "pending",
+      "duties": "Define candidate, four arms, pre-registered metrics and stop rules. No confirmation access."
+    },
+    "recruitment_and_annotation": {
+      "assignment": "pending",
+      "duties": "Consent, capture, transcription and second-pass critical-span QC."
+    }
+  },
+  "rights": {
+    "default": "deny_pending_verified_receipt",
+    "purposes": [
+      "internal_development_eval",
+      "sealed_confirmation_eval",
+      "training_distillation",
+      "product_distribution",
+      "audio_or_reference_redistribution"
+    ],
+    "permit_only_if": "Per-source/version and per-purpose decision, license text/hash, attribution, scope, approver and checked date recorded; none of these are granted by the plan.",
+    "consented_capture": "Separate permissions for recording, evaluation, retention, third-party access, training and redistribution; minimize identifiers, publish no raw participant material; log opt-out/withdrawal and purge affected artifacts per approved terms."
+  },
+  "sources": [
+    {
+      "id": "ascend_historical",
+      "entry": "https://github.com/HLTCHKUST/ASCEND",
+      "revision": "737e980",
+      "material": "Frozen official test: 1315 original recordings/1410 scored segments; preserve matching archived identifiers, scoring, references and hashes.",
+      "license": "Verify license snapshot and applicable archived-use rights",
+      "purposes": {
+        "internal_development_eval": "D-regression only, subject to existing archived-use rights",
+        "sealed_confirmation_eval": "excluded",
+        "training_distillation": "excluded",
+        "product_distribution": "excluded",
+        "audio_or_reference_redistribution": "excluded"
+      },
+      "metadata_gaps": [
+        "Verify archive/split lineage; do not infer date from old artifacts."
+      ]
+    },
+    {
+      "id": "ascend_train_reserve",
+      "entry": "https://huggingface.co/datasets/CAiRE/ASCEND/tree/737e9800ae31be9932ba8464c80366559bd28424",
+      "revision": "737e9800ae31be9932ba8464c80366559bd28424",
+      "material": "First published train shard, with 300 provisional mixed-language members after speaker-code quarantine and audio identity checks against validation and historical test.",
+      "license": "CC BY-SA 4.0 release. Verify the applicable confirmation purpose and retain attribution before use.",
+      "purposes": {
+        "sealed_confirmation_eval": "Provisional mixed-speech reserve, pending confirmed people, sessions, source windows, prior exposure checks and independent scoring custody",
+        "training_distillation": "excluded for the reserve cohort",
+        "product_distribution": "excluded",
+        "audio_or_reference_redistribution": "excluded"
+      },
+      "metadata_gaps": [
+        "The source label does not replace independent confirmation of natural mixed speech.",
+        "File codes do not establish that speakers or recording sessions are independent."
+      ]
+    },
+    {
+      "id": "aishell_1",
+      "entry": "https://www.openslr.org/33",
+      "revision": null,
+      "material": "resource_aishell.tgz and data_aishell.tgz, validate official dev/test and stable speaker IDs before extracting selected audio.",
+      "license": "Verify exact official archive license and notices; cache snapshot before use.",
+      "purposes": {
+        "internal_development_eval": "D-dev official dev; Mandarin read",
+        "sealed_confirmation_eval": "Excluded: AISHELL-1 test was scored during the historical model matrix, and exact exposed membership is unavailable. Replace the Mandarin confirmation cohort.",
+        "training_distillation": "separate approval; held-out material excluded",
+        "product_distribution": "separate approval",
+        "audio_or_reference_redistribution": "separate approval"
+      },
+      "metadata_gaps": [
+        "Cross-day sessions unverified; use null.",
+        "Quiet read speech does not establish product conditions."
+      ]
+    },
+    {
+      "id": "common_voice_mandarin",
+      "entry": "https://mozilladatacollective.com/datasets/cmu5lcunh00qimh078sdd5so8",
+      "revision": "cv-corpus-27.0-2026-09-11/zh-CN",
+      "material": "Check the publisher's 10,679 scripted test clips and pseudonymous client_id groups. Verify provenance and overlaps before selecting evaluation clips.",
+      "license": "Verify the exact release and access terms. Use pseudonymous grouping keys and keep raw dataset files with the custodian.",
+      "purposes": {
+        "sealed_confirmation_eval": "Mandarin replacement candidate, pending release verification, historical checks and independent custody",
+        "training_distillation": "excluded for the confirmation cohort",
+        "product_distribution": "excluded",
+        "audio_or_reference_redistribution": "excluded"
+      },
+      "metadata_gaps": [
+        "A repackaged mirror does not establish publisher release identity.",
+        "Scripted reads require separately sourced natural-speech coverage."
+      ]
+    },
+    {
+      "id": "aishell4_mandarin_meetings",
+      "entry": "https://www.openslr.org/111/",
+      "revision": "AISHELL/AISHELL-4 aada72727856313b19d4a030383c426364931dbf metadata deposit; verify equivalence to the relevant OpenSLR audio before enrollment",
+      "material": "Natural Mandarin meetings. Use the 20 test meetings as provisional candidates. Keep every speaker turn, microphone channel, crop and transformed copy from one meeting in the same source component.",
+      "license": "OpenSLR lists CC BY-SA 4.0. Record source-specific attribution, release identity and approved confirmation use before opening audio or references.",
+      "purposes": {
+        "sealed_confirmation_eval": "Natural Mandarin candidate, pending rights, historical exposure, speaker continuity, clip boundary verification and independent custody",
+        "training_distillation": "excluded for the confirmation cohort",
+        "product_distribution": "excluded",
+        "audio_or_reference_redistribution": "excluded"
+      },
+      "metadata_gaps": [
+        "RTTM diarization codes and turn intervals are provisional. Confirm speaker identity across meetings and natural utterance boundaries with the steward.",
+        "The publication reports 36 training and 25 evaluation participants with one person in both. The pinned evaluation RTTM exposes only 12 reused codes; obtain the person mapping or keep the affected recordings out of independent confirmation.",
+        "Far-field conference speech is a separate acoustic condition from headset, close-talk or VRChat microphone capture.",
+        "Catalog digests describe the pinned FLAC deposit. Retain actual audio identity and reference receipt separately after qualified acquisition."
+      ]
+    },
+    {
+      "id": "alimeeting_mandarin_reserve",
+      "entry": "https://www.openslr.org/119/",
+      "revision": null,
+      "material": "Natural Mandarin meeting reserve with headset and array channels. Keep all takes of a meeting and each participant's corresponding tracks together.",
+      "license": "OpenSLR lists CC BY-SA 4.0. Verify the exact publisher object and intended use before enrollment.",
+      "purposes": {
+        "sealed_confirmation_eval": "Reserve if headset meeting coverage is needed and source independence and rights are verified",
+        "training_distillation": "excluded for the confirmation cohort",
+        "product_distribution": "excluded",
+        "audio_or_reference_redistribution": "excluded"
+      },
+      "metadata_gaps": [
+        "The label-free third-party RTTM mirror ggfox00000/dia-alimeeting-test declares CC BY-NC 4.0 and is used to audit metadata structure only. Reproduce the mapping under custody from the original OpenSLR release with its separately verified terms.",
+        "The challenge summary describes an array-only Test scoring release. The later FunASR baseline shows Test_Ali_near, and the publisher reports 60 Test participants but only states that Train and Eval speakers are disjoint. Authenticate the exact public archive and identity mapping before scoring.",
+        "Near-field and far-field channels of the same meeting share identity and cannot be counted as independent utterances."
+      ]
+    },
+    {
+      "id": "magicdata_ramc_mandarin_reserve",
+      "entry": "https://www.openslr.org/123/",
+      "revision": "MagicHub-io/MagicData-RAMC 3f945d23f3707fd2a7972f6730ebc5053d5f15bb for published filename lists",
+      "material": "Reserve of spontaneous Mandarin dialogue recorded on mobile devices. The publisher lists 43 held-out conversation filenames and reports 86 test speakers.",
+      "license": "OpenSLR lists CC BY-NC-ND 4.0. Verify the exact archive and whether the intended private evaluation permits its required processing before enrollment.",
+      "purposes": {
+        "sealed_confirmation_eval": "Reserve pending rights, participant continuity, recording identity, historical exposure and independent custody",
+        "training_distillation": "excluded for the confirmation cohort",
+        "product_distribution": "excluded",
+        "audio_or_reference_redistribution": "excluded"
+      },
+      "metadata_gaps": [
+        "The split lists establish filename disjointness only. They do not contain speaker identities, verified session dates, sound or references.",
+        "The paper reports 663 speakers overall and split counts of 556, 38 and 86. The 17 excess split memberships rule out treating all three splits as mutually speaker-disjoint on the published counts; the affected split pairs are unknown.",
+        "Keep all turns and crops from one conversation and all known takes of each participant in the same source component.",
+        "Phone dialogue provides natural speech but has a different acoustic profile from a VRChat headset."
+      ]
+    },
+    {
+      "id": "librispeech",
+      "entry": "https://www.openslr.org/12",
+      "revision": null,
+      "material": "dev-clean/dev-other first; test-clean/test-other only in sealed evaluation after candidate freeze.",
+      "license": "Verify official archive license and attribution for identified release.",
+      "purposes": {
+        "internal_development_eval": "D-dev official dev; English read",
+        "sealed_confirmation_eval": "D-core official test, independent evaluator only",
+        "training_distillation": "separate approval; held-out material excluded",
+        "product_distribution": "separate approval",
+        "audio_or_reference_redistribution": "separate approval"
+      },
+      "metadata_gaps": [
+        "Reader identity distinct from chapter; chapter only a content/session proxy, not a date."
+      ]
+    },
+    {
+      "id": "cs_dialogue",
+      "entry": "https://huggingface.co/datasets/BAAI/CS-Dialogue",
+      "revision": null,
+      "material": "Inspect data/index, speaker and device metadata, long recording to short clip offsets, then acquire only eligible mapped archives.",
+      "license": "v2 records CC BY-NC-SA 4.0; verify live release and intended purpose, including NC/SA obligations.",
+      "purposes": {
+        "internal_development_eval": "D-dev spontaneous Mandarin-English and replay, subject to written purpose clearance",
+        "sealed_confirmation_eval": "D-core disjoint components only after permission",
+        "training_distillation": "blocked pending explicit clearance",
+        "product_distribution": "blocked pending explicit clearance",
+        "audio_or_reference_redistribution": "blocked pending explicit clearance"
+      },
+      "metadata_gaps": [
+        "Date evidence unverified; not cross-day evidence.",
+        "If pair membership or segment mapping missing, quarantine the relevant component."
+      ],
+      "fallback": "Independently recruited, explicitly consented mixed speech; preserve the target speaking-style mix."
+    },
+    {
+      "id": "fsd50k_eval_environment",
+      "entry": "https://zenodo.org/records/4060432",
+      "revision": "FSD50K v1.0 official eval",
+      "material": "CC0 environmental candidates in the official evaluation partition; exclude every development uploader and clip ID. Use weak labels to prepare a listening shortlist.",
+      "license": "Verify per-clip CC0, corpus terms and confirmation-use scope before acquiring audio.",
+      "purposes": {
+        "sealed_confirmation_eval": "Provisional D-negative environmental candidates, after independent source identity checks and exact interval listening review",
+        "training_distillation": "excluded for the confirmation cohort",
+        "product_distribution": "excluded",
+        "audio_or_reference_redistribution": "excluded"
+      },
+      "metadata_gaps": [
+        "Uploader separation does not establish parent-recording and derived-audio separation.",
+        "Zip member lengths are candidate duration ceilings. Human-reviewed accepted intervals and successfully observed playback determine exposure."
+      ]
+    },
+    {
+      "id": "demand_environment_reserve",
+      "entry": "https://zenodo.org/records/1227121",
+      "revision": "DEMAND release 1227121, 16 kHz archive catalog",
+      "material": "Unreviewed environment scenes after excluding the already exercised NRIVER and DWASHING recordings. Use a single channel per recording for exposure.",
+      "license": "Verify the companion CC BY-SA 3.0 notice and archive attribution; Zenodo lists differing license metadata.",
+      "purposes": {
+        "sealed_confirmation_eval": "Provisional reserve after listening, exact interval decisions, prior exposure checks and independent custody",
+        "training_distillation": "excluded for the confirmation cohort",
+        "product_distribution": "excluded",
+        "audio_or_reference_redistribution": "excluded"
+      },
+      "metadata_gaps": [
+        "Scene names and recording descriptors do not establish presence or absence of voices.",
+        "Different channels and sample-rate conversions of one scene share the same source lineage."
+      ]
+    },
+    {
+      "id": "clotho_evaluation_environment",
+      "entry": "https://zenodo.org/records/4783391",
+      "revision": "Clotho v2.1 evaluation metadata",
+      "material": "CC0 clip candidates disjoint by original Freesound ID from both official FSD50K splits and Clotho development and validation.",
+      "license": "Verify original per-clip audio terms. The published caption-license file does not determine audio rights.",
+      "purposes": {
+        "sealed_confirmation_eval": "Provisional additional listening material after original source and exact interval checks",
+        "training_distillation": "excluded for the confirmation cohort",
+        "product_distribution": "excluded",
+        "audio_or_reference_redistribution": "excluded"
+      },
+      "metadata_gaps": [
+        "Different Freesound IDs can contain copies or alternate crops of the same audio.",
+        "No Clotho caption or audio is needed for this inventory. Eligibility and duration require independent listening to the exact admitted audio."
+      ]
+    },
+    {
+      "id": "approved_capture",
+      "entry": "For locally collected material, use urn:pocketvoice:capture:<opaque-batch-id> as upstream_url. The custodian keeps its local source and consent records.",
+      "revision": null,
+      "material": "Internal consent protocol, capture profile and annotation version assigned prior to recruitment; record session dates and evidence.",
+      "license": "Consent- and use-specific controlled data; no reuse by default.",
+      "purposes": {
+        "internal_development_eval": "D-dev gap fillers; D-terms/D-adapt/D-stream pilot",
+        "sealed_confirmation_eval": "D-core gap fillers; independent D-terms/D-adapt/D-stream cohorts",
+        "training_distillation": "separate express opt-in and eligible development-only records",
+        "product_distribution": "excluded by default",
+        "audio_or_reference_redistribution": "excluded by default"
+      },
+      "metadata_gaps": [
+        "Participants, consent owner, budget and reviewer commitments pending."
+      ]
+    }
+  ],
+  "groups": {
+    "D-regression": {
+      "sources": [
+        "ascend_historical"
+      ],
+      "goal": "Historical regressions and fixtures; no claims of algorithm-independent confirmation."
+    },
+    "D-dev": {
+      "sources": [
+        "aishell_1",
+        "librispeech",
+        "cs_dialogue",
+        "approved_capture"
+      ],
+      "targets": {
+        "mandarin": 100,
+        "english": 100,
+        "mixed": 100,
+        "minimum_unique_speakers_per_language_target": 10
+      },
+      "per_speaker_utterance_cap_initial": 10,
+      "shortfall": "Report realized counts and gaps. Expand only from eligible development pools, never consume confirmation."
+    },
+    "D-core": {
+      "sources": [
+        "common_voice_mandarin",
+        "aishell4_mandarin_meetings",
+        "alimeeting_mandarin_reserve",
+        "magicdata_ramc_mandarin_reserve",
+        "librispeech",
+        "ascend_train_reserve",
+        "cs_dialogue",
+        "approved_capture"
+      ],
+      "targets": {
+        "mandarin": 500,
+        "english": 200,
+        "mixed": 300,
+        "minimum_unique_speakers_overall": 30,
+        "minimum_original_utterances": 1000
+      },
+      "notes": "Report CER/WER/MER denominators and language/style strata separately; expand if uncertainty is too wide. Public material is held out from this round, not guaranteed unseen during pretraining."
+    },
+    "D-terms": {
+      "sources": [
+        "approved_capture"
+      ],
+      "targets": {
+        "minimum_paired_positive_and_near_sound_negative_sets": 200
+      },
+      "notes": "Unseen entities, numbers, negation, wrong lexicon, topic changes; seal paired prompt/recording families together."
+    },
+    "D-adapt": {
+      "sources": [
+        "approved_capture"
+      ],
+      "targets": {
+        "pilot_people": 10,
+        "independent_confirmation_people": 30
+      },
+      "notes": "Day 0 no-calibration/3-minute/5-minute variants, plus new content and reserved health holdout. After >=24 hours three ~3 min natural excerpts (same device/new topic, changed condition, restored condition); add genuine day 7 sessions only if needed. Later refs never enter adaptation; memory cutoff explicit."
+    },
+    "D-stream": {
+      "sources": [
+        "approved_capture",
+        "cs_dialogue"
+      ],
+      "pilot_product_recordings": 30,
+      "notes": "For product evidence capture actual Windows chain pre/post and request events with natural pauses. Public and local file replay supplement but cannot replace live-mic evidence. Reuse D-adapt paired captures within a role only, not as independent samples."
+    },
+    "D-negative": {
+      "sources": [
+        "fsd50k_eval_environment",
+        "demand_environment_reserve",
+        "clotho_evaluation_environment",
+        "approved_capture"
+      ],
+      "targets": {
+        "pilot_observed_hours": 2,
+        "approximate_zero_event_hours_for_upper_rate_0p1": 30
+      },
+      "notes": "Freeze negative strata and review the exact retained input intervals. Include silence, playback and other non-target sounds as separate conditions. Collapse same-source channels and transformed audio. Bind accepted exposure and observed publication to the same PC, APK, model and runtime configuration. Count each independent source interval once."
+    }
+  },
+  "manifest": {
+    "required_fields": [
+      "dataset_name",
+      "upstream_url",
+      "upstream_revision",
+      "license_snapshot",
+      "archive_name",
+      "archive_sha256",
+      "source_split",
+      "utterance_id",
+      "original_recording_id",
+      "parent_recording_id",
+      "true_speaker_id",
+      "dialogue_pair_id",
+      "chapter_id",
+      "session_id",
+      "session_id_basis",
+      "recorded_at",
+      "recording_date_evidence",
+      "audio_sha256",
+      "original_audio_sha256",
+      "original_format",
+      "sample_rate",
+      "channels",
+      "start_sample",
+      "end_sample",
+      "duration_ms",
+      "language_tags",
+      "speaking_style",
+      "input_device",
+      "acoustic_condition",
+      "reference_text_path",
+      "reference_version",
+      "reference_sha256",
+      "annotation_method",
+      "qc_status",
+      "research_role",
+      "split",
+      "split_group_id",
+      "split_hash",
+      "adaptation_visibility",
+      "allowed_memory_cutoff"
+    ],
+    "rules": [
+      "Locally captured approved_capture rows use a batch URN without paths or participant details; the custodian retains the authorization separately.",
+      "Unknown session/date fields null; never substitute chapter, download time, mtime or publication date.",
+      "Use source namespaced IDs and approved aliases across sources where known; never equate a speaker proxy with known identity.",
+      "Check original checksums and exact or verified near-duplicate content across pools; inherited variants include resampling, speed, noise, reverb and slices.",
+      "Keep transcript revisions and lineage immutable; verify original sample offsets."
+    ]
+  },
+  "split": {
+    "unit": "Connected components from true speakers (all dialogue participants), original recordings, parent/derived links, confirmed identical recordings and any verified shared session. Group metadata-based proxies separately rather than asserting identity.",
+    "method": "Preserve official split restrictions; quarantine unresolved collisions or missing lineage. Stable sort canonical component keys, stratify language/style/condition, deterministically select seeded 20261203; version and hash selections; derive only after group assignment. Speaker/session/date uncertainty is reported, never fabricated.",
+    "confirmation_seal": "Independent evaluator holds hashed membership, audio and reference behind separate access scope. Freeze preprocessing/scorer, candidate artifacts/digests, thresholds, baseline, metrics and acceptance plan before first evaluation. Keep access/run log; return predeclared aggregate results and counts. Any inspected confirmation examples move to diagnosis; use a new sealed sample for further selection.",
+    "adaptation_exception": "A sealed speaker may contribute only earlier allowed unlabeled adaptation audio by timestamp, not later test references, quality labels, exact text or test-derived threshold choices."
+  },
+  "review": {
+    "objective": "Use approved public transcripts for objective scores; blind product usability review is separate.",
+    "capacity": {
+      "initial_utterances": 120,
+      "reviewers": 2,
+      "arbiter": 1,
+      "estimated_blind_review_hours": "2 x 120 x 45–90 s = 3–6 h; add ~0.5–1.5 h for adjudication, plus setup.",
+      "capture_floor": "Day 1 follow-up alone: 10 x 3 x 3 min = 90 audio minutes pilot; 30 x 3 x 3 min = 270 confirmation. Add day 0 and optional day 7 separately.",
+      "annotation_budget_rule": "Budget provisional 4–8 reviewer minutes per audio minute for transcription/QC, plus independent double check for key numbers, negations, entities and boundaries. Confirm using a paid/approved timed pilot before committing. Rates and total cost pending."
+    },
+    "method": "Two bilingual/appropriate-language reviewers, independently randomized opaque outputs, paired content but no model identifiers. Third reviewer arbitrates disagreement. Blind sampling by language/style and observed test condition before looking at model labels; publish counts, raw agreement and unresolved items.",
+    "unavailable": "Continue objective reports; G03 remains undetermined; do not treat model or LLM judgments as human review."
+  },
+  "attribution": {
+    "paired_paths": [
+      "standard_audio_verified_boundaries",
+      "actual_capture_verified_boundaries",
+      "actual_capture_auto_boundaries",
+      "live_full_chain_final_published"
+    ],
+    "classes": [
+      "input",
+      "boundary",
+      "capacity",
+      "candidate_absence",
+      "acoustic_model",
+      "lexicon_context",
+      "postprocess",
+      "publication"
+    ],
+    "controls": "Same source/segment/request identity, reference revision and comparable settings; capture pre/post source and event trace, include candidate logs only when available. Allow multiple tags; interventions support primary attribution, not candidate inspection alone.",
+    "gaps": [
+      "Public corpus only generally supports standardized correct-boundary scoring and offline replay, not live Windows input or queue/publish claims.",
+      "Do not assume first/last path difference uniquely identifies a cause; missing raw/processed pairing, candidate dump, reliable boundaries, clock synchronization, or display receipt yields explicit unknown.",
+      "No automatic inference of cross-day adaptation or product usability from objective benchmark scores."
+    ]
+  },
+  "readiness": [
+    "Verify metadata and capture/rights receipts",
+    "Approve split QA and confirmation steward",
+    "Assign reviewers and reviewer budget",
+    "Verify actual Windows capture/request identity",
+    "Only then acquire eligible audio; no acquisition performed by this plan."
+  ]
+}

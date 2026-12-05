@@ -133,6 +133,7 @@ void Vad::process(const float* samples, size_t numSamples) {
             if (m_segmentCallback) {
                 SpeechSegment seg;
                 seg.samples.assign(segment->samples, segment->samples + segment->n);
+                seg.start_sample = segment->start > 0 ? static_cast<size_t>(segment->start) : 0;
                 seg.start_time = segment->start / (float)m_sampleRate;
                 seg.duration = segment->n / (float)m_sampleRate;
                 m_segmentCallback(seg);
@@ -144,20 +145,27 @@ void Vad::process(const float* samples, size_t numSamples) {
 }
 
 void Vad::updateSpeechState(bool isSpeech, const float* samples, size_t numSamples, float chunkDuration) {
-    m_currentTime += chunkDuration;
+    const size_t chunkStart = m_processedSamples;
+    m_processedSamples += numSamples;
 
-    if (isSpeech && !m_inSpeech) {
-        m_inSpeech = true;
-        m_speechStart = m_currentTime - chunkDuration;
+    if (isSpeech) {
         m_silenceDuration = 0.0f;
-        pcLogf(PcLogLevel::Info, "VAD", "Speech started at %.3f", m_speechStart);
-    } else if (!isSpeech && m_inSpeech) {
+        if (!m_inSpeech) {
+            m_inSpeech = true;
+            m_continuesForcedSplit = false;
+            m_speechStartSample = chunkStart;
+            pcLogf(PcLogLevel::Info, "VAD", "Speech started at %.3f",
+                   static_cast<double>(m_speechStartSample) / m_sampleRate);
+        }
+    } else if (m_inSpeech) {
         m_silenceDuration += chunkDuration;
         
         if (m_silenceDuration >= m_endSilenceDuration) {
             detectSegment();
             m_inSpeech = false;
-            pcLogf(PcLogLevel::Info, "VAD", "Speech ended at %.3f, duration %.3f", m_currentTime, m_currentTime - m_speechStart);
+            pcLogf(PcLogLevel::Info, "VAD", "Speech ended at %.3f, duration %.3f",
+                   static_cast<double>(m_processedSamples) / m_sampleRate,
+                   static_cast<double>(m_processedSamples - m_speechStartSample) / m_sampleRate);
         }
     }
     
@@ -168,31 +176,37 @@ void Vad::updateSpeechState(bool isSpeech, const float* samples, size_t numSampl
         }
         
         if (m_buffer.size() > (size_t)(m_maxSpeechDuration * m_sampleRate)) {
-            detectSegment();
+            detectSegment(isSpeech);
+            m_speechStartSample = m_processedSamples;
         }
     }
 }
 
-void Vad::detectSegment() {
+void Vad::detectSegment(bool forcedSplit) {
     if (m_buffer.empty()) return;
     
     if (m_segmentCallback) {
         SpeechSegment seg;
         seg.samples = m_buffer;
-        seg.start_time = m_speechStart;
+        seg.start_sample = m_speechStartSample;
+        seg.start_time = static_cast<float>(m_speechStartSample) / m_sampleRate;
         seg.duration = (float)m_buffer.size() / m_sampleRate;
+        seg.continues_forced_split = m_continuesForcedSplit;
+        seg.ends_at_forced_split = forcedSplit;
         m_segmentCallback(seg);
     }
     
     m_buffer.clear();
+    m_continuesForcedSplit = forcedSplit;
 }
 
 void Vad::flush() {
     if (m_impl->fireRed) {
         if (m_inSpeech && !m_buffer.empty()) {
             detectSegment();
-            m_inSpeech = false;
         }
+        m_inSpeech = false;
+        m_continuesForcedSplit = false;
         return;
     }
 
@@ -211,6 +225,7 @@ void Vad::flush() {
             if (m_segmentCallback) {
                 SpeechSegment seg;
                 seg.samples.assign(segment->samples, segment->samples + segment->n);
+                seg.start_sample = segment->start > 0 ? static_cast<size_t>(segment->start) : 0;
                 seg.start_time = segment->start / (float)m_sampleRate;
                 seg.duration = segment->n / (float)m_sampleRate;
                 m_segmentCallback(seg);
@@ -230,8 +245,9 @@ void Vad::reset() {
     }
     m_buffer.clear();
     m_inSpeech = false;
-    m_currentTime = 0.0f;
-    m_speechStart = 0.0f;
+    m_continuesForcedSplit = false;
+    m_processedSamples = 0;
+    m_speechStartSample = 0;
     m_silenceDuration = 0.0f;
 }
 
@@ -242,6 +258,10 @@ bool Vad::isSpeech() const {
 
 bool Vad::isInSpeech() const {
     return m_inSpeech;
+}
+
+size_t Vad::fireRedEvaluatedSamples() const {
+    return m_impl->fireRed ? m_impl->fireRed->evaluatedSamples() : 0;
 }
 
 }

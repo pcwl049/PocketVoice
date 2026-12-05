@@ -1,0 +1,77 @@
+{
+  "date": "2026-12-03",
+  "device": "onyx SM8735",
+  "apk_sha256": "db76c05e4b12125826f8755d1155cc287b0554103c1a0334d87e3b9779ba42af",
+  "evidence_archive": "build/graph-cancel-validation/h05-native-thermal-release-20261203/PocketVoice-H05-signed-APK-acceptance-20261203.zip",
+  "standard_short": {
+    "passed": true,
+    "in_graph_qnn_error": 6031,
+    "cancel_segment": 349,
+    "recovery_segment": 350,
+    "cleanup_verified": true
+  },
+  "soak": {
+    "requests": 68,
+    "final_request_start_lower_bound_s": 1801.1044010000041,
+    "stop_confirmation_ms": 2112.0287999947323,
+    "latency_ms_p50": 1061.920399999508,
+    "latency_ms_p95": 1161.2083600037295,
+    "foreground": {
+      "request_checks": 68,
+      "final_check": true,
+      "observed_pauses": 0
+    },
+    "htp_inference": {
+      "confirmed_requests": 68,
+      "requests": 68
+    },
+    "audio_callback_to_first_head": {
+      "source": "head-trace.log",
+      "samples": 68,
+      "requests": 68,
+      "p50_ms": 191.0,
+      "p95_ms": 202.0
+    },
+    "launch_to_ready_ms": 2880.3017000027467,
+    "battery_c_min_max": [
+      36.1,
+      37.9
+    ],
+    "thermal_states": [
+      0
+    ],
+    "native_htp_thermal": {
+      "source": "head-trace.log",
+      "samples": 68,
+      "requests": 68,
+      "reasons": {
+        "polling_disabled": 68
+      },
+      "natural_downshifts": []
+    },
+    "cleanup_verified": true
+  },
+  "cpu_fallback": {
+    "segments": [
+      401,
+      411,
+      412
+    ],
+    "completed_heads": 4,
+    "cpu_assets": 6,
+    "same_connection": true,
+    "cleanup_verified": true,
+    "staging_resumed_after_transfer_interruption": true
+  },
+  "resources": {
+    "rss_hwm_kib": 598916,
+    "sampled_max_pss_kib": 125669,
+    "cpu_user_sampled_s": 801.66,
+    "cpu_system_sampled_s": 353.11,
+    "battery_percent_start_end": [
+      30,
+      47
+    ]
+  },
+  "battery_status": "charging"
+}

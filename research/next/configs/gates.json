@@ -1,0 +1,352 @@
+{
+  "schema_version": 1,
+  "source": "PocketVoice v2.0 §§5.1–5.4; queue overflow rules §8.2",
+  "status": "proposal_not_frozen",
+  "acceptance_claim": null,
+  "freeze": {
+    "owner": "R01",
+    "max_documented_pilot_adjustments": 1,
+    "freeze_before": "final confirmation set unseal",
+    "post_result_lowering_allowed": false,
+    "blocks_pass_for": [
+      "G01",
+      "G05"
+    ],
+    "required_frozen_items": [
+      "absolute_budgets",
+      "load_definition",
+      "non_speech_false_publication_limit",
+      "queue_age_caps"
+    ],
+    "pilot_adjustment_requires_rationale": true
+  },
+  "comparison": {
+    "baseline": "B0",
+    "confidence_level": 0.95,
+    "paired_bootstrap_cluster_units": [
+      "original_recording",
+      "session",
+      "speaker"
+    ],
+    "derived_noise_is_not_independent_speaker": true,
+    "insufficient_evidence": "undetermined",
+    "crossing_threshold": "undetermined or expand within preregistered data allowance"
+  },
+  "applicability": {
+    "online_candidates": {
+      "required": [
+        "G02",
+        "G04",
+        "G05",
+        "G06",
+        "G10",
+        "G11",
+        "G12"
+      ],
+      "scope": "affected slices and behaviors"
+    },
+    "default_complete_combination": {
+      "required": [
+        "G01",
+        "G02",
+        "G03",
+        "G04",
+        "G05",
+        "G06",
+        "G10",
+        "G11",
+        "G12"
+      ],
+      "also": "additional gates for enabled functionality"
+    },
+    "targeted_quality_algorithm": {
+      "additional": [
+        "G07"
+      ],
+      "alternative": "endpoint/streaming may use work-package latency benefit target"
+    },
+    "optional_calibration": {
+      "additional": [
+        "G08"
+      ],
+      "separate_required_for_zero_calibration": [
+        "G01"
+      ]
+    },
+    "automatic_learning_or_concurrent_auxiliary_compute": {
+      "additional": [
+        "G09"
+      ],
+      "learning_only_additional_validation": [
+        "independent adaptation quality",
+        "distribution of user degradation"
+      ]
+    },
+    "protocol_asset_format_fix": {
+      "required_evidence": [
+        "correctness",
+        "relevant regressions"
+      ],
+      "G07_required": false
+    },
+    "disabled_features": {
+      "status": "not_applicable",
+      "requires": "document that feature is disabled"
+    },
+    "failed_candidates": "may not be relabeled into the default path"
+  },
+  "gates": [
+    {
+      "id": "G01",
+      "goal": "Zero-calibration usability",
+      "calibration_seconds": 0,
+      "personal_history_enabled": false,
+      "required_gates": [
+        "G02",
+        "G03",
+        "G04",
+        "G05",
+        "G06"
+      ]
+    },
+    {
+      "id": "G02",
+      "goal": "Ordinary-set quality",
+      "metric": "candidate minus B0 MER",
+      "max_delta_percentage_points": 0.2,
+      "decision_statistic": "upper confidence bound",
+      "report_slices": [
+        "Chinese",
+        "English",
+        "code-switching"
+      ],
+      "scoring": "versioned fixed normalization and mixed tokenization; preserve raw outputs"
+    },
+    {
+      "id": "G03",
+      "goal": "Directly usable utterances",
+      "normal_core_min_fraction": 0.95,
+      "preregistered_difficult_min_fraction": 0.9,
+      "decision_statistic": "confidence interval must support meeting minimum",
+      "if_interval_insufficient": "undetermined",
+      "rating": "blind double rating with adjudication; preserves intended subject, action, negation, numbers and key entities; do not penalize punctuation or unambiguously equivalent spelling alone",
+      "current_achievement": null
+    },
+    {
+      "id": "G04",
+      "goal": "Critical content and false publication",
+      "critical_subsets": {
+        "separate_scoring_opportunities": [
+          "numbers/units",
+          "negation",
+          "entities",
+          "leading/trailing omissions"
+        ],
+        "metric": "candidate minus B0 error rate",
+        "max_delta_percentage_points": 0.2,
+        "decision_statistic": "95% interval upper bound per subset"
+      },
+      "harmful_changes": {
+        "denominator": "critical-content instances correct in B0",
+        "max_fraction": 0.005,
+        "decision_statistic": "95% upper bound",
+        "report_counts": [
+          "fixed",
+          "broken"
+        ]
+      },
+      "false_publication": {
+        "numerator": "external text sends triggered by non-target sound",
+        "denominator": "observation hours",
+        "max_per_hour": 0.1,
+        "decision_statistic": "95% upper confidence bound",
+        "also": "must not be significantly worse than B0",
+        "B0_noninferiority_margin": null,
+        "pilot_hours": 2,
+        "pilot_sufficient_to_confirm": false,
+        "zero_event_poisson_if_assumed": {
+          "approx_95pct_upper_numerator": 3,
+          "approx_min_hours_at_proposed_limit": 30,
+          "assumption": "independent events; disclose Poisson approximation"
+        },
+        "report": [
+          "observed sends",
+          "observation hours",
+          "upper confidence bound",
+          "B0 comparison"
+        ]
+      },
+      "deterministic_regressions": {
+        "max_new_errors": 0,
+        "fixtures": [
+          "send after cancel",
+          "cross-request mix-up",
+          "duplicate commit",
+          "rewrite of committed prefix",
+          "fixed-rule negation reversal"
+        ]
+      }
+    },
+    {
+      "id": "G05",
+      "goal": "User-visible responsiveness",
+      "relative_to": "B0",
+      "max_relative_P95_degradation_fraction": 0.05,
+      "required_logic": "relative and absolute budgets both apply; dedicated streaming/endpoint research must additionally show a clear improvement",
+      "normal_load": {
+        "conditions": [
+          "primary device",
+          "model ready",
+          "single client",
+          "USB or stable local network",
+          "no prior backlog"
+        ],
+        "report_separately": [
+          "cold start",
+          "abnormal network",
+          "overload"
+        ],
+        "formal_load_definition": null
+      },
+      "absolute_budgets": [
+        {
+          "scope": "everyday 1–6 second utterances",
+          "start": "last valid speech",
+          "end": "PC final stable text",
+          "P50_seconds": 1,
+          "P95_seconds": 1.5
+        },
+        {
+          "scope": "continuous speech with streaming enabled",
+          "start": "first valid speech",
+          "end": "PC first stable text span",
+          "P95_seconds": 2.5
+        },
+        {
+          "scope": "continuous speech with streaming enabled",
+          "start": "word end",
+          "end": "corresponding text steadily committed",
+          "P95_seconds": 1.5,
+          "requires": "subset with verified word boundaries"
+        },
+        {
+          "scope": "external publication within channel capacity",
+          "start": "stable content eligible to send",
+          "end": "actual local send",
+          "P95_seconds": 1.5,
+          "also_record": [
+            "character fragmentation",
+            "rate-limit queueing"
+          ]
+        }
+      ],
+      "queue_age_caps_seconds": {
+        "all_modes": true,
+        "pending_audio": 4,
+        "unsent_text": 6,
+        "overflow": "apply §8.2 backpressure and explicit failure rules"
+      },
+      "external_visible_time": "observe separately; local send does not prove display",
+      "generic_stream_endpoint_improvement_threshold": null
+    },
+    {
+      "id": "G06",
+      "goal": "Daily operation",
+      "max_mandatory_per_utterance_confirmations": 0,
+      "max_mandatory_corrections": 0,
+      "max_mandatory_candidate_selections": 0
+    },
+    {
+      "id": "G07",
+      "goal": "Preregistered targeted benefit",
+      "alternatives": [
+        {
+          "target": "noise/acoustic adaptation",
+          "min_point_estimate_relative_error_reduction_fraction": 0.1
+        },
+        {
+          "target": "entities/terminology",
+          "min_point_estimate_relative_error_reduction_fraction": 0.2
+        }
+      ],
+      "decision_statistic": "meet point-estimate target AND paired 95% interval supports positive improvement (lower bound > 0); lower bound need not meet effect-size target",
+      "recommended_min_B0_error_events_per_screening_slice": 50,
+      "if_small_denominator": "expand data before claiming benefit"
+    },
+    {
+      "id": "G08",
+      "goal": "Value of optional calibration",
+      "baseline": "same version with zero minutes of calibration",
+      "evaluation": "independent subsequent R&D sessions",
+      "preregister_one_primary_route": true,
+      "routes": {
+        "accuracy": {
+          "required": [
+            "G07"
+          ]
+        },
+        "latency": {
+          "metric": "stable-text P95 latency",
+          "min_relative_improvement_fraction": 0.25,
+          "required": [
+            "G02",
+            "G04"
+          ],
+          "max_increase_premature_endpoints": 0,
+          "max_increase_tail_omissions": 0
+        }
+      },
+      "may_finish_at_seconds": 180,
+      "hard_cap_seconds": 300,
+      "rerecording_loops_allowed": false
+    },
+    {
+      "id": "G09",
+      "goal": "Learning cost",
+      "comparator": "learning enabled versus disabled",
+      "max_realtime_path_relative_P95_increase_fraction": 0.05,
+      "max_added_audio_loss": 0,
+      "max_added_audio_duplication": 0,
+      "max_added_blocking": 0
+    },
+    {
+      "id": "G10",
+      "goal": "Stable publication",
+      "max_committed_prefix_rewrites_or_retractions": 0,
+      "events": [
+        "cancel",
+        "reconnect",
+        "profile switch"
+      ],
+      "max_late_sends": 0,
+      "max_duplicate_sends": 0
+    },
+    {
+      "id": "G11",
+      "goal": "Bounded state",
+      "required_explicit_caps": {
+        "memory": null,
+        "queues": null,
+        "history": null,
+        "vocabulary": null,
+        "learning_tasks": null
+      },
+      "continuous_speech_unbounded_backlog_allowed": false,
+      "note": "null means unspecified, not unlimited; proposed queue age caps in G05"
+    },
+    {
+      "id": "G12",
+      "goal": "Recoverability",
+      "auxiliary_module_failures": [
+        "timeout",
+        "crash",
+        "fails qualification"
+      ],
+      "auto_fallback_to_usable_path": true,
+      "rollback_targets": [
+        "previous version",
+        "generic mode"
+      ]
+    }
+  ]
+}

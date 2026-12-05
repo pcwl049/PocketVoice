@@ -15,6 +15,7 @@ public:
     std::string formatMessage(const std::string& text) const;
     std::string sanitizeText(const std::string& text) const;
     bool shouldSend(const std::string& text);
+    void resetDuplicates() { m_recent.clear(); }
 
 private:
     static std::string trim(const std::string& text);

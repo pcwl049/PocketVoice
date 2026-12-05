@@ -13,6 +13,8 @@ public interface ComposeUiHost {
 
     void setCacheEnabled(boolean enabled);
 
+    void setLocalHistoryEnabled(boolean enabled);
+
     void clearLog();
 
     void setBackendPolicy(String policy);

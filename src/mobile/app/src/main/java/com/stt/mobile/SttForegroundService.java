@@ -10,8 +10,11 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.Log;
 
 import java.io.File;
@@ -24,8 +27,11 @@ public class SttForegroundService extends Service {
     private static final String TAG = "PocketVoiceService";
     private static final String ACTION_START = "com.stt.mobile.START";
     private static final String ACTION_STOP = "com.stt.mobile.STOP";
+    private static final String ACTION_RESTART = "com.stt.mobile.RESTART";
     private static final String EXTRA_MODEL_DIR = "modelDir";
     private static final String EXTRA_RUNTIME_DIR = "runtimeDir";
+    private static final String EXTRA_ORDINARY = "ordinaryStart";
+    private static final String EXTRA_RESTART_GENERATION = "restartGeneration";
     private static final String CHANNEL_ID = "stt_foreground";
     private static final int NOTIFICATION_ID = 27000;
     private static final String PREFS_NAME = "pocketvoice_prefs";
@@ -38,30 +44,93 @@ public class SttForegroundService extends Service {
     private static final String POLICY_FIRERED = "firered";
     private static final String POLICY_FIRERED_QNN = "firered_qnn";
     private static final String POLICY_ZIPFORMER_QNN = "zipformer_qnn";
+    private static final long WORKER_START_TIMEOUT_MS = 45_000;
+    private static final long WORKER_STOP_GRACE_MS = 5_000;
 
-    private static volatile boolean running = false;
+    private record PreparedRecognition(String modelDir, String runtimeDir, boolean fireRedCpuOnly,
+                                       String fallbackFireRedCpuDir) {}
+
+    private static volatile String status = "stopped";
+    private static volatile String activeModelDir = "";
+    private static boolean restartRequested;
+    private static boolean userStopRequested;
+    private static long restartGeneration;
+    private static boolean stoppingNative;
+    private static SttForegroundService preparingOwner;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private boolean nativeStarted;
+    private boolean destroyed;
+    private int latestStartId;
+    private long startupRunNs;
     private PowerManager.WakeLock wakeLock;
+    private RecognitionProcess recognitionProcess;
+    private PreparedRecognition preparedRecognition;
+    private long workerAttempt;
+    private long workerStartDeadline;
+    private boolean workerFallbackAttempted;
 
-    public static void start(Context context, String modelDir, String runtimeDir) {
+    public static void start(Context context) {
+        if (isActive()) return;
+        userStopRequested = false;
+        status = "starting";
         Intent intent = new Intent(context, SttForegroundService.class);
         intent.setAction(ACTION_START);
-        intent.putExtra(EXTRA_MODEL_DIR, modelDir);
-        intent.putExtra(EXTRA_RUNTIME_DIR, runtimeDir);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            context.startForegroundService(intent);
-        } else {
-            context.startService(intent);
+        intent.putExtra(EXTRA_ORDINARY, true);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent);
+            } else {
+                context.startService(intent);
+            }
+        } catch (RuntimeException e) {
+            status = "error: 无法启动语音服务";
+            Log.e(TAG, status, e);
         }
     }
 
     public static void stop(Context context) {
+        boolean previousRestart = restartRequested;
+        boolean previousUserStop = userStopRequested;
+        restartRequested = false;
+        userStopRequested = true;
         Intent intent = new Intent(context, SttForegroundService.class);
         intent.setAction(ACTION_STOP);
-        context.startService(intent);
+        String previous = status;
+        if (!isActive()) return;
+        status = "stopping";
+        try {
+            context.startService(intent);
+        } catch (RuntimeException e) {
+            restartRequested = previousRestart;
+            userStopRequested = previousUserStop;
+            status = previous;
+            throw e;
+        }
     }
 
-    public static boolean isRunning() {
-        return running;
+    static void restartForPolicy(Context context) {
+        if (!isActive() || restartRequested || userStopRequested) return;
+        restartRequested = true;
+        try {
+            Intent intent = new Intent(context, SttForegroundService.class).setAction(ACTION_RESTART);
+            intent.putExtra(EXTRA_RESTART_GENERATION, ++restartGeneration);
+            context.startService(intent);
+        } catch (RuntimeException error) {
+            restartRequested = false;
+            throw error;
+        }
+    }
+
+    static String getStatus() {
+        return status;
+    }
+
+    static String getActiveModelDir() {
+        return activeModelDir;
+    }
+
+    static boolean isActive() {
+        return status.equals("starting") || status.equals("running") || status.equals("stopping");
     }
 
     @Override
@@ -72,54 +141,246 @@ public class SttForegroundService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        latestStartId = startId;
         String action = intent != null ? intent.getAction() : ACTION_START;
         if (ACTION_STOP.equals(action)) {
-            stopServer();
-            stopSelf();
+            restartRequested = false;
+            userStopRequested = true;
+            if ((preparingOwner != null && preparingOwner != this) || (stoppingNative && !nativeStarted)) {
+                stopSelfResult(startId);
+                return START_NOT_STICKY;
+            }
+            stopRecognition("stopped");
             return START_NOT_STICKY;
         }
-
-        String modelDir = intent != null ? intent.getStringExtra(EXTRA_MODEL_DIR) : null;
-        String runtimeDir = intent != null ? intent.getStringExtra(EXTRA_RUNTIME_DIR) : null;
-        if (modelDir == null || modelDir.isEmpty()) {
-            modelDir = resolveModelDir();
-        }
-        // .so model-libs cannot be dlopened from /sdcard: always copy to
-        // internal storage regardless of whether modelDir came from the
-        // activity or from the fallback resolve below.
-        if (modelDir != null && !modelDir.isEmpty()) {
-            if (modelDir.contains("fire-red-asr2-ctc") || modelDir.contains("fire_red_qnn_ml")) {
-                modelDir = prepareFireRedQnnModelDir(modelDir);
-            } else if (modelDir.endsWith("paraformer-qnn")) {
-                modelDir = prepareParaformerQnnModelDir(modelDir);
-            } else if (modelDir.endsWith("sensevoice")) {
-                // libmodel.so cannot be dlopened from /sdcard; copy to internal storage.
-                modelDir = prepareSenseVoiceQnnModelDir(modelDir);
-            } else if (modelDir.contains("zipformer")
-                    && new File(modelDir, "libmodel.so").exists()) {
-                // Accept versioned/experimental Zipformer directories too; all
-                // QNN model-libs still need to be copied off /sdcard before dlopen.
-                modelDir = prepareZipformerQnnModelDir(modelDir);
+        if (ACTION_RESTART.equals(action)) {
+            if (restartRequested && !userStopRequested
+                    && intent.getLongExtra(EXTRA_RESTART_GENERATION, 0) == restartGeneration) {
+                stopRecognition("stopped");
+            } else if (!nativeStarted && preparingOwner == null && !stoppingNative) {
+                stopSelfResult(startId);
+                return START_NOT_STICKY;
             }
+            return START_STICKY;
         }
-        if (runtimeDir == null || runtimeDir.isEmpty()) {
-            runtimeDir = prepareQnnRuntimeDir();
+        if (status.equals("stopping")) {
+            startInForeground();
+            // A queued STOP will close this service. A previous instance may
+            // also own the native join after Android has destroyed it.
+            if ((stoppingNative || preparingOwner != null) && !nativeStarted && preparingOwner != this) {
+                stopSelfResult(startId);
+            }
+            return START_NOT_STICKY;
         }
-
+        if (nativeStarted || preparingOwner != null) return START_STICKY;
+        userStopRequested = false;
+        status = "starting";
+        startupRunNs = SystemClock.elapsedRealtimeNanos();
+        traceStartup(startupRunNs, "foreground_requested");
         startInForeground();
-        acquireWakeLock();
-        if (!running) {
-            MainActivity.nativeInit(modelDir, runtimeDir);
-            MainActivity.nativeStart();
-            running = true;
-            Log.i(TAG, "PocketVoice foreground service started");
+        traceStartup(startupRunNs, "foreground_promoted");
+        if (!MainActivity.hasNativeEngine()) {
+            finishStartup(startupRunNs, "native_unavailable");
+            Log.e(TAG, "Cannot start service without the native recognizer");
+            completeStop("error: 本机识别引擎不可用");
+            return START_NOT_STICKY;
         }
+        // START_STICKY can recreate the service without the original intent.
+        prepareRecognition(intent, intent == null || intent.getBooleanExtra(EXTRA_ORDINARY, false));
         return START_STICKY;
+    }
+
+    private void prepareRecognition(Intent intent, boolean ordinary) {
+        preparingOwner = this;
+        status = "starting";
+        long runNs = startupRunNs;
+        traceStartup(runNs, "prepare_queued");
+        new Thread(() -> {
+            try {
+                traceStartup(runNs, "prepare_entered");
+                PreparedRecognition preparedModel = prepareModel(intent, ordinary, runNs);
+                traceStartup(runNs, "prepare_complete");
+                handler.post(() -> startPreparedRecognition(preparedModel, runNs));
+            } catch (IOException | RuntimeException error) {
+                traceStartup(runNs, "prepare_exception");
+                Log.e(TAG, "Cannot prepare recognition models", error);
+                handler.post(() -> {
+                    finishStartup(runNs, "prepare_failed");
+                    preparingOwner = null;
+                    completeStop(status.equals("stopping") ? "stopped" : "error: " + error.getMessage());
+                });
+            }
+        }, "PocketVoicePrepare").start();
+    }
+
+    private PreparedRecognition prepareModel(Intent intent, boolean ordinary, long runNs) throws IOException {
+        boolean pinned = false;
+        try (RecognitionLease lease = BuildConfig.PROCESS_ISOLATION_TRIAL ? RecognitionLease.acquire(this) : null) {
+            traceStartup(runNs, "model_access_requested");
+            if (!ModelPackImport.beginReading(new File(getExternalFilesDir(null), "models"))) {
+                throw new IOException("模型导入尚未完成");
+            }
+            try {
+                traceStartup(runNs, "model_access_acquired");
+                String policy = getBackendPolicy();
+                boolean fireRedCpuOnly = ordinary && POLICY_FIRERED.equals(policy);
+                String selectedModel = ordinary || intent == null ? null : intent.getStringExtra(EXTRA_MODEL_DIR);
+                String runtimeDir = ordinary || intent == null ? null : intent.getStringExtra(EXTRA_RUNTIME_DIR);
+                if (selectedModel == null || selectedModel.isEmpty()) {
+                    selectedModel = resolveModelDir(this, policy);
+                }
+                traceStartup(runNs, "model_resolved");
+                traceStartup(runNs, "model_files_preparing");
+                String modelDir = selectedModel;
+                String fallbackFireRedCpuDir = "";
+                if (ordinary && POLICY_AUTO.equals(policy) && new File(selectedModel).getName().equals("sensevoice")) {
+                    String candidate = resolveModelDir(this, POLICY_FIRERED);
+                    if (hasFireRedCpuModel(candidate)) fallbackFireRedCpuDir = candidate;
+                }
+                if (fireRedCpuOnly) {
+                    if (!hasFireRedCpuModel(selectedModel)) {
+                        throw new IOException("请先导入 FireRed CPU 模型包");
+                    }
+                    runtimeDir = "";
+                } else {
+                    modelDir = prepareModelFiles(selectedModel);
+                }
+                traceStartup(runNs, "model_files_ready");
+                if (!fireRedCpuOnly && (runtimeDir == null || runtimeDir.isEmpty())) {
+                    traceStartup(runNs, "runtime_preparing");
+                    runtimeDir = prepareQnnRuntimeDir(selectedModel, ordinary);
+                }
+                traceStartup(runNs, "runtime_ready");
+                if (!BuildConfig.PROCESS_ISOLATION_TRIAL) {
+                    traceStartup(runNs, "native_init_requested");
+                    if (!MainActivity.nativeInit(modelDir, runtimeDir, fireRedCpuOnly, fallbackFireRedCpuDir)) {
+                        throw new IOException("无法初始化识别引擎");
+                    }
+                    traceStartup(runNs, "native_init_complete");
+                    if (!MainActivity.openLocalHistory(this)) {
+                        Log.w(TAG, "Local history initialization unavailable");
+                    }
+                }
+                // Pin before releasing the import lock. The main thread either
+                // starts this exact model or releases the pin on cancellation.
+                ModelPackImport.retainForEngine();
+                pinned = true;
+                return new PreparedRecognition(modelDir, runtimeDir, fireRedCpuOnly, fallbackFireRedCpuDir);
+            } finally {
+                ModelPackImport.endReading();
+            }
+        } catch (IOException | RuntimeException error) {
+            if (pinned) ModelPackImport.releaseEngine();
+            throw error;
+        }
+    }
+
+    private static boolean hasFireRedCpuModel(String modelDir) {
+        File directory = new File(modelDir);
+        return new File(directory, "model.int8.onnx").isFile() && new File(directory, "tokens.txt").isFile();
+    }
+
+    private String prepareModelFiles(String modelDir) throws IOException {
+        // External storage cannot be used to dlopen QNN model libraries.
+        if (modelDir.contains("fire-red-asr2-ctc") || modelDir.contains("fire_red_qnn_ml")) {
+            return prepareFireRedQnnModelDir(modelDir);
+        }
+        if (modelDir.endsWith("paraformer-qnn")) {
+            return prepareParaformerQnnModelDir(modelDir);
+        }
+        if (modelDir.endsWith("sensevoice")) {
+            return SenseVoiceModelFiles.prepare(modelDir, getFilesDir());
+        }
+        if (modelDir.contains("zipformer") && new File(modelDir, "libmodel.so").exists()) {
+            return prepareZipformerQnnModelDir(modelDir);
+        }
+        return modelDir;
+    }
+
+    private void startPreparedRecognition(PreparedRecognition prepared, long runNs) {
+        traceStartup(runNs, "prepared_callback");
+        preparingOwner = null;
+        if (destroyed || status.equals("stopping") || restartRequested) {
+            finishStartup(runNs, "prepared_cancelled");
+            ModelPackImport.releaseEngine();
+            completeStop("stopped");
+            return;
+        }
+        try {
+            acquireWakeLock(prepared.modelDir());
+            if (BuildConfig.PROCESS_ISOLATION_TRIAL) {
+                recognitionProcess = RecognitionProcess.get(this);
+                preparedRecognition = prepared;
+                workerFallbackAttempted = false;
+                startWorker(prepared.modelDir(), prepared.runtimeDir(), prepared.fireRedCpuOnly());
+            } else {
+                traceStartup(runNs, "native_start_requested");
+                MainActivity.nativeStart();
+                traceStartup(runNs, "native_start_returned");
+            }
+            nativeStarted = true;
+            activeModelDir = prepared.modelDir();
+            handler.post(checkNativeStatus);
+        } catch (RuntimeException error) {
+            finishStartup(runNs, "native_start_failed");
+            ModelPackImport.releaseEngine();
+            Log.e(TAG, "Cannot start native recognition", error);
+            completeStop("error: 无法启动识别引擎");
+        }
+    }
+
+    private void startWorker(String modelDir, String runtimeDir, boolean cpuOnly) {
+        workerAttempt = recognitionProcess.start(modelDir, runtimeDir, cpuOnly);
+        workerStartDeadline = SystemClock.elapsedRealtime() + WORKER_START_TIMEOUT_MS;
+        Log.i(TAG, "PV_WORKER attempt=" + workerAttempt + " phase=start_requested cpu_only=" + cpuOnly);
+    }
+
+    private final Runnable checkNativeStatus = new Runnable() {
+        @Override
+        public void run() {
+            if (!nativeStarted || status.equals("stopping")) return;
+            String nativeStatus = recognitionProcess == null ? MainActivity.nativeGetStatus() : recognitionProcess.status();
+            if (recognitionProcess != null && status.equals("starting") && nativeStatus.equals("starting")
+                    && SystemClock.elapsedRealtime() >= workerStartDeadline) {
+                Log.w(TAG, "PV_WORKER attempt=" + workerAttempt + " phase=start_timeout");
+                stopRecognition("error: 识别进程启动超时");
+                return;
+            }
+            if (nativeStatus.startsWith("error:") || nativeStatus.equals("stopped")) {
+                finishStartup(startupRunNs, "not_ready");
+                stopRecognition(nativeStatus.equals("stopped") ? "error: 识别引擎已退出" : nativeStatus);
+                return;
+            }
+            if (nativeStatus.equals("running") && !status.equals("running")) {
+                status = "running";
+                finishStartup(startupRunNs, "ready");
+                if (recognitionProcess != null) Log.i(TAG, "PV_WORKER attempt=" + workerAttempt + " phase=ready");
+                getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, buildNotification());
+                Log.i(TAG, "PocketVoice foreground service started");
+            }
+            handler.postDelayed(this, status.equals("running") ? 1000 : 250);
+        }
+    };
+
+    private static void traceStartup(long runNs, String phase) {
+        Log.i(TAG, "PV_START run_boottime_ns=" + runNs + " phase=" + phase
+                + " elapsed_ns=" + (SystemClock.elapsedRealtimeNanos() - runNs));
+    }
+
+    private void finishStartup(long runNs, String phase) {
+        if (runNs == 0 || startupRunNs != runNs) return;
+        traceStartup(runNs, phase);
+        startupRunNs = 0;
     }
 
     @Override
     public void onDestroy() {
-        stopServer();
+        destroyed = true;
+        if (nativeStarted || preparingOwner == this) {
+            restartRequested = false;
+            userStopRequested = true;
+            stopRecognition("stopped");
+        }
         super.onDestroy();
     }
 
@@ -152,7 +413,8 @@ public class SttForegroundService extends Service {
         return builder
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .setContentTitle("PocketVoice")
-                .setContentText("语音服务正在运行")
+                .setContentText(status.equals("running") ? "语音服务正在运行"
+                        : status.equals("stopping") ? "语音服务正在停止" : "语音服务正在启动")
                 .setContentIntent(pendingLaunch)
                 .setOngoing(true)
                 .setShowWhen(false)
@@ -172,30 +434,119 @@ public class SttForegroundService extends Service {
         }
     }
 
-    private void acquireWakeLock() {
+    private void acquireWakeLock(String modelDir) {
         if (wakeLock != null && wakeLock.isHeld()) return;
         PowerManager powerManager = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (powerManager == null) return;
-        wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PocketVoice:SttService");
+        boolean ar1 = modelDir != null && new File(modelDir, "qwen3_ar1.txt").isFile();
+        wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,
+                ar1 ? "PocketVoice:Startup" : "PocketVoice:SttService");
         wakeLock.setReferenceCounted(false);
-        wakeLock.acquire();
+        if (ar1) {
+            wakeLock.acquire(15000L);
+        } else {
+            wakeLock.acquire();
+        }
     }
 
-    private void stopServer() {
-        if (running) {
-            MainActivity.nativeStop();
-            running = false;
-            Log.i(TAG, "PocketVoice foreground service stopped");
+    private void stopRecognition(String finalStatus) {
+        if (stoppingNative) return;
+        finishStartup(startupRunNs, "stop_requested");
+        handler.removeCallbacks(checkNativeStatus);
+        status = "stopping";
+        if (preparingOwner == this) return;
+        if (!nativeStarted) {
+            completeStop(finalStatus);
+            return;
         }
+        stoppingNative = true;
+        if (!destroyed) {
+            getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, buildNotification());
+        }
+        if (recognitionProcess != null) {
+            stopWorker(finalStatus);
+            return;
+        }
+        new Thread(() -> {
+            MainActivity.nativeStop();
+            ModelPackImport.releaseEngine();
+            handler.post(() -> completeStop(finalStatus));
+        }, "PocketVoiceStop").start();
+    }
+
+    private void stopWorker(String finalStatus) {
+        long stoppedAttempt = workerAttempt;
+        recognitionProcess.stop(stoppedAttempt, false);
+        long deadline = SystemClock.elapsedRealtime() + WORKER_STOP_GRACE_MS;
+        handler.post(new Runnable() {
+            private boolean terminationRequested;
+
+            @Override
+            public void run() {
+                if (recognitionProcess.closed(stoppedAttempt)) {
+                    if (finalStatus.startsWith("error:") && startWorkerFallback()) return;
+                    ModelPackImport.releaseEngine();
+                    completeStop(userStopRequested ? "stopped" : finalStatus);
+                    return;
+                }
+                if (!terminationRequested && SystemClock.elapsedRealtime() >= deadline) {
+                    terminationRequested = true;
+                    Log.w(TAG, "PV_WORKER attempt=" + stoppedAttempt + " phase=terminate_requested");
+                    recognitionProcess.stop(stoppedAttempt, true);
+                }
+                handler.postDelayed(this, 100);
+            }
+        });
+    }
+
+    private boolean startWorkerFallback() {
+        if (destroyed || userStopRequested || restartRequested || workerFallbackAttempted
+                || preparedRecognition.fallbackFireRedCpuDir().isEmpty()) return false;
+        workerFallbackAttempted = true;
+        String fallback = preparedRecognition.fallbackFireRedCpuDir();
+        try {
+            startWorker(fallback, "", true);
+        } catch (RuntimeException error) {
+            Log.e(TAG, "Cannot start isolated FireRed CPU fallback", error);
+            return false;
+        }
+        stoppingNative = false;
+        status = "starting";
+        activeModelDir = fallback;
+        startupRunNs = SystemClock.elapsedRealtimeNanos();
+        handler.post(checkNativeStatus);
+        return true;
+    }
+
+    private void completeStop(String finalStatus) {
+        nativeStarted = false;
+        stoppingNative = false;
+        activeModelDir = "";
+        preparedRecognition = null;
         if (wakeLock != null && wakeLock.isHeld()) {
             wakeLock.release();
         }
         wakeLock = null;
-        stopForeground(true);
+        Log.i(TAG, "PocketVoice foreground service stopped");
+        if (restartRequested && !userStopRequested && !destroyed) {
+            restartRequested = false;
+            status = "starting";
+            startupRunNs = SystemClock.elapsedRealtimeNanos();
+            traceStartup(startupRunNs, "foreground_requested");
+            startInForeground();
+            traceStartup(startupRunNs, "foreground_promoted");
+            prepareRecognition(null, true);
+            return;
+        }
+        status = finalStatus;
+        if (!destroyed) {
+            stopForeground(true);
+            stopSelfResult(latestStartId);
+        }
     }
 
-    private String resolveModelDir() {
-        File root = new File(getApplicationContext().getExternalFilesDir(null), "models");
+    static String resolveModelDir(Context context, String policy) {
+        File root = new File(context.getExternalFilesDir(null), "models");
         File sensevoice = new File(root, "sensevoice");
         File qwen3 = new File(root, "qwen3-asr-0.6b");
         File qwen3Qnn = new File(root, "qwen3-asr-0.6b-qnn");
@@ -207,11 +558,8 @@ public class SttForegroundService extends Service {
         File paraformerOffline = new File(root, "paraformer-offline");
         File fireRedAsr2Ctc = new File(root, "fire-red-asr2-ctc");
         File fireRedAsr2CtcQnn = new File(root, "fire-red-asr2-ctc-qnn");
-        String policy = getBackendPolicy();
 
-        if (POLICY_FIRERED.equals(policy)
-                && new File(fireRedAsr2Ctc, "model.int8.onnx").exists()
-                && new File(fireRedAsr2Ctc, "tokens.txt").exists()) {
+        if (POLICY_FIRERED.equals(policy)) {
             Log.i(TAG, "Using firered backend policy -> fire-red-asr2-ctc");
             return fireRedAsr2Ctc.getAbsolutePath();
         }
@@ -259,7 +607,7 @@ public class SttForegroundService extends Service {
         }
 
         if (POLICY_RESCUE.equals(policy)) {
-            File ar1 = findQwenAr1Model(this, root);
+            File ar1 = findQwenAr1Model(context, root);
             if (ar1 != null) return ar1.getAbsolutePath();
         }
 
@@ -343,37 +691,6 @@ public class SttForegroundService extends Service {
             return value;
         }
         return POLICY_AUTO;
-    }
-
-    private String prepareSenseVoiceQnnModelDir(String modelDir) {
-        File externalDir = new File(modelDir);
-        if (!new File(externalDir, "libmodel.so").exists()) {
-            return modelDir;
-        }
-        File internalDir = new File(getFilesDir(), "sensevoice");
-        if (!internalDir.exists() && !internalDir.mkdirs()) {
-            Log.e(TAG, "SenseVoice QNN dir unavailable: " + internalDir.getAbsolutePath());
-            return modelDir;
-        }
-
-        String[] modelFiles = new String[] {
-                "libmodel.so",
-                "model.bin",
-                "tokens.txt"
-        };
-
-        for (String name : modelFiles) {
-            File source = new File(externalDir, name);
-            File target = new File(internalDir, name);
-            if (!source.exists()) continue;
-            if (target.exists() && target.length() == source.length()) continue;
-            try {
-                copyFile(source, target);
-            } catch (IOException e) {
-                Log.e(TAG, "Failed to copy SenseVoice QNN model " + name, e);
-            }
-        }
-        return internalDir.getAbsolutePath();
     }
 
     private String prepareZipformerQnnModelDir(String modelDir) {
@@ -527,10 +844,9 @@ public class SttForegroundService extends Service {
         return null;
     }
 
-    private String prepareQnnRuntimeDir() {
-        String currentModelDir = resolveModelDir();
+    private String prepareQnnRuntimeDir(String currentModelDir, boolean ordinary) {
         if (currentModelDir.endsWith("qwen3-asr-0.6b-qnn")) {
-            String qwen3RuntimeDir = prepareQwen3QnnRuntimeDir(currentModelDir);
+            String qwen3RuntimeDir = prepareQwen3QnnRuntimeDir(currentModelDir, ordinary);
             if (qwen3RuntimeDir != null && !qwen3RuntimeDir.isEmpty()) {
                 return qwen3RuntimeDir;
             }
@@ -587,16 +903,17 @@ public class SttForegroundService extends Service {
         return runtimeDir.getAbsolutePath();
     }
 
-    private String prepareQwen3QnnRuntimeDir(String modelDir) {
+    private String prepareQwen3QnnRuntimeDir(String modelDir, boolean ordinary) {
         File runtimeDir = new File(getFilesDir(), "qnn-runtime-qwen3");
         if (!runtimeDir.exists() && !runtimeDir.mkdirs()) {
             return null;
         }
 
         File qnnModelDir = modelDir.endsWith("-qnn") ? new File(modelDir) : new File(modelDir + "-qnn");
-        // Prefer decoder-w128 if present, fallback to decoder-w4
-        File decoderSource = new File(qnnModelDir, "decoder-w128/libmodel.so");
-        if (!decoderSource.exists()) {
+        // Preserve the ordinary UI's legacy decoder choice; explicit service
+        // starts retain their longer-window preference.
+        File decoderSource = new File(qnnModelDir, ordinary ? "decoder-w4/libmodel.so" : "decoder-w128/libmodel.so");
+        if (!ordinary && !decoderSource.exists()) {
             decoderSource = new File(qnnModelDir, "decoder-w4/libmodel.so");
         }
         if (!decoderSource.exists()) {
@@ -604,7 +921,7 @@ public class SttForegroundService extends Service {
         }
         File decoderTarget = new File(runtimeDir, "libmodel.so");
         try {
-            if (!decoderTarget.exists() || decoderTarget.length() != decoderSource.length()) {
+            if (!decoderTarget.isFile() || !SenseVoiceModelFiles.sameBytes(decoderSource, decoderTarget)) {
                 copyFile(decoderSource, decoderTarget);
             }
 
@@ -623,7 +940,12 @@ public class SttForegroundService extends Service {
                 File target = new File(runtimeDir, lib);
                 if (!source.exists()) continue;
                 if (target.exists() && target.length() == source.length()) continue;
-                copyFile(source, target);
+                try {
+                    copyFile(source, target);
+                } catch (IOException error) {
+                    if (!ordinary) throw error;
+                    Log.e(TAG, "Failed to copy Qwen3 QNN support library " + lib, error);
+                }
             }
         } catch (IOException e) {
             Log.e(TAG, "Failed to prepare Qwen3 QNN runtime", e);

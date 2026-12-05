@@ -8,6 +8,7 @@
 #include <expected>
 #include <limits>
 #include <span>
+#include <string>
 #include <string_view>
 
 namespace stt::wire {
@@ -51,6 +52,149 @@ inline constexpr uint32_t overhead(uint8_t flags) {
 }
 } // namespace detail
 
+enum class ControlKind : uint8_t {
+    CapacityRequest = 1, CapacityReply = 2, NoText = 3, ProfileRequest = 4, TerminalDetailsRequest = 6,
+    Accepted = 8, PreferredCapacityRequest = 9, PreferredCapacityReply = 10,
+    StageRequest = 11, StageReply = 12, StageCommit = 13, StageDiscard = 14
+};
+struct Control {
+    ControlKind kind;
+    uint32_t value;
+};
+inline constexpr uint32_t maxFinalSamples = (maxAudioBytes - detail::overhead(FLAG_HAS_SEGMENT_ID)) / sizeof(float);
+
+[[nodiscard]] inline Packet encodeControl(ControlKind kind, uint32_t value) {
+    auto p = detail::beginPacket(MessageType::Config, 0, 8);
+    p.insert(p.end(), {'P', 'V', 1, static_cast<uint8_t>(kind)});
+    detail::write32(p, value);
+    return p;
+}
+
+[[nodiscard]] inline Result<Control> decodeControl(MessageHeader h, Bytes payload) {
+    if (h.type != static_cast<uint8_t>(MessageType::Config)) return std::unexpected(Error::badType);
+    if (h.length != 8 || payload.size() != 8) return std::unexpected(Error::badSize);
+    if (h.flags || detail::octet(payload[0]) != 'P' || detail::octet(payload[1]) != 'V' ||
+        detail::octet(payload[2]) != 1) return std::unexpected(Error::badFormat);
+    const auto kind = static_cast<ControlKind>(detail::octet(payload[3]));
+    const auto value = detail::read32(payload.subspan(4));
+    switch (kind) {
+    case ControlKind::CapacityRequest:
+    case ControlKind::ProfileRequest:
+    case ControlKind::TerminalDetailsRequest:
+    case ControlKind::PreferredCapacityRequest:
+    case ControlKind::StageRequest:
+        if (value == 0) return Control{kind, value};
+        break;
+    case ControlKind::CapacityReply:
+        if (value <= maxFinalSamples) return Control{kind, value};
+        break;
+    case ControlKind::PreferredCapacityReply:
+        if (value == 0 || (value >= 2 * minimumRecognitionSamples && value <= maxFinalSamples)) {
+            return Control{kind, value};
+        }
+        break;
+    case ControlKind::NoText:
+    case ControlKind::Accepted:
+    case ControlKind::StageCommit:
+    case ControlKind::StageDiscard:
+        return Control{kind, value};
+    case ControlKind::StageReply:
+        if (value == 1) return Control{kind, value};
+        break;
+    }
+    return std::unexpected(Error::badFormat);
+}
+
+enum class AudioFailure : uint32_t {
+    Busy = 1, InvalidAudio = 2, Capacity = 3, DecodeFailed = 4, Stopped = 5, StageUnavailable = 6
+};
+
+struct AudioRejection {
+    uint32_t segmentId;
+    AudioFailure reason;
+};
+
+inline constexpr uint8_t audioRejectionKind = 7;
+inline constexpr uint32_t audioRejectionSize = 12;
+
+[[nodiscard]] inline Packet encodeAudioRejection(AudioRejection rejection) {
+    auto packet = detail::beginPacket(MessageType::Config, 0, audioRejectionSize);
+    packet.insert(packet.end(), {'P', 'V', 1, audioRejectionKind});
+    detail::write32(packet, rejection.segmentId);
+    detail::write32(packet, static_cast<uint32_t>(rejection.reason));
+    return packet;
+}
+
+[[nodiscard]] inline Result<AudioRejection> decodeAudioRejection(MessageHeader header, Bytes payload) {
+    if (header.type != static_cast<uint8_t>(MessageType::Config)) return std::unexpected(Error::badType);
+    if (header.length != audioRejectionSize || payload.size() != audioRejectionSize) {
+        return std::unexpected(Error::badSize);
+    }
+    if (header.flags || detail::octet(payload[0]) != 'P' || detail::octet(payload[1]) != 'V' ||
+        detail::octet(payload[2]) != 1 || detail::octet(payload[3]) != audioRejectionKind) {
+        return std::unexpected(Error::badFormat);
+    }
+    const auto reason = static_cast<AudioFailure>(detail::read32(payload.subspan(8)));
+    switch (reason) {
+    case AudioFailure::Busy:
+    case AudioFailure::InvalidAudio:
+    case AudioFailure::Capacity:
+    case AudioFailure::DecodeFailed:
+    case AudioFailure::Stopped:
+    case AudioFailure::StageUnavailable:
+        return AudioRejection{detail::read32(payload.subspan(4)), reason};
+    }
+    return std::unexpected(Error::badFormat);
+}
+
+struct ProfileOffer {
+    std::string backend;
+    uint32_t modelWidth = 0;
+    uint32_t contextTokens = 0;
+    uint32_t maxNewTokens = 0;
+};
+
+inline constexpr uint32_t profileOfferFields = 16;
+inline constexpr uint32_t maxBackendName = 48;
+inline constexpr uint8_t profileOfferKind = 5;
+
+[[nodiscard]] inline bool validProfile(const ProfileOffer& offer) {
+    if (offer.backend.empty() || offer.backend.size() > maxBackendName) return false;
+    for (char ch : offer.backend) {
+        if (!(ch >= 'a' && ch <= 'z') && !(ch >= '0' && ch <= '9') && ch != '_') return false;
+    }
+    if (!offer.modelWidth) return offer.contextTokens == 0 && offer.maxNewTokens == 0;
+    return offer.maxNewTokens > 0 && offer.maxNewTokens <= offer.contextTokens;
+}
+
+[[nodiscard]] inline Result<Packet> encodeProfileOffer(const ProfileOffer& offer) {
+    if (!validProfile(offer)) return std::unexpected(Error::badFormat);
+    auto packet = detail::beginPacket(MessageType::Config, 0,
+                                      profileOfferFields + static_cast<uint32_t>(offer.backend.size()));
+    packet.insert(packet.end(), {'P', 'V', 1, profileOfferKind});
+    detail::write32(packet, offer.modelWidth);
+    detail::write32(packet, offer.contextTokens);
+    detail::write32(packet, offer.maxNewTokens);
+    packet.insert(packet.end(), offer.backend.begin(), offer.backend.end());
+    return packet;
+}
+
+[[nodiscard]] inline Result<ProfileOffer> decodeProfileOffer(MessageHeader header, Bytes payload) {
+    if (header.type != static_cast<uint8_t>(MessageType::Config)) return std::unexpected(Error::badType);
+    if (header.length != payload.size() || payload.size() <= profileOfferFields ||
+        payload.size() > profileOfferFields + maxBackendName) return std::unexpected(Error::badSize);
+    if (header.flags || detail::octet(payload[0]) != 'P' || detail::octet(payload[1]) != 'V' ||
+        detail::octet(payload[2]) != 1 || detail::octet(payload[3]) != profileOfferKind) {
+        return std::unexpected(Error::badFormat);
+    }
+    const auto backend = payload.subspan(profileOfferFields);
+    ProfileOffer offer{std::string(reinterpret_cast<const char*>(backend.data()), backend.size()),
+                       detail::read32(payload.subspan(4)), detail::read32(payload.subspan(8)),
+                       detail::read32(payload.subspan(12))};
+    if (!validProfile(offer)) return std::unexpected(Error::badFormat);
+    return offer;
+}
+
 [[nodiscard]] inline Result<MessageHeader> decodeHeader(Bytes bytes) {
     if (bytes.size() != headerSize) return std::unexpected(Error::badHeader);
     MessageHeader h{static_cast<uint16_t>((uint16_t{detail::octet(bytes[0])} << 8) | detail::octet(bytes[1])),
@@ -58,7 +202,7 @@ inline constexpr uint32_t overhead(uint8_t flags) {
     if (h.magic != MAGIC) return std::unexpected(Error::badMagic);
     const auto fixed = detail::overhead(h.flags);
     switch (static_cast<MessageType>(h.type)) {
-    case MessageType::Audio:
+    case MessageType::Audio: case MessageType::StagedAudio:
         if (h.length < fixed || h.length > maxAudioBytes || (h.length - fixed) % 4 != 0)
             return std::unexpected(Error::badSize);
         break;
@@ -105,6 +249,12 @@ inline constexpr uint32_t overhead(uint8_t flags) {
     msg.samples.resize(sampleBytes / sizeof(float));
     if (sampleBytes) std::memcpy(msg.samples.data(), payload.data() + 6, sampleBytes);
     return msg;
+}
+
+[[nodiscard]] inline Result<Packet> encodeStagedAudio(std::span<const float> samples, uint32_t segmentId) {
+    auto packet = encodeAudio(samples, 16000, 1, FLAG_FINAL | FLAG_HAS_SEGMENT_ID, segmentId);
+    if (packet) (*packet)[2] = static_cast<uint8_t>(MessageType::StagedAudio);
+    return packet;
 }
 
 [[nodiscard]] inline Result<Packet> encodeText(std::string_view text, Emotion emotion,
