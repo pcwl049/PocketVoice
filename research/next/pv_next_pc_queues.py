@@ -1,6 +1,7 @@
 """Recover the Windows pending audio and text lifecycles from a closed QPC audit."""
 
 import argparse
+from collections import Counter
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -10,11 +11,11 @@ from pv_next_eval import require
 
 
 AUDIO_REMOVAL = {"sent": "completed", "expired": "expired", "disconnected_pending": "cancelled"}
-AUDIO_OTHER = {
-    "legacy_send_begin", "legacy_sent", "write_failed", "accepted", "text",
-    "no_text", "reply_available", "timeout", "disconnected_inflight", "device_busy", "device_invalid_audio",
+REQUEST_TERMINALS = {
+    "text", "no_text", "timeout", "disconnected_inflight", "device_busy", "device_invalid_audio",
     "device_capacity", "device_decode_failed", "device_stopped", "device_stage_unavailable",
 }
+AUDIO_OTHER = REQUEST_TERMINALS | {"legacy_send_begin", "legacy_sent", "write_failed", "accepted", "reply_available"}
 TEXT_REMOVAL = {"expired": "expired", "cleared": "cancelled", "session_ended": "cancelled"}
 
 
@@ -137,6 +138,35 @@ def text_lifecycle(rows, digesting):
     return events, declined, sorted(pending)
 
 
+def request_lifecycle(rows, capture_ok):
+    sent, accepted, terminals, disconnected = set(), set(), {}, set()
+    errors = []
+    legacy_writes = 0
+    for row in rows:
+        event = row["event"]
+        identity = row["connection"], row["segment"]
+        if event == "legacy_sent":
+            legacy_writes += 1
+        elif event == "sent":
+            sent.add(identity)
+        elif event == "accepted" or event in REQUEST_TERMINALS:
+            # The timeout path leaves the ID in flight until disconnect cleans it up.
+            if event == "disconnected_inflight" and terminals.get(identity) == "timeout" and identity not in disconnected:
+                disconnected.add(identity)
+                continue
+            if identity not in sent or identity in terminals or (event == "accepted" and identity in accepted):
+                errors.append(dict(connection=identity[0], segment=identity[1], event=event))
+            elif event == "accepted":
+                accepted.add(identity)
+            else:
+                terminals[identity] = event
+    missing = sorted(sent - terminals.keys())
+    return dict(scope="PC-observed negotiated request outcomes", requests_sent=len(sent), accepted=len(accepted),
+                outcomes=dict(sorted(Counter(terminals.values()).items())), legacy_writes=legacy_writes,
+                missing=[dict(connection=connection, segment=segment) for connection, segment in missing],
+                unexpected=errors, complete=bool(capture_ok and sent and not (missing or errors or legacy_writes)))
+
+
 def reconcile(rows):
     require(len(rows) >= 2, "Missing PC audit header or trailer")
     header, footer = rows[0], rows[-1]
@@ -177,6 +207,7 @@ def reconcile(rows):
             occupancy[queue] -= amounts.pop((queue, identifier))
     return dict(scope="PC pending queues only", clock="windows_qpc_ns", qpc_frequency_hz=frequency,
                 input=header.get("input"), capture_ok=bool(footer["capture_ok"]), queue_events=events,
+                request_lifecycle=request_lifecycle(audio, footer["capture_ok"]),
                 peak_pending=peaks, accounted_pending_at_close=occupancy,
                 declined_audio=audio_declined, declined_text=text_declined, pending_text_at_close=pending_text)
 
@@ -185,6 +216,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--audit", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--require-request-terminals", action="store_true",
+                        help="Return failure if negotiated requests do not all have one observed outcome")
     args = parser.parse_args()
     raw = args.audit.read_bytes()
     report = reconcile([json.loads(line) for line in raw.splitlines()])
@@ -192,6 +225,8 @@ def main():
     with args.out.open("x", encoding="utf-8") as output:
         json.dump(report, output, indent=2)
         output.write("\n")
+    if args.require_request_terminals and not report["request_lifecycle"]["complete"]:
+        raise SystemExit("PC request-outcome audit is incomplete")
 
 
 if __name__ == "__main__":

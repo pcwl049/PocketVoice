@@ -25,6 +25,45 @@ def header(frequency=100, hashes=0):
 
 
 class PcPendingQueueTests(unittest.TestCase):
+    def test_request_outcomes_keep_timeout_distinct_from_disconnect_cleanup(self):
+        rows = [header(), audio(10, "connection_opened")]
+        ticks = 11
+        outcomes = (
+            ("accepted", "text"), ("accepted", "no_text"), ("device_busy",),
+            ("accepted", "disconnected_inflight"), ("accepted", "timeout", "disconnected_inflight"),
+        )
+        for segment, events in enumerate(outcomes, start=1):
+            rows.extend(audio(ticks + i, name, segment, 4800)
+                        for i, name in enumerate(("queued", "send_begin", "sent")))
+            ticks += 3
+            rows.extend(audio(ticks + i, name, segment) for i, name in enumerate(events))
+            ticks += len(events)
+        rows.extend([audio(ticks, "connection_closed"), dict(type="end", capture_ok=1)])
+        report = reconcile(rows)["request_lifecycle"]
+        self.assertTrue(report["complete"])
+        self.assertEqual(report["accepted"], 4)
+        self.assertEqual(report["outcomes"], {
+            "text": 1, "no_text": 1, "device_busy": 1, "disconnected_inflight": 1, "timeout": 1,
+        })
+
+    def test_zero_pending_does_not_hide_missing_or_wrong_connection_outcomes(self):
+        rows = [header(), audio(10, "connection_opened"), audio(11, "queued", 1, 4800),
+                audio(12, "send_begin", 1, 4800), audio(13, "sent", 1, 4800), audio(14, "accepted", 1),
+                audio(15, "connection_closed"),
+                dict(audio(16, "connection_opened"), connection=2),
+                dict(audio(17, "text", 1), connection=2),
+                dict(audio(18, "connection_closed"), connection=2), dict(type="end", capture_ok=1)]
+        report = reconcile(rows)
+        self.assertEqual(report["accounted_pending_at_close"]["pc_audio_samples"], 0)
+        lifecycle = report["request_lifecycle"]
+        self.assertFalse(lifecycle["complete"])
+        self.assertEqual(lifecycle["missing"], [{"connection": 1, "segment": 1}])
+        self.assertEqual(lifecycle["unexpected"], [{"connection": 2, "segment": 1, "event": "text"}])
+        rows[6:10] = [audio(15, "text", 1), audio(16, "no_text", 1), audio(17, "connection_closed")]
+        lifecycle = reconcile(rows)["request_lifecycle"]
+        self.assertFalse(lifecycle["complete"])
+        self.assertEqual(lifecycle["unexpected"], [{"connection": 1, "segment": 1, "event": "no_text"}])
+
     def test_staged_audio_stays_pending_and_pair_completes_only_on_success(self):
         rows = [
             header(10_000_000), audio(10, "connection_opened"),
