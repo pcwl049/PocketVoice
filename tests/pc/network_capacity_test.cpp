@@ -105,6 +105,46 @@ void expectClose(SOCKET socket) {
     expect(recv(socket, &byte, 1, 0) == 0, "extra frame or missing client shutdown");
 }
 
+void runConnectRecoveryCase(const char* silentHost = nullptr, int silentPort = 0) {
+    Socket listener(socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    expect(bind(listener.handle, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0,
+           "bind TCP recovery peer without listening");
+    int length = sizeof(address);
+    expect(getsockname(listener.handle, reinterpret_cast<sockaddr*>(&address), &length) == 0, "TCP recovery port");
+    NetworkClient client;
+    size_t opens = 0;
+    client.setAudioFlowObserver([&](const char* event, uint64_t epoch, uint32_t, size_t) {
+        if (std::string_view(event) == "connection_opened") {
+            expect(epoch == 1, "failed TCP connection must not consume an epoch");
+            ++opens;
+        }
+    });
+    const auto start = std::chrono::steady_clock::now();
+    expect(!client.connect(silentHost ? silentHost : "127.0.0.1",
+                           silentHost ? silentPort : ntohs(address.sin_port), false),
+           "unavailable TCP connection must fail");
+    if (silentHost) {
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        expect(elapsed >= 2500ms && elapsed < 5s, "silent TCP peer must hit the bounded connection deadline");
+        std::printf("Silent TCP peer connection wait: %lld ms\n",
+                    static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count()));
+    }
+    expect(!client.isConnected() && opens == 0, "failed TCP connection must remain unpublished");
+    expect(listen(listener.handle, 1) == 0, "listen after connection failure");
+    expect(client.connect("127.0.0.1", ntohs(address.sin_port), false) && opens == 1,
+           "same client can establish a fresh TCP connection after failure");
+    expect(readable(listener.handle, 2000), "recovered TCP peer was never connected");
+    Socket peer(accept(listener.handle, nullptr, nullptr));
+    const DWORD timeout = 2000;
+    expect(setsockopt(peer.handle, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout)) == 0,
+           "bound the peer shutdown observation");
+    client.disconnect();
+    expectClose(peer.handle);
+}
+
 enum class Preference { Off, Valid, AboveCapacity, Late };
 
 void runStagingCase(bool supported, bool expires, bool lateReply = false) {
@@ -409,6 +449,11 @@ void runTerminalDeadlineCase(bool draining) {
 int main(int argc, char** argv) {
     try {
         Winsock winsock;
+        if (argc == 4 && std::string_view(argv[1]) == "--connect-deadline") {
+            runConnectRecoveryCase(argv[2], std::stoi(argv[3]));
+            std::puts("TCP deadline preserves retry on the same client");
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--drain-expiry") {
             runCase(true, true);
             std::puts("Drain expires queued audio before the peer sends its terminal reply");
@@ -424,6 +469,8 @@ int main(int argc, char** argv) {
             std::puts("Late negotiated final timed out without publication");
             return 0;
         }
+        runConnectRecoveryCase();
+        std::puts("Connection refusal preserves retry on the same client");
         runCase(true);
         std::puts("Negotiated capacity: Accepted keeps pacing, matching NoText/Text complete ordered chunks");
         runCase(false);

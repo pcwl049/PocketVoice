@@ -17,6 +17,37 @@ namespace stt {
 namespace {
 using SteadyClock = std::chrono::steady_clock;
 constexpr auto kAudioQueueLifetime = std::chrono::seconds(4);
+constexpr long kTcpConnectTimeoutSeconds = 3;
+
+int connectTcp(SOCKET socket, const sockaddr_in& address) {
+    u_long nonblocking = 1;
+    if (ioctlsocket(socket, FIONBIO, &nonblocking) == SOCKET_ERROR) return WSAGetLastError();
+    if (::connect(socket, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR) {
+        const int error = WSAGetLastError();
+        if (error != WSAEWOULDBLOCK) return error;
+
+        fd_set writable, failed;
+        FD_ZERO(&writable);
+        FD_ZERO(&failed);
+        FD_SET(socket, &writable);
+        FD_SET(socket, &failed);
+        timeval timeout{kTcpConnectTimeoutSeconds, 0};
+        const int ready = select(0, nullptr, &writable, &failed, &timeout);
+        if (ready == SOCKET_ERROR) return WSAGetLastError();
+        if (ready == 0) return WSAETIMEDOUT;
+
+        int connectError = 0;
+        int length = sizeof(connectError);
+        if (getsockopt(socket, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&connectError), &length) == SOCKET_ERROR) {
+            return WSAGetLastError();
+        }
+        if (connectError != 0) return connectError;
+        if (!FD_ISSET(socket, &writable)) return WSAECONNABORTED;
+    }
+    nonblocking = 0;
+    if (ioctlsocket(socket, FIONBIO, &nonblocking) == SOCKET_ERROR) return WSAGetLastError();
+    return 0;
+}
 
 struct FailureNotice {
     const char* outcome;
@@ -75,33 +106,35 @@ bool NetworkClient::connect(const std::string& host, int port, bool negotiateCap
     }
     
     m_impl->winsockReady = true;
-    m_impl->socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (m_impl->socket == INVALID_SOCKET) {
+    sockaddr_in addr = {};
+    addr.sin_family = AF_INET;
+    if (port <= 0 || port > 65535 || inet_pton(AF_INET, host.c_str(), &addr.sin_addr) != 1) {
+        pcLog(PcLogLevel::Error, "Network", "Invalid IPv4 endpoint");
+        return false;
+    }
+    addr.sin_port = htons(static_cast<u_short>(port));
+
+    const SOCKET socketHandle = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (socketHandle == INVALID_SOCKET) {
         pcLog(PcLogLevel::Error, "Network", "Failed to create socket");
         return false;
     }
     const DWORD sendTimeoutMs = 2000;
-    if (setsockopt(m_impl->socket, SOL_SOCKET, SO_SNDTIMEO,
+    if (setsockopt(socketHandle, SOL_SOCKET, SO_SNDTIMEO,
                    reinterpret_cast<const char*>(&sendTimeoutMs), sizeof(sendTimeoutMs)) == SOCKET_ERROR) {
         pcLog(PcLogLevel::Error, "Network", "Failed to configure the socket send timeout");
-        closesocket(m_impl->socket);
-        m_impl->socket = INVALID_SOCKET;
+        closesocket(socketHandle);
         return false;
     }
-    
-    sockaddr_in addr = {};
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(port);
-    inet_pton(AF_INET, host.c_str(), &addr.sin_addr);
-    
+
     pcLogf(PcLogLevel::Info, "Network", "Connecting to %s:%d", host.c_str(), port);
-    
-    if (::connect(m_impl->socket, (sockaddr*)&addr, sizeof(addr)) == SOCKET_ERROR) {
-        pcLogf(PcLogLevel::Error, "Network", "Connection failed: %d", WSAGetLastError());
-        closesocket(m_impl->socket);
-        m_impl->socket = INVALID_SOCKET;
+
+    if (const int error = connectTcp(socketHandle, addr); error != 0) {
+        pcLogf(PcLogLevel::Error, "Network", "Connection failed: %d", error);
+        closesocket(socketHandle);
         return false;
     }
+    m_impl->socket = socketHandle;
     
     {
         std::lock_guard lock(m_audioMutex);
