@@ -316,7 +316,7 @@ public class MainActivity extends ComponentActivity {
             try {
                 boolean applied = recognitionProcess != null
                         ? recognitionProcess.setHistoryEnabled(enabled)
-                        : nativeSetLocalHistoryEnabled(enabled);
+                        : applyLocalHistory(this, enabled);
                 historyCleanupPending = !enabled && !applied;
                 if (!applied) {
                     historyError = enabled ? "无法启用本地历史" : "未能完全清除本地历史，请重试";
@@ -499,10 +499,20 @@ public class MainActivity extends ComponentActivity {
     static native void nativeSetRecognitionCacheEnabled(boolean enabled);
     private static native boolean nativeOpenLocalHistory(String path);
     static native boolean nativeSetLocalHistoryEnabled(boolean enabled);
+    private static native boolean nativeWithdrawLocalHistory(String path);
     static native boolean nativeIsLocalHistoryEnabled();
 
     static boolean openLocalHistory(Context context) {
-        return nativeLibLoaded && nativeOpenLocalHistory(
-                new File(context.getNoBackupFilesDir(), "pocketvoice-history").getAbsolutePath());
+        return nativeLibLoaded && nativeOpenLocalHistory(localHistoryPath(context));
+    }
+
+    static boolean applyLocalHistory(Context context, boolean enabled) {
+        if (!nativeLibLoaded) return false;
+        return enabled ? openLocalHistory(context) && nativeSetLocalHistoryEnabled(true)
+                       : nativeWithdrawLocalHistory(localHistoryPath(context));
+    }
+
+    private static String localHistoryPath(Context context) {
+        return new File(context.getNoBackupFilesDir(), "pocketvoice-history").getAbsolutePath();
     }
 }

@@ -90,6 +90,15 @@ internal fun V4Settings(
                             snapshot.localHistoryAvailable && !snapshot.historyUpdating,
                             host::setLocalHistoryEnabled,
                         )
+                        if (snapshot.localHistoryAvailable && !snapshot.historyUpdating
+                            && !snapshot.localHistoryEnabled && snapshot.historyError.isNotEmpty()
+                        ) {
+                            SettingsDivider()
+                            VoiceActionRow(
+                                VoiceIcon.Cache, "清除本地历史",
+                                onClick = { host.setLocalHistoryEnabled(false) },
+                            )
+                        }
                     }
                     SettingsDivider()
                     VoiceActionRow(

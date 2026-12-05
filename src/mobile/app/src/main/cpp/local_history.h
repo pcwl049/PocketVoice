@@ -19,12 +19,14 @@ public:
 
     bool open(const std::filesystem::path& directory, Clock::time_point now = Clock::now());
     bool setEnabled(bool enabled, Clock::time_point now = Clock::now());
+    bool withdraw(const std::filesystem::path& directory);
     bool expire(Clock::time_point now = Clock::now());
     uint64_t token() const;
     bool store(uint64_t token, std::span<const float> samples, std::string_view text,
                Clock::time_point now = Clock::now());
 
 private:
+    bool withdrawLocked();
     bool purgeLocked();
     bool trimLocked(Clock::time_point now, uint64_t newSamples, uint64_t newBytes);
     std::filesystem::path m_directory;

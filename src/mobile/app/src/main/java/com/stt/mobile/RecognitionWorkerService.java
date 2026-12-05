@@ -25,7 +25,6 @@ public final class RecognitionWorkerService extends Service {
     private long runningAttempt;
     private RecognitionLease modelLease;
     private volatile boolean available;
-    private volatile boolean historyAvailable;
 
     private final IRecognitionWorker.Stub control = new IRecognitionWorker.Stub() {
         @Override
@@ -102,8 +101,8 @@ public final class RecognitionWorkerService extends Service {
 
         @Override
         public boolean setHistoryEnabled(boolean enabled) {
-            if (!historyAvailable) return false;
-            boolean applied = MainActivity.nativeSetLocalHistoryEnabled(enabled);
+            if (!available) return false;
+            boolean applied = MainActivity.applyLocalHistory(RecognitionWorkerService.this, enabled);
             handler.post(RecognitionWorkerService.this::publishCurrent);
             return applied;
         }
@@ -132,8 +131,10 @@ public final class RecognitionWorkerService extends Service {
     public void onCreate() {
         super.onCreate();
         available = MainActivity.hasNativeEngine();
-        if (available) MainActivity.nativeEnableDecodeWatchdog();
-        historyAvailable = available && MainActivity.openLocalHistory(this);
+        if (available) {
+            MainActivity.nativeEnableDecodeWatchdog();
+            MainActivity.openLocalHistory(this);
+        }
         thread = new HandlerThread("PocketVoiceWorker");
         thread.start();
         handler = new Handler(thread.getLooper());
@@ -163,7 +164,7 @@ public final class RecognitionWorkerService extends Service {
         if (observer == null) return;
         try {
             String snapshot = includeSnapshot ? (available ? MainActivity.nativeGetRuntimeSnapshot() : "{}") : null;
-            boolean history = includeSnapshot && historyAvailable && MainActivity.nativeIsLocalHistoryEnabled();
+            boolean history = includeSnapshot && available && MainActivity.nativeIsLocalHistoryEnabled();
             observer.stateChanged(token, status, snapshot, history);
         } catch (RemoteException e) {
             Log.w(TAG, "Recognizer controller disconnected", e);

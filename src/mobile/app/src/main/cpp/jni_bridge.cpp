@@ -553,6 +553,15 @@ Java_com_stt_mobile_MainActivity_nativeSetLocalHistoryEnabled(JNIEnv*, jclass, j
 }
 
 JNIEXPORT jboolean JNICALL
+Java_com_stt_mobile_MainActivity_nativeWithdrawLocalHistory(JNIEnv* env, jclass, jstring path) {
+    const char* directory = env->GetStringUTFChars(path, nullptr);
+    if (!directory) return JNI_FALSE;
+    const bool withdrawn = g_localHistory.withdraw(directory);
+    env->ReleaseStringUTFChars(path, directory);
+    return withdrawn ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
 Java_com_stt_mobile_MainActivity_nativeIsLocalHistoryEnabled(JNIEnv*, jclass) {
     return g_localHistory.token() ? JNI_TRUE : JNI_FALSE;
 }

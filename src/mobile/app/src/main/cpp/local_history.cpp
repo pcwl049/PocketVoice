@@ -126,21 +126,7 @@ bool LocalHistory::open(const fs::path& directory, Clock::time_point now) {
 bool LocalHistory::setEnabled(bool enabled, Clock::time_point now) {
     std::lock_guard lock(m_mutex);
     if (m_directory.empty()) return false;
-    if (!enabled) {
-        m_captureToken = 0;
-        m_enabled = false;
-        ++m_generation;
-        const bool revoked = eraseEnabledMarker(m_directory / "enabled");
-        const auto revocation = revocationPath(m_directory);
-        if (!revoked) {
-            // The history directory may be read-only while its parent still permits writes.
-            std::ofstream marker(revocation, std::ios::binary | std::ios::app);
-        } else {
-            eraseFile(revocation);
-        }
-        const bool purged = purgeLocked();
-        return revoked && purged;
-    }
+    if (!enabled) return withdrawLocked();
     if (m_enabled) {
         const bool ready = trimLocked(now, 0, 0);
         m_captureToken = ready ? m_generation : 0;
@@ -168,6 +154,29 @@ bool LocalHistory::setEnabled(bool enabled, Clock::time_point now) {
     m_enabled = true;
     m_captureToken = m_generation;
     return true;
+}
+
+bool LocalHistory::withdraw(const fs::path& directory) {
+    std::lock_guard lock(m_mutex);
+    if (directory.empty() || (!m_directory.empty() && m_directory != directory)) return false;
+    m_directory = directory;
+    return withdrawLocked();
+}
+
+bool LocalHistory::withdrawLocked() {
+    m_captureToken = 0;
+    m_enabled = false;
+    ++m_generation;
+    const bool revoked = eraseEnabledMarker(m_directory / "enabled");
+    const auto revocation = revocationPath(m_directory);
+    if (!revoked) {
+        // The history directory may be read-only while its parent still permits writes.
+        std::ofstream marker(revocation, std::ios::binary | std::ios::app);
+    } else {
+        eraseFile(revocation);
+    }
+    const bool purged = purgeLocked();
+    return revoked && purged;
 }
 
 uint64_t LocalHistory::token() const {

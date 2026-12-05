@@ -70,6 +70,7 @@ int main(int argc, char** argv) {
     assert(fs::exists(longRecord) && count() < 1202 && retainedBytes <= 128 * 1024 * 1024);
 
     const auto oldToken = rebooted.token();
+    assert(!rebooted.withdraw(dir / "unrelated") && rebooted.token() == oldToken);
     assert(rebooted.setEnabled(false, at + 169h));
     assert(!rebooted.token() && count() == 0 && !fs::exists(dir / "enabled"));
     assert(rebooted.setEnabled(true, at + 169h));
@@ -140,6 +141,19 @@ int main(int argc, char** argv) {
     assert(!afterDeniedRemoval.token() && count() == 0 && !fs::exists(marker));
     assert(afterDeniedRemoval.setEnabled(true, at + 171h) && afterDeniedRemoval.token());
     assert(afterDeniedRemoval.setEnabled(false, at + 171h));
+
+    std::ofstream(marker, std::ios::binary) << '\n';
+    const auto pendingWithdrawal = createRecord(171h, 0, 1, 1);
+    fs::permissions(marker, fs::perms::none);
+    stt::LocalHistory withdrawBeforeOpen;
+    if (!std::ifstream(marker)) {
+        assert(!withdrawBeforeOpen.open(dir, at + 171h));
+        assert(fs::exists(pendingWithdrawal));
+    }
+    assert(withdrawBeforeOpen.withdraw(dir));
+    assert(!withdrawBeforeOpen.token() && !fs::exists(marker) && !fs::exists(pendingWithdrawal));
+    stt::LocalHistory afterWithdrawal;
+    assert(afterWithdrawal.open(dir, at + 171h) && !afterWithdrawal.token());
 #endif
     std::cout << "LocalHistory regression passed\n";
 }
