@@ -104,7 +104,7 @@ void addPaddedSegmentToBuffer(const stt::SpeechSegment& segment, const float* sa
                               size_t sourceStart);
 void setColor(int color);
 static void setTyping(bool typing);
-static void sendChatBoxText(const std::string& text, const std::string& emotion, uint32_t segmentId);
+static void sendChatBoxTextLocked(const std::string& text, const std::string& emotion, uint32_t segmentId);
 static int64_t nowMillis();
 static void startChatBoxQueue();
 static void stopChatBoxQueue();
@@ -662,8 +662,11 @@ BOOL WINAPI consoleHandler(DWORD fdwCtrlType) {
 }
 
 void onTextReceived(const stt::TextResult& result) {
+    std::lock_guard<std::mutex> publicationLock(g_chatboxQueueMutex);
+    if (g_chatboxSessionClosed) return;
     if (result.success) traceSegment("text_received", result.segment_id);
     if (!result.success || result.text.empty()) return;
+
     setTyping(false);
     const std::string sanitizedText = g_chatboxFormatter.sanitizeText(result.text);
     if (result.segment_id != 0) {
@@ -687,7 +690,7 @@ void onTextReceived(const stt::TextResult& result) {
         g_currentEmotion = result.emotion;
     }
 
-    sendChatBoxText(sanitizedText, result.emotion, result.segment_id);
+    sendChatBoxTextLocked(sanitizedText, result.emotion, result.segment_id);
 }
 
 static void setTyping(bool typing) {
@@ -700,9 +703,7 @@ static void setTyping(bool typing) {
     }
 }
 
-static void sendChatBoxText(const std::string& text, const std::string& emotion, uint32_t segmentId) {
-    std::lock_guard<std::mutex> lock(g_chatboxQueueMutex);
-    if (g_chatboxSessionClosed) return;
+static void sendChatBoxTextLocked(const std::string& text, const std::string& emotion, uint32_t segmentId) {
     std::string emoji = stt::emotionToEmoji(stt::parseEmotion(emotion));
     auto chunks = g_chatboxFormatter.splitText(text);
     std::vector<std::string> finalTexts;
