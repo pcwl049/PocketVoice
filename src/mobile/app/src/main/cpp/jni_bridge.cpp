@@ -44,6 +44,9 @@ static std::string g_activeModelDir;
 static stt::RuntimeState g_runtimeState;
 static stt::LocalHistory g_localHistory;
 static std::atomic<bool> g_recognitionCacheEnabled{false};
+static bool g_supervisedDecode = false;
+static std::atomic<int64_t> g_decodeStartedNs{0};
+static constexpr int64_t kDecodeExpired = -1;
 
 static bool isCpuFallbackBackend(const std::string& backendName) {
     return backendName == "zipformer_ctc"
@@ -57,6 +60,12 @@ static bool isCpuFallbackBackend(const std::string& backendName) {
 }
 
 using TimingClock = std::chrono::steady_clock;
+
+static int64_t monotonicNs(TimingClock::time_point point) {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(point.time_since_epoch()).count();
+}
+
+static void requestEngineStop();
 
 static uint32_t senseVoiceTrialCapacity([[maybe_unused]] const stt::SttEngine& engine) noexcept {
 #if STT_SENSEVOICE_CAPACITY_TRIAL
@@ -159,8 +168,15 @@ static void recognizeOneAudio(stt::SttEngine& engine, stt::NetworkServer& server
     }
 
     const auto recognizeStart = TimingClock::now();
+    if (g_supervisedDecode) g_decodeStartedNs = monotonicNs(recognizeStart);
     auto outcome = engine.recognize(audio.samples, audio.request_active.get());
     const auto recognizeDone = TimingClock::now();
+    if (g_supervisedDecode && g_decodeStartedNs.exchange(0) == kDecodeExpired) {
+        audio.request_active->store(false);
+        requestEngineStop();
+        timing("no_reply_decode_timeout", "inference");
+        return;
+    }
     logSegmentTiming(audio, engineRun, "inference_done", recognizeDone, "inference", configuredBackend);
     if (!g_running || !audio.request_active->load()) {
         timing("no_reply_inactive", "inference");
@@ -472,10 +488,27 @@ Java_com_stt_mobile_MainActivity_nativeStart(JNIEnv* /*env*/, jobject /*thiz*/) 
         g_engineThread.join();
     }
     setLastError("");
+    g_decodeStartedNs = 0;
     g_serverReady = false;
     g_starting = true;
     g_running = true;
     g_engineThread = std::thread(runEngine);
+}
+
+JNIEXPORT void JNICALL
+Java_com_stt_mobile_MainActivity_nativeEnableDecodeWatchdog(JNIEnv*, jclass) {
+    // Called once on the isolated worker before it starts the native engine thread.
+    g_supervisedDecode = true;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_stt_mobile_MainActivity_nativeStopOverdueDecode(JNIEnv*, jclass, jlong timeoutMs) {
+    auto started = g_decodeStartedNs.load();
+    if (timeoutMs <= 0 || started <= 0 || !g_running) return 0;
+    const auto elapsedMs = (monotonicNs(TimingClock::now()) - started) / 1'000'000;
+    if (elapsedMs < timeoutMs || !g_decodeStartedNs.compare_exchange_strong(started, kDecodeExpired)) return 0;
+    requestEngineStop();
+    return elapsedMs;
 }
 
 JNIEXPORT void JNICALL

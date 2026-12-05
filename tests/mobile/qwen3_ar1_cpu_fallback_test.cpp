@@ -237,10 +237,10 @@ int main(int argc, char **argv) try {
         std::cout << mode << ": no early readiness; start was cleared and retry accepted a connection\n";
         return 0;
     }
-    if (mode == "jni-stop-cold" || mode == "jni-stop-warm") {
+    if (mode == "jni-stop-cold" || mode == "jni-stop-warm" || mode == "jni-decode-timeout") {
         const bool warm = mode == "jni-stop-warm";
         if (warm) touch(ar1 / "ar1-cache-cpu-fallback.txt");
-        runBusyStop(ar1.string(), warm);
+        runBusyStop(ar1.string(), warm, mode == "jni-decode-timeout");
         require(cpuStarts == 2 && cpuStops == 2);
         require(streamStarts == (warm ? 3 : 2) && streamStarts == streamStops);
         std::cout << mode << ": Busy, old EOF before STOP return, restart accepted reused id, "

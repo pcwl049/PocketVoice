@@ -227,10 +227,14 @@ void runStopAfterBind(const std::string& modelPath) {
     client.expectClosed();
 }
 
-void runBusyStop(const std::string& modelPath, bool warm) {
+void runBusyStop(const std::string& modelPath, bool warm, bool decodeTimeout = false) {
     g_modelDir = modelPath;
+    if (decodeTimeout) Java_com_stt_mobile_MainActivity_nativeEnableDecodeWatchdog(nullptr, nullptr);
     startJniWorker();
     Client old;
+    if (decodeTimeout) {
+        assert(Java_com_stt_mobile_MainActivity_nativeStopOverdueDecode(nullptr, nullptr, 1) == 0);
+    }
     if (warm) {
         old.sendAudio(40);
         old.expectControl(wire::ControlKind::Accepted, 40);
@@ -253,6 +257,15 @@ void runBusyStop(const std::string& modelPath, bool warm) {
     const auto [header, body] = old.receive();
     const auto rejected = wire::decodeAudioRejection(header, wire::asBytes(body));
     assert(rejected && rejected->segmentId == 43 && rejected->reason == wire::AudioFailure::Busy);
+
+    if (decodeTimeout) {
+        assert(Java_com_stt_mobile_MainActivity_nativeStopOverdueDecode(nullptr, nullptr, 10'000) == 0);
+        std::this_thread::sleep_for(2ms);
+        assert(Java_com_stt_mobile_MainActivity_nativeStopOverdueDecode(nullptr, nullptr, 1) >= 1);
+        // Closure must precede both ordinary STOP and release of the blocked inference.
+        old.expectClosed();
+        assert(Java_com_stt_mobile_MainActivity_nativeStopOverdueDecode(nullptr, nullptr, 1) == 0);
+    }
 
     auto stop = std::async(std::launch::async, [] {
         Java_com_stt_mobile_MainActivity_nativeStop(nullptr, nullptr);

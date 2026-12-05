@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Owns the native engine in the isolated-recognition trial. */
 public final class RecognitionWorkerService extends Service {
     private static final String TAG = "PocketVoiceWorker";
+    private static final long DECODE_TIMEOUT_MS = 30_000;
     private final AtomicLong attempt = new AtomicLong();
     private final AtomicReference<IBinder> controller = new AtomicReference<>();
     private HandlerThread thread;
@@ -113,6 +114,12 @@ public final class RecognitionWorkerService extends Service {
         public void run() {
             long token = attempt.get();
             if (token <= 0) return;
+            long overdueMs = MainActivity.nativeStopOverdueDecode(DECODE_TIMEOUT_MS);
+            if (overdueMs > 0) {
+                Log.w(TAG, "PV_WORKER attempt=" + token + " phase=decode_timeout elapsed_ms=" + overdueMs);
+                publish(token, "error: 识别请求超时", false);
+                return;
+            }
             String status = nativeStatus();
             publish(token, status);
             if (status.equals("running") || status.equals("starting")) {
@@ -125,6 +132,7 @@ public final class RecognitionWorkerService extends Service {
     public void onCreate() {
         super.onCreate();
         available = MainActivity.hasNativeEngine();
+        if (available) MainActivity.nativeEnableDecodeWatchdog();
         historyAvailable = available && MainActivity.openLocalHistory(this);
         thread = new HandlerThread("PocketVoiceWorker");
         thread.start();
@@ -148,10 +156,15 @@ public final class RecognitionWorkerService extends Service {
     }
 
     private void publish(long token, String status) {
+        publish(token, status, true);
+    }
+
+    private void publish(long token, String status, boolean includeSnapshot) {
         if (observer == null) return;
         try {
-            observer.stateChanged(token, status, available ? MainActivity.nativeGetRuntimeSnapshot() : "{}",
-                                  historyAvailable && MainActivity.nativeIsLocalHistoryEnabled());
+            String snapshot = includeSnapshot ? (available ? MainActivity.nativeGetRuntimeSnapshot() : "{}") : null;
+            boolean history = includeSnapshot && historyAvailable && MainActivity.nativeIsLocalHistoryEnabled();
+            observer.stateChanged(token, status, snapshot, history);
         } catch (RemoteException e) {
             Log.w(TAG, "Recognizer controller disconnected", e);
             observer = null;

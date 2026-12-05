@@ -139,8 +139,10 @@ final class RecognitionProcess {
     private void received(IBinder binder, long token, String observed, String json, boolean history) {
         if (remote == null || remote.asBinder() != binder) return;
         if (token == 0 ? current != null : closed(token)) return;
-        snapshot = json;
-        historyEnabled = history;
+        if (json != null) {
+            snapshot = json;
+            historyEnabled = history;
+        }
         if (token != 0) {
             status = observed;
             if (observed.equals("stopped")) current = null;

@@ -491,6 +491,8 @@ public class MainActivity extends ComponentActivity {
     static native boolean nativeInit(String modelDir, String nativeLibraryDir, boolean fireRedCpuOnly,
                                      String fallbackFireRedCpuDir);
     static native void nativeStart();
+    static native void nativeEnableDecodeWatchdog();
+    static native long nativeStopOverdueDecode(long timeoutMs);
     static native void nativeStop();
     static native String nativeGetStatus();
     static native String nativeGetRuntimeSnapshot();
