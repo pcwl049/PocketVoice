@@ -1,12 +1,13 @@
 """Offline gate ledger. Recompute G02 from paired raw files; never a release verdict.
 
 Evidence JSON v1: record {schema_version, scope, preregistration, manifest,
-reference_root, baseline, candidate, disabled_features}. File receipts are
+reference_root, baseline, candidate, quality, disabled_features}. File receipts are
 {path, sha256}, relative to the evidence file; the reference root is a directory.
 Preregistration binds gates_sha256, split_hash, normalization, min_clusters,
 resamples, seed, frozen_at, and per-arm id + configuration_sha256. Arms also
 declare kind=measured, run_id, started_at, and predictions (a file receipt).
-Receipts verify local bytes, not the truth of run claims or provenance.
+Formal G02 additionally binds completed runs, actual runtime assets, authorization
+and the independent custodian's signature.
 """
 import argparse
 from fractions import Fraction
@@ -16,7 +17,7 @@ import math
 from pathlib import Path
 
 from pv_next_eval import (RULES, clean, duplicate_keys, edits, invalid_constant,
-                          load_jsonl, normalize, parse_jsonl, reference_text, require, score,
+                          normalize, parse_jsonl, reference_text, require, score,
                           utc_time, valid_hash, validate_manifest)
 from pv_next_stats import ClusterTotals, paired_cluster_bootstrap
 
@@ -165,10 +166,7 @@ def validate_core_cohort(rows):
 
 def confirmation_inputs(policy_sha, evidence, root, result):
     require(evidence["scope"] == "D-core", "Confirmation requires D-core, not D-dev")
-    prereg_path = receipt(root, evidence["preregistration"])
-    prereg, prereg_sha = read_json(prereg_path)
-    require(prereg_sha == evidence["preregistration"]["sha256"],
-            "preregistration changed after receipt verification")
+    prereg, prereg_sha = receipt_json(root, evidence["preregistration"])
     result["trace"]["preregistration_sha256"] = prereg_sha
     require(type(prereg.get("schema_version")) is int and prereg["schema_version"] == 1
             and prereg["scope"] == "D-core", "unsupported confirmation preregistration")
@@ -178,8 +176,9 @@ def confirmation_inputs(policy_sha, evidence, root, result):
             "missing valid preregistered split hash")
     require(clean(prereg["frozen_at"]), "preregistration freeze time required")
     frozen = utc_time(prereg["frozen_at"])
-    manifest_path = receipt(root, evidence["manifest"])
-    manifest, split_hash = validate_manifest(list(load_jsonl(manifest_path)))
+    manifest_path, data = receipt_snapshot(root, evidence["manifest"])
+    manifest, split_hash = validate_manifest(list(parse_jsonl(
+        (line.decode("utf-8") for line in data.splitlines()), manifest_path.name)))
     require(split_hash == prereg["split_hash"], "frozen split hash mismatch")
     result["trace"].update(split_hash=split_hash, manifest_sha256=evidence["manifest"]["sha256"])
     selected = {uid: row for uid, row in manifest.items()
@@ -253,19 +252,68 @@ def final_publications(policy, evidence, root, prereg, frozen, rows, trace, *,
     return publications, max(endings)
 
 
-def quality(gate, policy, policy_sha, evidence, root, result):
+def quality_custody(evidence, prereg, frozen, selected, root, result, trusted_signers, include_custody_statement):
+    if "g02" not in prereg or "quality" not in evidence:
+        result["missing"].append("frozen G02 rights, runtime assets and independent custody")
+        return False
+
+    from pv_next_confirmation_blind import verify_custody
+
+    settings = prereg["g02"]
+    rights, rights_sha = receipt_json(root, settings["rights"])
+    require(rights["scope"] == "G02 confirmation" and clean(rights["custodian_id"])
+            and utc_time(rights["authorized_at"]) <= frozen
+            and sorted(rights["audio_sha256"]) == sorted(row["audio_sha256"] for row in selected.values()),
+            "G02 authorization differs from the frozen audio scope")
+    keys = {"pc_sha256", "android_sha256", "model_archive_sha256"}
+    trace = result["trace"]
+    runs = {}
+    for arm in ("baseline", "candidate"):
+        run = evidence[arm]
+        assets = settings["artifacts"][arm]
+        require(isinstance(assets, dict) and assets.keys() == keys and all(valid_hash(value) for value in assets.values())
+                and run["quality_artifacts"] == assets, f"{arm}: G02 runtime assets differ from preregistration")
+        require(clean(run["operator_id"]) and run["operator_id"] != rights["custodian_id"],
+                f"{arm}: G02 needs an operator independent of the custodian")
+        require(utc_time(run["completed_at"]) > utc_time(run["started_at"]), f"{arm}: invalid G02 run interval")
+        runs[arm] = dict(trace[arm], started_at=run["started_at"], completed_at=run["completed_at"],
+                         operator_id=run["operator_id"], runtime_assets=assets)
+    binding = {key: trace[key] for key in ("gates_sha256", "preregistration_sha256", "split_hash", "manifest_sha256")}
+    binding.update(rights_sha256=rights_sha, **runs)
+    statement = dict(schema_version=1, gate="G02", scope="D-core", custodian_id=rights["custodian_id"], binding=binding)
+    if include_custody_statement:
+        result["custody_statement"] = statement
+    record = evidence["quality"]
+    if trusted_signers is None or "custody_seal" not in record:
+        result["missing"].append("independently sealed G02 predictions and operator trust anchor")
+        return False
+    verify_custody(root, record, statement, trusted_signers, namespace="pocketvoice-g02")
+    trace.update(rights_sha256=rights_sha, custodian_id=rights["custodian_id"], **runs)
+    return True
+
+
+def quality(gate, policy, policy_sha, evidence, root, result, *, trusted_signers=None, include_custody_statement=False):
     prereg, frozen, _, selected = confirmation_inputs(policy_sha, evidence, root, result)
-    ref_root = local_path(root, evidence["reference_root"])
-    scores = {}
+    require_distinct_arms(policy, evidence)
+    cluster = clusters(selected)
+    minimum = prereg["min_clusters"]
+    require(type(minimum) is int and minimum >= 2 and len(set(cluster.values())) >= minimum,
+            "Not enough independent clusters for the frozen G02 plan")
+    predictions = {}
     for arm in ("baseline", "candidate"):
         run = bind_arm(arm, evidence, prereg, frozen)
-        pred_path = receipt(root, run["predictions"])
-        scores[arm] = score(selected, load_jsonl(pred_path), ref_root)
+        predictions[arm] = receipt_snapshot(root, run["predictions"])
         result["trace"][arm] = {k: run[k] for k in ("run_id", "id", "configuration_sha256")}
         result["trace"][arm].update(predictions_sha256=run["predictions"]["sha256"])
-    require_distinct_arms(policy, evidence)
+    require(not predictions["baseline"][0].samefile(predictions["candidate"][0]),
+            "G02 requires separate recorded arm predictions")
+    if not quality_custody(evidence, prereg, frozen, selected, root, result, trusted_signers, include_custody_statement):
+        return
+
+    ref_root = local_path(root, evidence["reference_root"])
+    scores = {arm: score(selected, parse_jsonl((line.decode("utf-8") for line in raw.splitlines()), path.name), ref_root)
+              for arm, (path, raw) in predictions.items()}
     totals = {}
-    cluster = clusters(selected)
     for left, right in zip(scores["baseline"]["utterances"], scores["candidate"]["utterances"], strict=True):
         uid = left["utterance_id"]
         require(uid == right["utterance_id"], "unpaired score IDs")
@@ -284,17 +332,17 @@ def quality(gate, policy, policy_sha, evidence, root, result):
     )
     maximum = gate["max_delta_percentage_points"]
     outcome = classify(ci.ci_low_pp, ci.ci_high_pp, maximum)
-    result.update(
-        measurement={"metric": gate["metric"], "units": "percentage_points",
-                     "low": ci.ci_low_pp, "high": ci.ci_high_pp,
-                     "point": ci.point_difference_pp, "maximum": maximum,
-                     "n_clusters": ci.n_clusters, "confidence": ci.confidence,
-                     "seed": ci.seed, "resamples": ci.resamples,
-                     "baseline_rate": ci.baseline_rate, "candidate_rate": ci.candidate_rate,
-                     "slices": {arm: scored["metrics"] for arm, scored in scores.items()}},
-        status=outcome,
-        missing=["interval does not resolve threshold"] if outcome == "undetermined" else [],
-    )
+    result["measurement"] = {"metric": gate["metric"], "units": "percentage_points",
+                             "low": ci.ci_low_pp, "high": ci.ci_high_pp,
+                             "point": ci.point_difference_pp, "maximum": maximum,
+                             "n_clusters": ci.n_clusters, "confidence": ci.confidence,
+                             "seed": ci.seed, "resamples": ci.resamples,
+                             "baseline_rate": ci.baseline_rate, "candidate_rate": ci.candidate_rate,
+                             "slices": {arm: scored["metrics"] for arm, scored in scores.items()},
+                             "custody_seal_verified": True}
+    result["status"] = outcome
+    if outcome == "undetermined":
+        result["missing"].append("interval does not resolve threshold")
 
 
 def decide_zero_calibration(policy, indexed, result):
@@ -314,6 +362,13 @@ def decide_zero_calibration(policy, indexed, result):
     dependencies = {name: indexed[name]["status"] for name in sorted(required)}
     result["measurement"] = dict(**conditions, dependencies=dependencies)
     result["trace"]["operation_context_sha256"] = operation["trace"]["operation_context_sha256"]
+    quality = indexed["G02"]
+    if quality.get("measurement", {}).get("custody_seal_verified"):
+        assets = quality["trace"]["candidate"]["runtime_assets"]
+        if any(assets[key] != operation["trace"]["runtime_artifacts"][key]
+               for key in ("pc_sha256", "android_sha256")):
+            result["missing"].append("G02 and G06 must use the same candidate PC and APK")
+            return
     if conditions != {"calibration_seconds": 0, "personal_history_enabled": False}:
         result.update(status="fail", missing=["Candidate ran with calibration or personal history"])
     elif "fail" in dependencies.values():
@@ -356,7 +411,8 @@ def decide(gates_path, evidence_path=None, trusted_signers=None, *, include_cust
                 result["missing"].append("confirmation D-core evidence; development data cannot qualify")
             if not result["missing"]:
                 try:
-                    quality(gate, policy, policy_sha, evidence, evidence_path.resolve().parent, result)
+                    quality(gate, policy, policy_sha, evidence, evidence_path.resolve().parent, result,
+                            trusted_signers=trusted_signers, include_custody_statement=include_custody_statement)
                 except (KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
                     result["missing"].append(f"G02 evidence incomplete or invalid: {exc}")
         elif gate_id == "G03":

@@ -88,6 +88,7 @@ def decide_operation(gate, policy, policy_sha, evidence, root, result, *,
         status = "undetermined"
         missing.append("Independently sealed G06 operation evidence and operator trust anchor")
     result["trace"].update(trace)
+    result["trace"]["runtime_artifacts"] = {key: context[key] for key in ("pc_sha256", "android_sha256")}
     result.update(status=status, missing=missing, measurement=dict(
         **measurement, custody_seal_verified=sealed, calibration_seconds=seconds,
         personal_history_enabled=history))

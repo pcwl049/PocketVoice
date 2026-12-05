@@ -68,9 +68,9 @@ class DecisionTests(unittest.TestCase):
         ])
         self.evidence[arm]["predictions"] = self.receipt(pred)
 
-    def report(self, policy=None):
+    def report(self, policy=None, **kwargs):
         self.evidence["preregistration"] = self.receipt(self.put("prereg.json", self.prereg))
-        return decisions.decide(policy or self.gates, self.put("evidence.json", self.evidence))
+        return decisions.decide(policy or self.gates, self.put("evidence.json", self.evidence), **kwargs)
 
     def g02(self, report):
         self.assertIsNone(report["release_claim"])
@@ -84,16 +84,68 @@ class DecisionTests(unittest.TestCase):
         self.assertNotIn("measurement", pending)
 
     @patch.object(decisions, "validate_core_cohort", return_value={})
-    def test_pass_fail_and_crossing_from_paired_raw(self, _cohort):
-        result = self.g02(self.report())
-        self.assertEqual(result["status"], "pass")
-        self.assertEqual(result["measurement"]["high"], 0)
-        self.assertEqual(result["measurement"]["n_clusters"], 3)
+    def test_unsigned_g02_does_not_open_dcore_references(self, _cohort):
+        with patch.object(decisions, "score", side_effect=AssertionError("read D-core before custody verification")):
+            result = self.g02(self.report())
+        self.assertEqual(result["status"], "undetermined")
+        self.assertNotIn("measurement", result)
+        self.assertIn("independent custody", result["missing"][0])
         self.assertEqual(result["trace"]["baseline"]["run_id"], "B0-1")
+
+    @patch.object(decisions, "validate_core_cohort", return_value={})
+    def test_g02_signed_runs_and_prediction_replacement(self, _cohort):
+        from pv_next_confirmation_blind import statement_bytes
+        from pv_next_quality import main as export_quality_statement
+
+        rights = {"scope": "G02 confirmation", "custodian_id": "fixture-steward",
+                  "authorized_at": "2025-12-31T00:00:00Z", "audio_sha256": [sha(uid) for uid, *_ in self.ref_rows]}
+        artifacts = {arm: {key: sha(f"{arm}-{key}") for key in ("pc_sha256", "android_sha256", "model_archive_sha256")}
+                     for arm in ("baseline", "candidate")}
+        self.prereg["g02"] = dict(rights=self.receipt(self.put("quality-rights.json", rights)), artifacts=artifacts)
+        for arm, assets in artifacts.items():
+            self.evidence[arm].update(quality_artifacts=assets.copy(), operator_id="fixture-operator",
+                                      completed_at="2026-01-02T00:01:00Z")
+        record = self.evidence["quality"] = {}
+        key, trust = self.root / "quality-key", self.root / "quality-trust"
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+        trust.write_text("fixture-steward " + key.with_suffix(".pub").read_text(encoding="utf-8"),
+                         encoding="utf-8")
+
+        def seal(name):
+            with patch.object(decisions, "score", side_effect=AssertionError("read D-core when generating statement")):
+                gate = self.g02(self.report(include_custody_statement=True))
+                self.assertEqual(gate["status"], "undetermined")
+                path = self.root / name
+                with patch.object(sys, "argv", ["pv_next_quality", "--gates", str(self.gates),
+                                                "--evidence", str(self.root / "evidence.json"), "--out", str(path)]):
+                    export_quality_statement()
+            self.assertEqual(path.read_bytes(), statement_bytes(gate["custody_statement"]))
+            subprocess.run(["ssh-keygen", "-Y", "sign", "-n", "pocketvoice-g02", "-f", str(key), str(path)],
+                           check=True, capture_output=True)
+            record["custody_seal"] = dict(statement=self.receipt(path), signature=self.receipt(Path(str(path) + ".sig")))
+
+        seal("matching")
+        passed = self.g02(self.report(trusted_signers=trust))
+        self.assertEqual(passed["status"], "pass")
+        self.assertTrue(passed["measurement"]["custody_seal_verified"])
+        self.assertEqual(passed["measurement"]["high"], 0)
+        self.assertEqual(passed["measurement"]["n_clusters"], 3)
         self.predictions("candidate", {"e": ""})
-        self.assertEqual(self.g02(self.report())["status"], "undetermined")
+        with patch.object(decisions, "score", side_effect=AssertionError("read D-core with a stale signature")):
+            stale_seal = self.g02(self.report(trusted_signers=trust))
+        self.assertIn("does not match", stale_seal["missing"][0])
+        self.assertEqual(stale_seal["status"], "undetermined")
+        seal("crossing")
+        crossing = self.g02(self.report(trusted_signers=trust))
+        self.assertEqual(crossing["status"], "undetermined")
+        self.assertTrue(crossing["measurement"]["custody_seal_verified"])
         self.predictions("candidate", {"e": "", "z": "", "m": ""})
-        self.assertEqual(self.g02(self.report())["status"], "fail")
+        seal("failed")
+        self.assertEqual(self.g02(self.report(trusted_signers=trust))["status"], "fail")
+        self.evidence["candidate"]["quality_artifacts"]["pc_sha256"] = sha("different-pc")
+        swapped = self.g02(self.report(trusted_signers=trust))
+        self.assertIn("runtime assets differ", swapped["missing"][0])
+        self.assertEqual(swapped["status"], "undetermined")
 
     def test_undersized_core_cannot_qualify(self):
         result = self.g02(self.report())
@@ -260,12 +312,22 @@ class DecisionTests(unittest.TestCase):
 
     def test_zero_calibration_requires_all_same_report_dependencies(self):
         indexed = {f"G{i:02}": {"status": "pass"} for i in range(2, 7)}
+        assets = dict(pc_sha256=sha("pc"), android_sha256=sha("apk"))
+        indexed["G02"].update(measurement=dict(custody_seal_verified=True),
+                              trace=dict(candidate=dict(runtime_assets=assets.copy())))
         indexed["G06"].update(measurement=dict(custody_seal_verified=True, calibration_seconds=0,
                                                personal_history_enabled=False),
-                              trace=dict(operation_context_sha256=sha("context")))
+                              trace=dict(operation_context_sha256=sha("context"), runtime_artifacts=assets.copy()))
         result = dict(status="undetermined", missing=[], trace={})
         decisions.decide_zero_calibration(self.policy, indexed, result)
         self.assertEqual(result["status"], "pass")
+        for key in assets:
+            indexed["G06"]["trace"]["runtime_artifacts"] = dict(assets, **{key: sha("different artifact")})
+            result = dict(status="undetermined", missing=[], trace={})
+            decisions.decide_zero_calibration(self.policy, indexed, result)
+            self.assertEqual(result["status"], "undetermined")
+            self.assertIn("same candidate PC and APK", result["missing"][0])
+        indexed["G06"]["trace"]["runtime_artifacts"] = assets.copy()
         indexed["G06"]["measurement"]["personal_history_enabled"] = True
         decisions.decide_zero_calibration(self.policy, indexed, result)
         self.assertEqual(result["status"], "fail")
