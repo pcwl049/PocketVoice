@@ -12,6 +12,13 @@
 #include "kaldi-native-fbank/csrc/online-feature.h"
 #include "sherpa-onnx/csrc/math.h"
 #endif
+#if STT_USE_QNN && __has_include("QnnInterface.h") && __has_include("System/QnnSystemInterface.h")
+#define STT_HAVE_SENSEVOICE_CONTEXT_PROBE 1
+#include "qnn_common_helpers.h"
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#endif
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -527,6 +534,42 @@ static bool fileExists(const std::string& path) {
     return SherpaOnnxFileExists(path.c_str());
 }
 
+#if STT_HAVE_SENSEVOICE_CONTEXT_PROBE
+static bool senseVoiceContextReadable(const std::string& path, const std::string& systemLibrary) {
+    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    struct stat file {};
+    size_t bytes = 0;
+    void* buffer = MAP_FAILED;
+    if (fstat(fd, &file) == 0 && S_ISREG(file.st_mode) && file.st_size > 0
+        && static_cast<uintmax_t>(file.st_size) <= std::numeric_limits<size_t>::max()) {
+        bytes = static_cast<size_t>(file.st_size);
+        buffer = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+    }
+    close(fd);
+    if (buffer == MAP_FAILED) return false;
+    const auto unmap = [bytes](void* data) { munmap(data, bytes); };
+    const std::unique_ptr<void, decltype(unmap)> mapped(buffer, unmap);
+
+    void* library = nullptr;
+    QNN_SYSTEM_INTERFACE_VER_TYPE api{};
+    if (!qnn::loadSystem(std::filesystem::path(systemLibrary).parent_path().string(), library, api)) return false;
+    const auto closeLibrary = [](void* handle) { dlclose(handle); };
+    const std::unique_ptr<void, decltype(closeLibrary)> system(library, closeLibrary);
+    if (!api.systemContextCreate || !api.systemContextGetBinaryInfo || !api.systemContextFree) return false;
+
+    QnnSystemContext_Handle_t context = nullptr;
+    if (api.systemContextCreate(&context) != QNN_SUCCESS || !context) return false;
+    const QnnSystemContext_BinaryInfo_t* info = nullptr;
+    Qnn_ContextBinarySize_t infoSize = 0;
+    const auto status = api.systemContextGetBinaryInfo(context, mapped.get(), bytes, &info, &infoSize);
+    const bool readable = status == QNN_SUCCESS && info;
+    api.systemContextFree(context);
+    if (!readable) LOGW("SenseVoice QNN context metadata failed validation (%d)", static_cast<int>(status));
+    return readable;
+}
+#endif
+
 static int readPositiveIntFile(const std::string& path) {
     std::ifstream is(path, std::ios::binary);
     if (!is) return 0;
@@ -1012,6 +1055,14 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir, 
         if (!fileExists(qnnSystemLib)) {
             qnnSystemLib = "libQnnSystem.so";
         }
+#if STT_HAVE_SENSEVOICE_CONTEXT_PROBE
+        // Sherpa can exit the process when loading invalid context metadata.
+        // Validate the explicit context before starting that recognizer.
+        if (hasSenseVoiceContext && !senseVoiceContextReadable(senseVoiceQnnPath, qnnSystemLib)) {
+            LOGE("Cannot read SenseVoice QNN context metadata");
+            return false;
+        }
+#endif
         std::string htpConfigPath = modelDir + "/htp_config.json";
         if (writeQnnHtpConfig(htpConfigPath, modelDir)) {
             setenv("SHERPA_ONNX_QNN_HTP_EXTENSIONS_LIB", htpExtensionsLib.c_str(), 1);
