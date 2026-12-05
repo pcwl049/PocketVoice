@@ -5,6 +5,7 @@ from pathlib import Path
 from queue import Empty, Queue
 import subprocess
 from tempfile import TemporaryDirectory
+from threading import Event
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -34,6 +35,23 @@ class ClockProbeTests(unittest.TestCase):
         for response, message in ((Mock(side_effect=Empty), "timed out"), (Mock(return_value=""), "exited")):
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                 probe.sample_batches(StringIO(), SimpleNamespace(get=response), 3, 2, 1)
+
+    def test_finished_replay_gets_a_new_closing_batch(self):
+        stream = StringIO()
+        responses = Queue()
+        for request in range(1, 5):
+            responses.put(f"{request} 8 9 10 20 21")
+        finished = Event()
+
+        def progress(index, _):
+            if index == 1:
+                finished.set()
+
+        with (patch.object(probe.time, "perf_counter", return_value=0),
+              patch.object(probe.time, "perf_counter_ns", side_effect=count(100))):
+            batches = probe.sample_batches(stream, responses, 260, 2, 15, progress, finished)
+        self.assertEqual([[row["request"] for row in batch] for batch in batches], [[1, 2], [3, 4]])
+        self.assertEqual(stream.getvalue(), "1\n2\n3\n4\n")
 
     def test_interrupted_probe_uses_pinned_transport_and_attempts_cleanup(self):
         with TemporaryDirectory() as tmp:

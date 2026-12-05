@@ -31,14 +31,20 @@ def clock_sample(request, line, pc_before, pc_after):
                 pc_minus_android_lower_ns=pc_before - steady, pc_minus_android_upper_ns=pc_after - steady)
 
 
-def sample_batches(stream, replies, count, samples, interval, progress=None):
+def sample_batches(stream, replies, count, samples, interval, progress=None, finished=None):
     batches = []
     request = 0
     deadline = time.perf_counter()
     for index in range(count):
         remaining = deadline - time.perf_counter()
+        closing = False
         if remaining > 0:
-            time.sleep(remaining)
+            if finished is None:
+                time.sleep(remaining)
+            elif finished.wait(remaining):
+                closing = True
+        if finished is not None and finished.is_set():
+            closing = True
         deadline = time.perf_counter() + interval
         batch = []
         for _ in range(samples):
@@ -56,10 +62,13 @@ def sample_batches(stream, replies, count, samples, interval, progress=None):
         batches.append(batch)
         if progress is not None:
             progress(index + 1, count)
+        if closing and index > 0:
+            break
     return batches
 
 
-def collect(adb, probe, *, batch_count=2, samples_per_batch=24, interval_seconds=15, progress=None):
+def collect(adb, probe, *, batch_count=2, samples_per_batch=24, interval_seconds=15, progress=None,
+            finished=None):
     require(type(batch_count) is int and batch_count >= 2 and type(samples_per_batch) is int
             and samples_per_batch >= 1 and batch_count * samples_per_batch < 2**32
             and math.isfinite(interval_seconds) and interval_seconds > 0, "Invalid clock sampling schedule")
@@ -96,7 +105,7 @@ def collect(adb, probe, *, batch_count=2, samples_per_batch=24, interval_seconds
             thread.start()
             try:
                 batches = sample_batches(process.stdin, replies, batch_count, samples_per_batch, interval_seconds,
-                                         progress)
+                                         progress, finished)
                 process.stdin.close()
                 require(process.wait(timeout=5) == 0, "Android clock probe did not exit cleanly")
                 thread.join(timeout=5)
