@@ -1,6 +1,8 @@
 from io import StringIO
 from itertools import count
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -71,7 +73,7 @@ class AndroidResourceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "resource field"):
             service_snapshot(raw, 17)
 
-    def capture(self, output, *, foreground_missing=False, fgs_each_sample=True):
+    def capture(self, output, *, foreground_missing=False, fgs_each_sample=True, samples=2, **coordination):
         boot = "1b26adca-5cbd-43b9-87e5-33ea1f647a20"
         service_reads = count(1)
         process = stat(17, 504)
@@ -95,8 +97,8 @@ class AndroidResourceTests(unittest.TestCase):
               patch.object(resources.time, "perf_counter", return_value=0),
               patch.object(resources.time, "perf_counter_ns", side_effect=count(1)),
               patch.object(resources.time, "sleep")):
-            resources.collect(shell, 17, "a" * 64, 2, 15, not fgs_each_sample, output,
-                              fgs_each_sample=fgs_each_sample)
+            resources.collect(shell, 17, "a" * 64, samples, 15, not fgs_each_sample, output,
+                              fgs_each_sample=fgs_each_sample, **coordination)
         return [json.loads(line) for line in output.getvalue().splitlines()]
 
     def test_periodic_fgs_capture_has_closed_and_recomputable_pairs(self):
@@ -127,6 +129,58 @@ class AndroidResourceTests(unittest.TestCase):
         self.assertEqual([row["phase"] for row in legacy if row["type"] == "fgs_snapshot"], ["opening", "closing"])
         with self.assertRaisesRegex(ValueError, "per-sample"):
             verify(legacy)
+
+    def test_coordinated_replay_takes_a_fresh_sample_after_pc_finishes(self):
+        output = StringIO()
+
+        def ready():
+            rows = [json.loads(line) for line in output.getvalue().splitlines()]
+            self.assertEqual([(row["type"], row.get("phase")) for row in rows], [
+                ("header", None), ("fgs_snapshot", "opening"), ("memory", None), ("fgs_snapshot", "periodic"),
+            ])
+
+        def finished():
+            self.assertEqual(len(output.getvalue().splitlines()), 4)
+            return True
+
+        rows = self.capture(output, samples=4, capture_ready=ready, playback_closed=finished)
+        report = verify(rows)
+        self.assertEqual(len(report["samples"]), 2)
+        self.assertEqual(report["samples"][-1]["memory_qpc_ns"], [7, 8])
+        self.assertEqual(report["foreground_closing_qpc_ns"], [11, 12])
+
+    def test_replay_without_closure_keeps_the_android_capture_open(self):
+        output = StringIO()
+        with self.assertRaisesRegex(ValueError, "sample budget"):
+            self.capture(output, capture_ready=lambda: None, playback_closed=lambda: False)
+        last = json.loads(output.getvalue().splitlines()[-1])
+        self.assertEqual((last["type"], last["phase"]), ("fgs_snapshot", "periodic"))
+
+    def test_replay_boundary_waits_for_a_matching_successful_footer(self):
+        digest = "e" * 64
+        binding = {"planned_samples": 16000, "inputs": {"wav": {"sha256": digest}}}
+        rows = [
+            dict(type="header", input="realtime_wav", content_hashes=1),
+            dict(type="replay_source", samples=16000, wav_sha256=digest),
+            dict(type="replay_resource", phase="opening"),
+            dict(type="replay_progress", samples=0),
+            dict(type="replay_progress", samples=16000),
+            dict(type="replay_resource", phase="closing"),
+        ]
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "timing.jsonl"
+            self.assertFalse(resources.replay_closed(path, binding))
+            body = "".join(json.dumps(row) + "\n" for row in rows)
+            path.write_text(body + '{"type":"end","capture_ok":1}', encoding="utf-8")
+            self.assertFalse(resources.replay_closed(path, binding))
+            path.write_text(body + '{"type":"end","capture_ok":0}\n', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "did not close successfully"):
+                resources.replay_closed(path, binding)
+            path.write_text(body + '{"type":"end","capture_ok":1}\n', encoding="utf-8")
+            self.assertTrue(resources.replay_closed(path, binding))
+            binding["planned_samples"] = 32000
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                resources.replay_closed(path, binding)
 
 
 if __name__ == "__main__":
