@@ -83,8 +83,13 @@ struct SherpaOnnxOfflineStream {};
 const SherpaOnnxOfflineRecognizer *
 SherpaOnnxCreateOfflineRecognizer(const SherpaOnnxOfflineRecognizerConfig *cfg) {
     ++cpuStarts;
-    require(std::string(cfg->model_config.provider) == "cpu" &&
-            fs::path(cfg->model_config.qwen3_asr.encoder) == cpu / "encoder.int8.onnx");
+    require(std::string(cfg->model_config.provider) == "cpu");
+    if (mode == "firered-cpu") {
+        require(fs::path(cfg->model_config.fire_red_asr_ctc.model) == cpu / "model.int8.onnx" &&
+                fs::path(cfg->model_config.tokens) == cpu / "tokens.txt");
+    } else {
+        require(fs::path(cfg->model_config.qwen3_asr.encoder) == cpu / "encoder.int8.onnx");
+    }
     if (mode == "hotwords")
         require(cfg->model_config.qwen3_asr.hotwords &&
                 std::string(cfg->model_config.qwen3_asr.hotwords) == "fixture");
@@ -134,6 +139,21 @@ int main(int argc, char **argv) try {
         fs::create_directories(f.parent_path());
         std::ofstream(f).put(' ');
     };
+    if (mode == "firered-cpu") {
+        cpu = root / "fire-red-asr2-ctc";
+        for (const auto* file : {"model.int8.onnx", "tokens.txt", "model.onnx", "libmodel.so", "qwen3_ar1.txt"}) {
+            touch(cpu / file);
+        }
+        stt::SttEngine engine;
+        require(engine.init(cpu.string(), "", true));
+        require(engine.backendType() == stt::BackendType::FireRedAsr2Ctc && cpuStarts == 1 && ar1Starts == 0);
+        fs::remove(cpu / "model.int8.onnx");
+        require(!engine.init(cpu.string(), "", true));
+        require(!engine.isInitialized() && cpuStarts == 1 && ar1Starts == 0);
+        require(engine.init(cpu.string(), ""));
+        require(engine.backendType() == stt::BackendType::Qwen3Ar1Qnn && ar1Starts == 1);
+        return 0;
+    }
     touch(ar1 / "qwen3_ar1.txt");
     if (mode != "no-cpu")
         for (auto file :

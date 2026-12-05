@@ -61,7 +61,7 @@ public:
     SttEngine(const SttEngine&) = delete;
     SttEngine& operator=(const SttEngine&) = delete;
     
-    bool init(const std::string& modelDir, const std::string& qnnLibDir);
+    bool init(const std::string& modelDir, const std::string& qnnLibDir, bool fireRedCpuOnly = false);
     
     [[nodiscard]] RecognitionOutcome recognize(std::span<const float> audio,
                                                const std::atomic<bool>* keepRunning = nullptr);
@@ -73,6 +73,7 @@ public:
     const std::string& backendName() const;
     
 private:
+    bool initFireRedCpu(const std::string& modelDir);
     bool initQwen3Cpu(const std::string& modelDir);
     bool initQwen3Cpu(const std::string& modelDir, int threads, const std::string& hotwords);
     std::expected<void, RecognitionError> cacheAr1CpuFallback(int threads, std::string hotwords,

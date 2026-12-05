@@ -59,7 +59,7 @@ Windows PC (过滤 / 格式化 / 队列去重) ──► VRChat OSC (/chatbox/in
 | `auto` | 自动 | 自动探测可用模型 | 按优先级扫描 `models/` | 默认策略 |
 | `standard` | 标准中文 | **SenseVoice QNN** | `models/sensevoice/`：`tokens.txt` + `libmodel.so` 或 `model.bin` | **当前默认生产路径**，支持 `language=auto`、ITN、情绪与事件标签 |
 | `firered_qnn` | FireRed NPU | **FireRedASR2-CTC QNN** | `models/fire-red-asr2-ctc-qnn/`：`libmodel.so` 或 `model.onnx` + `tokens.txt`（可选 `cmvn.txt`） | HTP 路径，`libmodel.so` 优先，失败回退 ORT QNN EP / CPU |
-| `firered` | FireRed 精准 | FireRedASR2-CTC CPU | `models/fire-red-asr2-ctc/`：`model.int8.onnx` + `tokens.txt` | 高精度 CPU 路径 |
+| `firered` | FireRed CPU | FireRedASR2-CTC CPU | `models/fire-red-asr2-ctc/`：`model.int8.onnx` + `tokens.txt` | 界面明确选择 CPU，缺少模型时提示先导入 |
 | `fast` | 极速 | Paraformer QNN | `models/paraformer-qnn/`：`libencoder.so`、`libpredictor.so`、`libdecoder.so`、`tokens.txt` | HTP 分段 CIF 路径 |
 | `mixed` | 兼顾中英 | Paraformer XNNPACK | `models/paraformer-offline/`：`model.int8.onnx` 或 `model.onnx` + `tokens.txt` | XNNPACK 加速，失败回退 CPU |
 | `rescue` | 兼容兜底 | Qwen3-ASR CPU | `models/qwen3-asr-0.6b/`：`conv_frontend.onnx`、`encoder.int8.onnx`、`decoder.int8.onnx`、`tokenizer/` | 兼容兜底路径 |

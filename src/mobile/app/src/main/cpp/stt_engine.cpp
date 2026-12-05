@@ -750,12 +750,47 @@ std::expected<void, RecognitionError> SttEngine::cacheAr1CpuFallback(int threads
 #endif
 #endif
 
-bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) {
+bool SttEngine::initFireRedCpu(const std::string& modelDir) {
+    const auto model = modelDir + "/model.int8.onnx";
+    const auto tokens = modelDir + "/tokens.txt";
+    if (!fileExists(model) || !fileExists(tokens)) return false;
+    m_backendType = BackendType::FireRedAsr2Ctc;
+    m_backendName = "fire_red_asr2_ctc";
+
+    const int cpuFallbackThreads = readCpuFallbackThreads(modelDir);
+
+    SherpaOnnxOfflineRecognizerConfig config;
+    memset(&config, 0, sizeof(config));
+    config.feat_config.sample_rate = 16000;
+    config.feat_config.feature_dim = 80;
+    config.model_config.fire_red_asr_ctc.model = model.c_str();
+    config.model_config.tokens = tokens.c_str();
+    config.model_config.num_threads = cpuFallbackThreads;
+    config.model_config.provider = "cpu";
+    config.model_config.debug = 0;
+    config.decoding_method = "greedy_search";
+
+    LOGI("Selected backend: %s", m_backendName.c_str());
+    LOGI("FireRedASR2-CTC model: %s", model.c_str());
+    LOGI("CPU fallback threads: %d", cpuFallbackThreads);
+    LOGI("Creating offline FireRedASR2-CTC recognizer...");
+    m_impl->offlineRecognizer = SherpaOnnxCreateOfflineRecognizer(&config);
+    if (!m_impl->offlineRecognizer) {
+        LOGE("Failed to create offline FireRedASR2-CTC recognizer");
+        return false;
+    }
+    m_initialized = true;
+    LOGI("Initialized OK, backend=%s", m_backendName.c_str());
+    return true;
+}
+
+bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir, bool fireRedCpuOnly) {
     // Reinitialization releases all handles from the previous model or failed attempt.
     m_initialized = false;
     m_backendType = BackendType::Unknown;
     m_backendName = "unknown";
     m_impl = std::make_unique<Impl>();
+    if (fireRedCpuOnly) return initFireRedCpu(modelDir);
 #if STT_HAVE_QWEN_AR1
     if (fileExists(modelDir + "/qwen3_ar1.txt")) {
         const auto cpuDir = (std::filesystem::path(modelDir).parent_path() /
@@ -1263,36 +1298,7 @@ bool SttEngine::init(const std::string& modelDir, const std::string& qnnLibDir) 
         return true;
     }
 
-    if (useFireRedAsr2Ctc) {
-        m_backendType = BackendType::FireRedAsr2Ctc;
-        m_backendName = "fire_red_asr2_ctc";
-
-        const int cpuFallbackThreads = readCpuFallbackThreads(modelDir);
-
-        SherpaOnnxOfflineRecognizerConfig config;
-        memset(&config, 0, sizeof(config));
-        config.feat_config.sample_rate = 16000;
-        config.feat_config.feature_dim = 80;
-        config.model_config.fire_red_asr_ctc.model = fireRedAsr2CtcModel.c_str();
-        config.model_config.tokens = tokensPath.c_str();
-        config.model_config.num_threads = cpuFallbackThreads;
-        config.model_config.provider = "cpu";
-        config.model_config.debug = 0;
-        config.decoding_method = "greedy_search";
-
-        LOGI("Selected backend: %s", m_backendName.c_str());
-        LOGI("FireRedASR2-CTC model: %s", fireRedAsr2CtcModel.c_str());
-        LOGI("CPU fallback threads: %d", cpuFallbackThreads);
-        LOGI("Creating offline FireRedASR2-CTC recognizer...");
-        m_impl->offlineRecognizer = SherpaOnnxCreateOfflineRecognizer(&config);
-        if (!m_impl->offlineRecognizer) {
-            LOGE("Failed to create offline FireRedASR2-CTC recognizer");
-            return false;
-        }
-        m_initialized = true;
-        LOGI("Initialized OK, backend=%s", m_backendName.c_str());
-        return true;
-    }
+    if (useFireRedAsr2Ctc) return initFireRedCpu(modelDir);
 
 #if STT_USE_QNN
     if (useQwen3AsrQnn) {

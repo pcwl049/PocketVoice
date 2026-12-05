@@ -478,7 +478,7 @@ public class MainActivity extends ComponentActivity {
     }
 
     private static native boolean nativeSupportsQwenAr1();
-    static native boolean nativeInit(String modelDir, String nativeLibraryDir);
+    static native boolean nativeInit(String modelDir, String nativeLibraryDir, boolean fireRedCpuOnly);
     static native void nativeStart();
     static native void nativeStop();
     static native String nativeGetStatus();

@@ -34,6 +34,7 @@ static std::condition_variable g_stopCv;
 static std::mutex g_errorMutex;
 static std::mutex g_backendMutex;
 static std::string g_modelDir;
+static bool g_fireRedCpuOnly = false;
 static std::string g_nativeLibraryDir;
 static std::string g_lastError;
 static std::string g_backendName = "unknown";
@@ -307,7 +308,7 @@ static void runEngine() {
     g_starting = true;
 
     stt::SttEngine engine;
-    if (!engine.init(g_modelDir, g_nativeLibraryDir)) {
+    if (!engine.init(g_modelDir, g_nativeLibraryDir, g_fireRedCpuOnly)) {
         LOGE("Failed to init engine");
         setLastError("engine init failed");
         g_running = false;
@@ -424,7 +425,8 @@ Java_com_stt_mobile_MainActivity_nativeSupportsQwenAr1(JNIEnv*, jclass) {
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_stt_mobile_MainActivity_nativeInit(JNIEnv* env, jobject /*thiz*/, jstring modelDir, jstring nativeLibraryDir) {
+Java_com_stt_mobile_MainActivity_nativeInit(JNIEnv* env, jobject /*thiz*/, jstring modelDir, jstring nativeLibraryDir,
+                                           jboolean fireRedCpuOnly) {
     const char* dir = env->GetStringUTFChars(modelDir, nullptr);
     g_modelDir = dir;
     env->ReleaseStringUTFChars(modelDir, dir);
@@ -432,6 +434,7 @@ Java_com_stt_mobile_MainActivity_nativeInit(JNIEnv* env, jobject /*thiz*/, jstri
     const char* libDir = env->GetStringUTFChars(nativeLibraryDir, nullptr);
     g_nativeLibraryDir = libDir;
     env->ReleaseStringUTFChars(nativeLibraryDir, libDir);
+    g_fireRedCpuOnly = fireRedCpuOnly == JNI_TRUE;
 
     if (!g_nativeLibraryDir.empty()) {
         std::string dspPath = g_nativeLibraryDir + ";" + g_modelDir

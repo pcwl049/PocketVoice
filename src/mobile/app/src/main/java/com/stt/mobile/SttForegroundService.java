@@ -210,22 +210,33 @@ public class SttForegroundService extends Service {
         }
         try {
             traceStartup(runNs, "model_access_acquired");
+            String policy = getBackendPolicy();
+            boolean fireRedCpuOnly = ordinary && POLICY_FIRERED.equals(policy);
             String selectedModel = ordinary || intent == null ? null : intent.getStringExtra(EXTRA_MODEL_DIR);
             String runtimeDir = ordinary || intent == null ? null : intent.getStringExtra(EXTRA_RUNTIME_DIR);
             if (selectedModel == null || selectedModel.isEmpty()) {
-                selectedModel = resolveModelDir(this, getBackendPolicy());
+                selectedModel = resolveModelDir(this, policy);
             }
             traceStartup(runNs, "model_resolved");
             traceStartup(runNs, "model_files_preparing");
-            String modelDir = prepareModelFiles(selectedModel);
+            String modelDir = selectedModel;
+            if (fireRedCpuOnly) {
+                File model = new File(selectedModel);
+                if (!new File(model, "model.int8.onnx").isFile() || !new File(model, "tokens.txt").isFile()) {
+                    throw new IOException("请先导入 FireRed CPU 模型包");
+                }
+                runtimeDir = "";
+            } else {
+                modelDir = prepareModelFiles(selectedModel);
+            }
             traceStartup(runNs, "model_files_ready");
-            if (runtimeDir == null || runtimeDir.isEmpty()) {
+            if (!fireRedCpuOnly && (runtimeDir == null || runtimeDir.isEmpty())) {
                 traceStartup(runNs, "runtime_preparing");
                 runtimeDir = prepareQnnRuntimeDir(selectedModel, ordinary);
             }
             traceStartup(runNs, "runtime_ready");
             traceStartup(runNs, "native_init_requested");
-            if (!MainActivity.nativeInit(modelDir, runtimeDir)) {
+            if (!MainActivity.nativeInit(modelDir, runtimeDir, fireRedCpuOnly)) {
                 throw new IOException("无法初始化识别引擎");
             }
             traceStartup(runNs, "native_init_complete");
@@ -451,9 +462,7 @@ public class SttForegroundService extends Service {
         File fireRedAsr2Ctc = new File(root, "fire-red-asr2-ctc");
         File fireRedAsr2CtcQnn = new File(root, "fire-red-asr2-ctc-qnn");
 
-        if (POLICY_FIRERED.equals(policy)
-                && new File(fireRedAsr2Ctc, "model.int8.onnx").exists()
-                && new File(fireRedAsr2Ctc, "tokens.txt").exists()) {
+        if (POLICY_FIRERED.equals(policy)) {
             Log.i(TAG, "Using firered backend policy -> fire-red-asr2-ctc");
             return fireRedAsr2Ctc.getAbsolutePath();
         }
