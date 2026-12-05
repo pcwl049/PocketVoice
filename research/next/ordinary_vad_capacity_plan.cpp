@@ -29,12 +29,13 @@ void pcLogf(PcLogLevel, const char* category, const char* format, ...) {
 }
 
 int main(int argc, char** argv) {
-    if (argc != 4 && argc != 5) {
-        std::cerr << "Expected: FIRERED_DIR PCM_S16LE WINDOW_ENDS [128000|160000]\n";
+    if (argc < 4 || argc > 6) {
+        std::cerr << "Expected: FIRERED_DIR PCM_S16LE WINDOW_ENDS [128000|160000] [--trim-forced-split-padding]\n";
         return 2;
     }
-    const std::string_view target = argc == 5 ? argv[4] : "128000";
-    if (target != "128000" && target != "160000") return 2;
+    const std::string_view target = argc >= 5 ? argv[4] : "128000";
+    const bool trimForcedSplit = argc == 6 && std::string_view(argv[5]) == "--trim-forced-split-padding";
+    if ((target != "128000" && target != "160000") || (argc == 6 && !trimForcedSplit)) return 2;
     const size_t cap = target == "128000" ? 128000 : 160000;
     std::ifstream input(argv[2], std::ios::binary | std::ios::ate);
     std::ifstream plan(argv[3]);
@@ -107,8 +108,11 @@ int main(int argc, char** argv) {
             const auto first = segment.start_sample;
             const auto stop = first + segment.samples.size();
             if (first >= stop || stop > samples.size()) throw std::runtime_error("Invalid FireRed window");
-            const auto paddedStart = first - std::min(first, padding);
-            const auto paddedEnd = std::min(samples.size(), stop + padding);
+            const bool trim = trimForcedSplit && segment.samples.size() >= stt::minimumRecognitionSamples;
+            const size_t preRoll = trim && segment.continues_forced_split ? 0 : padding;
+            const size_t postRoll = trim && segment.ends_at_forced_split ? 0 : padding;
+            const auto paddedStart = first - std::min(first, preRoll);
+            const auto paddedEnd = std::min(samples.size(), stop + postRoll);
             std::cout << "window " << index << ' ' << first << ' ' << stop << ' ' << paddedStart << ' ' << paddedEnd << '\n';
             buffer.addSegment(samples.data() + paddedStart, paddedEnd - paddedStart, paddedStart);
             maybeSend();

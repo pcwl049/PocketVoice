@@ -27,7 +27,7 @@ BUDGETS = (512, 1024)
 INPUTS = ("whole", "firered")
 
 
-def generate_windows(planner, vad, sources, out):
+def generate_windows(planner, vad, sources, out, *, trim_forced_split=False):
     raw_plan = out / "firered-plan.txt"
     with TemporaryDirectory(dir=out) as tmp:
         pcm, ends = Path(tmp) / "audio.pcm", Path(tmp) / "ends.txt"
@@ -40,8 +40,10 @@ def generate_windows(planner, vad, sources, out):
                 offsets.append(position)
         ends.write_text(f"{position}\n" + "".join(f"{end}\n" for end in offsets), encoding="ascii")
         with raw_plan.open("xb") as target, (out / "firered-stderr.log").open("xb") as log:
-            subprocess.run([planner.resolve(), vad.resolve(), pcm.resolve(), ends.resolve(), "160000"],
-                           stdout=target, stderr=log, check=True, timeout=300)
+            command = [planner.resolve(), vad.resolve(), pcm.resolve(), ends.resolve(), "160000"]
+            if trim_forced_split:
+                command.append("--trim-forced-split-padding")
+            subprocess.run(command, stdout=target, stderr=log, check=True, timeout=300)
     coverage, windows, chunks = read_plan(raw_plan, sources, 160000)
     for i, item in enumerate(sources):
         audio = item[-1]
