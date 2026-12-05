@@ -38,6 +38,10 @@
             android:name=".SttForegroundService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".RecognitionWorkerService"
+            android:exported="false"
+            android:process=":recognizer" />
         <receiver
             android:name=".MainActivity$StartReceiver"
             android:exported="false" />

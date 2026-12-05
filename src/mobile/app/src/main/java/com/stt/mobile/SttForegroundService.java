@@ -44,6 +44,11 @@ public class SttForegroundService extends Service {
     private static final String POLICY_FIRERED = "firered";
     private static final String POLICY_FIRERED_QNN = "firered_qnn";
     private static final String POLICY_ZIPFORMER_QNN = "zipformer_qnn";
+    private static final long WORKER_START_TIMEOUT_MS = 45_000;
+    private static final long WORKER_STOP_GRACE_MS = 5_000;
+
+    private record PreparedRecognition(String modelDir, String runtimeDir, boolean fireRedCpuOnly,
+                                       String fallbackFireRedCpuDir) {}
 
     private static volatile String status = "stopped";
     private static volatile String activeModelDir = "";
@@ -58,6 +63,11 @@ public class SttForegroundService extends Service {
     private int latestStartId;
     private long startupRunNs;
     private PowerManager.WakeLock wakeLock;
+    private RecognitionProcess recognitionProcess;
+    private PreparedRecognition preparedRecognition;
+    private long workerAttempt;
+    private long workerStartDeadline;
+    private boolean workerFallbackAttempted;
 
     public static void start(Context context) {
         if (isActive()) return;
@@ -188,7 +198,7 @@ public class SttForegroundService extends Service {
         new Thread(() -> {
             try {
                 traceStartup(runNs, "prepare_entered");
-                String preparedModel = prepareModel(intent, ordinary, runNs);
+                PreparedRecognition preparedModel = prepareModel(intent, ordinary, runNs);
                 traceStartup(runNs, "prepare_complete");
                 handler.post(() -> startPreparedRecognition(preparedModel, runNs));
             } catch (IOException | RuntimeException error) {
@@ -203,56 +213,65 @@ public class SttForegroundService extends Service {
         }, "PocketVoicePrepare").start();
     }
 
-    private String prepareModel(Intent intent, boolean ordinary, long runNs) throws IOException {
-        traceStartup(runNs, "model_access_requested");
-        if (!ModelPackImport.beginReading(new File(getExternalFilesDir(null), "models"))) {
-            throw new IOException("模型导入尚未完成");
-        }
-        try {
-            traceStartup(runNs, "model_access_acquired");
-            String policy = getBackendPolicy();
-            boolean fireRedCpuOnly = ordinary && POLICY_FIRERED.equals(policy);
-            String selectedModel = ordinary || intent == null ? null : intent.getStringExtra(EXTRA_MODEL_DIR);
-            String runtimeDir = ordinary || intent == null ? null : intent.getStringExtra(EXTRA_RUNTIME_DIR);
-            if (selectedModel == null || selectedModel.isEmpty()) {
-                selectedModel = resolveModelDir(this, policy);
+    private PreparedRecognition prepareModel(Intent intent, boolean ordinary, long runNs) throws IOException {
+        boolean pinned = false;
+        try (RecognitionLease lease = BuildConfig.PROCESS_ISOLATION_TRIAL ? RecognitionLease.acquire(this) : null) {
+            traceStartup(runNs, "model_access_requested");
+            if (!ModelPackImport.beginReading(new File(getExternalFilesDir(null), "models"))) {
+                throw new IOException("模型导入尚未完成");
             }
-            traceStartup(runNs, "model_resolved");
-            traceStartup(runNs, "model_files_preparing");
-            String modelDir = selectedModel;
-            String fallbackFireRedCpuDir = "";
-            if (ordinary && POLICY_AUTO.equals(policy) && new File(selectedModel).getName().equals("sensevoice")) {
-                String candidate = resolveModelDir(this, POLICY_FIRERED);
-                if (hasFireRedCpuModel(candidate)) fallbackFireRedCpuDir = candidate;
-            }
-            if (fireRedCpuOnly) {
-                if (!hasFireRedCpuModel(selectedModel)) {
-                    throw new IOException("请先导入 FireRed CPU 模型包");
+            try {
+                traceStartup(runNs, "model_access_acquired");
+                String policy = getBackendPolicy();
+                boolean fireRedCpuOnly = ordinary && POLICY_FIRERED.equals(policy);
+                String selectedModel = ordinary || intent == null ? null : intent.getStringExtra(EXTRA_MODEL_DIR);
+                String runtimeDir = ordinary || intent == null ? null : intent.getStringExtra(EXTRA_RUNTIME_DIR);
+                if (selectedModel == null || selectedModel.isEmpty()) {
+                    selectedModel = resolveModelDir(this, policy);
                 }
-                runtimeDir = "";
-            } else {
-                modelDir = prepareModelFiles(selectedModel);
+                traceStartup(runNs, "model_resolved");
+                traceStartup(runNs, "model_files_preparing");
+                String modelDir = selectedModel;
+                String fallbackFireRedCpuDir = "";
+                if (ordinary && POLICY_AUTO.equals(policy) && new File(selectedModel).getName().equals("sensevoice")) {
+                    String candidate = resolveModelDir(this, POLICY_FIRERED);
+                    if (hasFireRedCpuModel(candidate)) fallbackFireRedCpuDir = candidate;
+                }
+                if (fireRedCpuOnly) {
+                    if (!hasFireRedCpuModel(selectedModel)) {
+                        throw new IOException("请先导入 FireRed CPU 模型包");
+                    }
+                    runtimeDir = "";
+                } else {
+                    modelDir = prepareModelFiles(selectedModel);
+                }
+                traceStartup(runNs, "model_files_ready");
+                if (!fireRedCpuOnly && (runtimeDir == null || runtimeDir.isEmpty())) {
+                    traceStartup(runNs, "runtime_preparing");
+                    runtimeDir = prepareQnnRuntimeDir(selectedModel, ordinary);
+                }
+                traceStartup(runNs, "runtime_ready");
+                if (!BuildConfig.PROCESS_ISOLATION_TRIAL) {
+                    traceStartup(runNs, "native_init_requested");
+                    if (!MainActivity.nativeInit(modelDir, runtimeDir, fireRedCpuOnly, fallbackFireRedCpuDir)) {
+                        throw new IOException("无法初始化识别引擎");
+                    }
+                    traceStartup(runNs, "native_init_complete");
+                    if (!MainActivity.openLocalHistory(this)) {
+                        Log.w(TAG, "Local history initialization unavailable");
+                    }
+                }
+                // Pin before releasing the import lock. The main thread either
+                // starts this exact model or releases the pin on cancellation.
+                ModelPackImport.retainForEngine();
+                pinned = true;
+                return new PreparedRecognition(modelDir, runtimeDir, fireRedCpuOnly, fallbackFireRedCpuDir);
+            } finally {
+                ModelPackImport.endReading();
             }
-            traceStartup(runNs, "model_files_ready");
-            if (!fireRedCpuOnly && (runtimeDir == null || runtimeDir.isEmpty())) {
-                traceStartup(runNs, "runtime_preparing");
-                runtimeDir = prepareQnnRuntimeDir(selectedModel, ordinary);
-            }
-            traceStartup(runNs, "runtime_ready");
-            traceStartup(runNs, "native_init_requested");
-            if (!MainActivity.nativeInit(modelDir, runtimeDir, fireRedCpuOnly, fallbackFireRedCpuDir)) {
-                throw new IOException("无法初始化识别引擎");
-            }
-            traceStartup(runNs, "native_init_complete");
-            if (!MainActivity.openLocalHistory(this)) {
-                Log.w(TAG, "Local history initialization unavailable");
-            }
-            // Pin before releasing the import lock. The main thread either
-            // starts this exact model or releases the pin on cancellation.
-            ModelPackImport.retainForEngine();
-            return modelDir;
-        } finally {
-            ModelPackImport.endReading();
+        } catch (IOException | RuntimeException error) {
+            if (pinned) ModelPackImport.releaseEngine();
+            throw error;
         }
     }
 
@@ -278,7 +297,7 @@ public class SttForegroundService extends Service {
         return modelDir;
     }
 
-    private void startPreparedRecognition(String modelDir, long runNs) {
+    private void startPreparedRecognition(PreparedRecognition prepared, long runNs) {
         traceStartup(runNs, "prepared_callback");
         preparingOwner = null;
         if (destroyed || status.equals("stopping") || restartRequested) {
@@ -288,12 +307,19 @@ public class SttForegroundService extends Service {
             return;
         }
         try {
-            acquireWakeLock(modelDir);
-            traceStartup(runNs, "native_start_requested");
-            MainActivity.nativeStart();
-            traceStartup(runNs, "native_start_returned");
+            acquireWakeLock(prepared.modelDir());
+            if (BuildConfig.PROCESS_ISOLATION_TRIAL) {
+                recognitionProcess = RecognitionProcess.get(this);
+                preparedRecognition = prepared;
+                workerFallbackAttempted = false;
+                startWorker(prepared.modelDir(), prepared.runtimeDir(), prepared.fireRedCpuOnly());
+            } else {
+                traceStartup(runNs, "native_start_requested");
+                MainActivity.nativeStart();
+                traceStartup(runNs, "native_start_returned");
+            }
             nativeStarted = true;
-            activeModelDir = modelDir;
+            activeModelDir = prepared.modelDir();
             handler.post(checkNativeStatus);
         } catch (RuntimeException error) {
             finishStartup(runNs, "native_start_failed");
@@ -303,11 +329,23 @@ public class SttForegroundService extends Service {
         }
     }
 
+    private void startWorker(String modelDir, String runtimeDir, boolean cpuOnly) {
+        workerAttempt = recognitionProcess.start(modelDir, runtimeDir, cpuOnly);
+        workerStartDeadline = SystemClock.elapsedRealtime() + WORKER_START_TIMEOUT_MS;
+        Log.i(TAG, "PV_WORKER attempt=" + workerAttempt + " phase=start_requested cpu_only=" + cpuOnly);
+    }
+
     private final Runnable checkNativeStatus = new Runnable() {
         @Override
         public void run() {
             if (!nativeStarted || status.equals("stopping")) return;
-            String nativeStatus = MainActivity.nativeGetStatus();
+            String nativeStatus = recognitionProcess == null ? MainActivity.nativeGetStatus() : recognitionProcess.status();
+            if (recognitionProcess != null && status.equals("starting") && nativeStatus.equals("starting")
+                    && SystemClock.elapsedRealtime() >= workerStartDeadline) {
+                Log.w(TAG, "PV_WORKER attempt=" + workerAttempt + " phase=start_timeout");
+                stopRecognition("error: 识别进程启动超时");
+                return;
+            }
             if (nativeStatus.startsWith("error:") || nativeStatus.equals("stopped")) {
                 finishStartup(startupRunNs, "not_ready");
                 stopRecognition(nativeStatus.equals("stopped") ? "error: 识别引擎已退出" : nativeStatus);
@@ -316,6 +354,7 @@ public class SttForegroundService extends Service {
             if (nativeStatus.equals("running") && !status.equals("running")) {
                 status = "running";
                 finishStartup(startupRunNs, "ready");
+                if (recognitionProcess != null) Log.i(TAG, "PV_WORKER attempt=" + workerAttempt + " phase=ready");
                 getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, buildNotification());
                 Log.i(TAG, "PocketVoice foreground service started");
             }
@@ -424,6 +463,10 @@ public class SttForegroundService extends Service {
         if (!destroyed) {
             getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, buildNotification());
         }
+        if (recognitionProcess != null) {
+            stopWorker(finalStatus);
+            return;
+        }
         new Thread(() -> {
             MainActivity.nativeStop();
             ModelPackImport.releaseEngine();
@@ -431,10 +474,55 @@ public class SttForegroundService extends Service {
         }, "PocketVoiceStop").start();
     }
 
+    private void stopWorker(String finalStatus) {
+        long stoppedAttempt = workerAttempt;
+        recognitionProcess.stop(stoppedAttempt, false);
+        long deadline = SystemClock.elapsedRealtime() + WORKER_STOP_GRACE_MS;
+        handler.post(new Runnable() {
+            private boolean terminationRequested;
+
+            @Override
+            public void run() {
+                if (recognitionProcess.closed(stoppedAttempt)) {
+                    if (finalStatus.startsWith("error:") && startWorkerFallback()) return;
+                    ModelPackImport.releaseEngine();
+                    completeStop(userStopRequested ? "stopped" : finalStatus);
+                    return;
+                }
+                if (!terminationRequested && SystemClock.elapsedRealtime() >= deadline) {
+                    terminationRequested = true;
+                    Log.w(TAG, "PV_WORKER attempt=" + stoppedAttempt + " phase=terminate_requested");
+                    recognitionProcess.stop(stoppedAttempt, true);
+                }
+                handler.postDelayed(this, 100);
+            }
+        });
+    }
+
+    private boolean startWorkerFallback() {
+        if (destroyed || userStopRequested || restartRequested || workerFallbackAttempted
+                || preparedRecognition.fallbackFireRedCpuDir().isEmpty()) return false;
+        workerFallbackAttempted = true;
+        String fallback = preparedRecognition.fallbackFireRedCpuDir();
+        try {
+            startWorker(fallback, "", true);
+        } catch (RuntimeException error) {
+            Log.e(TAG, "Cannot start isolated FireRed CPU fallback", error);
+            return false;
+        }
+        stoppingNative = false;
+        status = "starting";
+        activeModelDir = fallback;
+        startupRunNs = SystemClock.elapsedRealtimeNanos();
+        handler.post(checkNativeStatus);
+        return true;
+    }
+
     private void completeStop(String finalStatus) {
         nativeStarted = false;
         stoppingNative = false;
         activeModelDir = "";
+        preparedRecognition = null;
         if (wakeLock != null && wakeLock.isHeld()) {
             wakeLock.release();
         }

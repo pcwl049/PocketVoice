@@ -55,6 +55,7 @@ public class MainActivity extends ComponentActivity {
     private volatile boolean historyUpdating = false;
     private volatile boolean historyCleanupPending = false;
     private volatile String historyError = "";
+    private RecognitionProcess recognitionProcess;
     private static MainActivity activeInstance = null;
 
     private static volatile boolean nativeLibLoaded = false;
@@ -80,7 +81,10 @@ public class MainActivity extends ComponentActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         activeInstance = this;
-        if (nativeLibLoaded && !openLocalHistory(this)) {
+        if (BuildConfig.PROCESS_ISOLATION_TRIAL && nativeLibLoaded) {
+            recognitionProcess = RecognitionProcess.get(this);
+            recognitionProcess.connect();
+        } else if (nativeLibLoaded && !openLocalHistory(this)) {
             historyError = "无法读取本地历史";
         }
 
@@ -256,11 +260,11 @@ public class MainActivity extends ComponentActivity {
 
     private String unzipModelPack(Uri uri) throws IOException {
         File root = modelsRoot();
-        InputStream raw = getContentResolver().openInputStream(uri);
-        if (raw == null) {
-            throw new IOException("无法读取压缩包");
+        try (RecognitionLease lease = BuildConfig.PROCESS_ISOLATION_TRIAL ? RecognitionLease.acquire(this) : null) {
+            InputStream raw = getContentResolver().openInputStream(uri);
+            if (raw == null) throw new IOException("无法读取压缩包");
+            return ModelPackImport.install(root, raw);
         }
-        return ModelPackImport.install(root, raw);
     }
 
     private String resolveModelDir() {
@@ -296,7 +300,9 @@ public class MainActivity extends ComponentActivity {
 
     private void setCacheEnabled(boolean enabled) {
         recognitionCacheEnabled = enabled;
-        if (nativeLibLoaded) {
+        if (recognitionProcess != null) {
+            recognitionProcess.setCacheEnabled(enabled);
+        } else if (nativeLibLoaded) {
             nativeSetRecognitionCacheEnabled(enabled);
         }
         addLog("Cache: " + (enabled ? "on" : "off"));
@@ -308,7 +314,9 @@ public class MainActivity extends ComponentActivity {
         historyError = "";
         new Thread(() -> {
             try {
-                boolean applied = nativeSetLocalHistoryEnabled(enabled);
+                boolean applied = recognitionProcess != null
+                        ? recognitionProcess.setHistoryEnabled(enabled)
+                        : nativeSetLocalHistoryEnabled(enabled);
                 historyCleanupPending = !enabled && !applied;
                 if (!applied) {
                     historyError = enabled ? "无法启用本地历史" : "未能完全清除本地历史，请重试";
@@ -360,7 +368,7 @@ public class MainActivity extends ComponentActivity {
         JSONObject json = new JSONObject();
         try {
             JSONObject runtime = nativeLibLoaded
-                    ? new JSONObject(nativeGetRuntimeSnapshot())
+                    ? new JSONObject(recognitionProcess != null ? recognitionProcess.snapshot() : nativeGetRuntimeSnapshot())
                     : new JSONObject();
             json.put("status", status);
             String displayedModelDir = status.equals("running") ? runtime.optString("modelDir", "") : "";
@@ -393,8 +401,9 @@ public class MainActivity extends ComponentActivity {
             json.put("totalRequests", runtime.optInt("totalRequests", 0));
             json.put("cacheHits", runtime.optInt("cacheHits", 0));
             json.put("cacheEnabled", runtime.optBoolean("cacheEnabled", recognitionCacheEnabled));
-            json.put("localHistoryAvailable", nativeLibLoaded);
-            json.put("localHistoryEnabled", nativeLibLoaded && nativeIsLocalHistoryEnabled());
+            json.put("localHistoryAvailable", nativeLibLoaded && (recognitionProcess == null || recognitionProcess.available()));
+            json.put("localHistoryEnabled", nativeLibLoaded && (recognitionProcess != null
+                    ? recognitionProcess.isHistoryEnabled() : nativeIsLocalHistoryEnabled()));
             json.put("historyUpdating", historyUpdating);
             json.put("historyCleanupPending", historyCleanupPending);
             json.put("historyError", historyError);
@@ -487,8 +496,8 @@ public class MainActivity extends ComponentActivity {
     static native String nativeGetRuntimeSnapshot();
     static native void nativeSetRecognitionCacheEnabled(boolean enabled);
     private static native boolean nativeOpenLocalHistory(String path);
-    private static native boolean nativeSetLocalHistoryEnabled(boolean enabled);
-    private static native boolean nativeIsLocalHistoryEnabled();
+    static native boolean nativeSetLocalHistoryEnabled(boolean enabled);
+    static native boolean nativeIsLocalHistoryEnabled();
 
     static boolean openLocalHistory(Context context) {
         return nativeLibLoaded && nativeOpenLocalHistory(
