@@ -185,6 +185,8 @@ void runCase(bool negotiated, bool expires = false, bool rejects = false,
     int addrSize = sizeof(addr);
     expect(getsockname(listener.handle, reinterpret_cast<sockaddr*>(&addr), &addrSize) == 0, "get ephemeral port");
 
+    std::promise<void> queuedExpiry;
+    auto expiryBeforeReply = queuedExpiry.get_future();
     auto peer = std::async(std::launch::async, [&] {
         expect(readable(listener.handle, 5000), "client connect timed out");
         Socket socket(accept(listener.handle, nullptr, nullptr));
@@ -236,7 +238,9 @@ void runCase(bool negotiated, bool expires = false, bool rejects = false,
                 sendAll(socket.handle, wire::encodeControl(wire::ControlKind::Accepted, first));
             }
             if (expires) {
-                expect(!readable(socket.handle, 4200), "queued audio sent without an acknowledgement");
+                expect(expiryBeforeReply.wait_for(5s) == std::future_status::ready,
+                       "draining client did not expire queued audio while peer withheld the final reply");
+                expect(!readable(socket.handle, 0), "queued audio sent without an acknowledgement");
                 sendText(socket.handle, first, "first");
                 expectClose(socket.handle);
                 return;
@@ -276,6 +280,11 @@ void runCase(bool negotiated, bool expires = false, bool rejects = false,
         auto peerEof = disconnected.get_future();
         NetworkClient client;
         if (eofAfterTerminal) client.setErrorCallback([&](const std::string&) { disconnected.set_value(); });
+        if (expires) {
+            client.setAudioFlowObserver([&](const char* event, uint64_t, uint32_t id, size_t) {
+                if (id == first + 1 && std::string_view(event) == "expired") queuedExpiry.set_value();
+            });
+        }
         client.setTextCallback([&](const TextResult& result) {
             results.push_back(result);
             if (!negotiated && results.size() == 1) legacyReply.set_value(result);
@@ -291,7 +300,7 @@ void runCase(bool negotiated, bool expires = false, bool rejects = false,
                 expect(!client.waitForQueuedAudio(0s), "ordinary wait still requires an open link");
                 expect(client.waitForQueuedAudio(0s, true), "shutdown accepts EOF after all terminal replies");
             } else {
-                expect(client.waitForQueuedAudio(5s) == (!expires && !rejects),
+                expect(client.waitForQueuedAudio(expires ? 7s : 5s) == (!expires && !rejects),
                        "completion must distinguish acknowledged and expired batches");
             }
             expect(client.preferredAudioCapacity() == expected, "late preference must not change current planning");
@@ -349,7 +358,7 @@ void runCase(bool negotiated, bool expires = false, bool rejects = false,
     peer.get();
 }
 
-void runLateTerminalCase() {
+void runTerminalDeadlineCase(bool draining) {
     Socket listener(socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
@@ -371,8 +380,12 @@ void runLateTerminalCase() {
         receiveFrame(socket.handle); // Profile request
         receiveFrame(socket.handle); // Terminal details request
         receiveAudio(socket.handle, 301, samples);
-        std::this_thread::sleep_for(30500ms);
-        sendText(socket.handle, 301, "late final");
+        if (draining) {
+            expect(readable(socket.handle, 33000), "drain did not close by the in-flight deadline");
+        } else {
+            std::this_thread::sleep_for(30500ms);
+            sendText(socket.handle, 301, "late final");
+        }
         expectClose(socket.handle);
     });
     size_t publications = 0;
@@ -384,10 +397,10 @@ void runLateTerminalCase() {
     });
     expect(client.connect("127.0.0.1", ntohs(addr.sin_port)), "connect late-terminal client");
     expect(client.sendFinalAudio({samples}, 301), "send final audio for late-terminal case");
-    // Deliberately leave the capture poll idle. The receiver must enforce the deadline itself.
-    const bool complete = client.waitForQueuedAudio(35s);
-    client.disconnect();
+    // Without a drain waiter, the receiver must reject the late reply on its own.
+    const bool complete = draining && client.waitForQueuedAudio(35s);
     peer.get();
+    client.disconnect();
     expect(!complete && publications == 0 && timeouts == 1,
            "late final must time out without producing a publishable callback");
 }
@@ -396,8 +409,18 @@ void runLateTerminalCase() {
 int main(int argc, char** argv) {
     try {
         Winsock winsock;
+        if (argc == 2 && std::string_view(argv[1]) == "--drain-expiry") {
+            runCase(true, true);
+            std::puts("Drain expires queued audio before the peer sends its terminal reply");
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--drain-timeout") {
+            runTerminalDeadlineCase(true);
+            std::puts("Drain timed out the in-flight request without a final reply");
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--late-terminal") {
-            runLateTerminalCase();
+            runTerminalDeadlineCase(false);
             std::puts("Late negotiated final timed out without publication");
             return 0;
         }

@@ -1,6 +1,7 @@
 #include "client.h"
 #include "../pc_logger.h"
 #include "../../common/wire_codec.h"
+#include <algorithm>
 #include <utility>
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -272,7 +273,9 @@ bool NetworkClient::sendFinalAudio(std::vector<std::vector<float>> chunks, uint3
         m_pendingAudio.push_back({firstId++, std::move(chunk), now + kAudioQueueLifetime});
     }
     m_pendingSamples = queued;
-    return sendNextAudioLocked();
+    const bool sent = sendNextAudioLocked();
+    m_audioCv.notify_all();
+    return sent;
 }
 
 bool NetworkClient::sendNextAudioLocked() {
@@ -336,9 +339,20 @@ void NetworkClient::finishQueuedAudio(uint32_t segmentId, const char* outcome, c
 bool NetworkClient::waitForQueuedAudio(std::chrono::seconds timeout, bool allowPeerEofAfterDrain) {
     std::unique_lock lock(m_audioMutex);
     const auto drained = [&] { return !m_inFlightAudio && m_pendingAudio.empty(); };
-    return m_audioCv.wait_for(lock, timeout, [&] {
-        return !m_connected || drained();
-    }) && drained() && !m_audioDropped &&
+    const auto deadline = SteadyClock::now() + timeout;
+    while (timeout > std::chrono::seconds::zero() && m_connected && !drained()) {
+        // Once the last capture block ends, the drain owns the same timers as live capture.
+        discardExpiredAudioLocked(SteadyClock::now());
+        const auto now = SteadyClock::now();
+        if (expireInFlightAudioLocked(now) || !m_connected || drained()) break;
+        if (now >= deadline) return false;
+
+        auto next = deadline;
+        if (!m_pendingAudio.empty()) next = (std::min)(next, m_pendingAudio.front().expires);
+        if (m_inFlightAudio) next = (std::min)(next, m_audioDeadline);
+        m_audioCv.wait_until(lock, next);
+    }
+    return drained() && !m_audioDropped &&
         (m_connected || (allowPeerEofAfterDrain && m_audioCapacity.has_value()));
 }
 
