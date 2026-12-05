@@ -20,7 +20,7 @@ EVENT = re.compile(
 )
 
 
-def reconcile(lines, pid, run):
+def reconcile(lines, pid, run, *, allow_open_prefix=False):
     require(pid > 0 and run > 0, "Expected a positive PID and Android run")
     capacity = footer = None
     rows = {}
@@ -48,7 +48,9 @@ def reconcile(lines, pid, run):
         require(sequence > 0 and sequence not in rows, "Invalid or repeated Android queue sequence")
         rows[sequence] = event.groups()[1:]
 
-    require(footer is not None and footer == (len(rows), 0), "Missing or incomplete Android queue closing marker")
+    require(capacity is not None, "Android queue opening is missing")
+    if not allow_open_prefix or footer is not None:
+        require(footer == (len(rows), 0), "Missing or incomplete Android queue closing marker")
     ordered = sorted(rows)
     require(all(sequence == index for index, sequence in enumerate(ordered, start=1)),
             "Gap in Android queue sequence")
@@ -84,10 +86,15 @@ def reconcile(lines, pid, run):
             events.append(dict(row, event="completed" if kind == "dequeued" else "cancelled"))
         require(depth == len(pending) <= capacity, "Android queue reported inconsistent pending depth")
         peak = max(peak, depth)
-    require(not pending, "Android queue still has pending jobs at close")
-    return dict(clock="android_steady_monotonic_ns", scope="android_pending_queue_only",
-                pid=pid, run_us=run, capacity=capacity, observed_events=len(rows), peak_pending=peak,
-                final_pending=0, queue_events=events, rejected_attempts=rejected)
+    report = dict(clock="android_steady_monotonic_ns", scope="android_pending_queue_only",
+                  pid=pid, run_us=run, capacity=capacity, observed_events=len(rows), peak_pending=peak,
+                  queue_events=events, rejected_attempts=rejected)
+    if footer is not None:
+        require(not pending, "Android queue still has pending jobs at close")
+        report["final_pending"] = 0
+    else:
+        report.update(scope="android_observed_queue_prefix", observed_pending=len(pending), closed=False)
+    return report
 
 
 def main():
@@ -96,9 +103,12 @@ def main():
     parser.add_argument("--pid", type=int, required=True)
     parser.add_argument("--run-us", type=int, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--allow-open-prefix", action="store_true",
+                        help="Verify consecutive observed events even if the native closing marker is missing")
     args = parser.parse_args()
     raw = args.log.read_bytes()
-    report = reconcile(raw.decode("utf-8", errors="replace").splitlines(), args.pid, args.run_us)
+    report = reconcile(raw.decode("utf-8", errors="replace").splitlines(), args.pid, args.run_us,
+                       allow_open_prefix=args.allow_open_prefix)
     report["source_sha256"] = sha256(raw).hexdigest()
     with args.out.open("x", encoding="utf-8") as output:
         json.dump(report, output, indent=2)

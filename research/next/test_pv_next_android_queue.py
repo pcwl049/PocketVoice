@@ -58,6 +58,20 @@ class AndroidQueueTests(unittest.TestCase):
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                 reconcile(self.rows[:3] + [replacement] + self.rows[4:], 42, 100)
 
+    def test_open_prefix_reports_observed_depth_without_claiming_final_state(self):
+        report = reconcile(self.rows[:2], 42, 100, allow_open_prefix=True)
+        self.assertFalse(report["closed"])
+        self.assertEqual(report["observed_pending"], 1)
+        self.assertNotIn("final_pending", report)
+        empty = reconcile(self.rows[:-1], 42, 100, allow_open_prefix=True)
+        self.assertEqual(empty["observed_pending"], 0)
+        self.assertNotIn("final_pending", empty)
+        with self.assertRaisesRegex(ValueError, "closing marker"):
+            reconcile(self.rows[:-1] + [log("PV_QUEUE_END run_us=100 events=3 pending=0")],
+                      42, 100, allow_open_prefix=True)
+        with self.assertRaisesRegex(ValueError, "Gap"):
+            reconcile(self.rows[:3] + self.rows[4:-1], 42, 100, allow_open_prefix=True)
+
     def test_inactive_job_can_leave_from_middle_and_cancellation_prevents_admission(self):
         begin = log("PV_QUEUE_BEGIN run_us=100 capacity=2")
         rows = [begin, event(1, 1, "enqueued", 1), event(2, 2, "enqueued", 2),
