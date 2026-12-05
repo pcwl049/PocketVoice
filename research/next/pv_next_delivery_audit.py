@@ -35,9 +35,12 @@ def capture_coverage(packets):
     return result
 
 
-def reconcile_audio_plans(plans, packets, windows, audio, digesting, received_audio):
+def reconcile_audio_plans(plans, packets, windows, audio, digesting, received_audio, replay_samples=None):
     require(len({segment for _, segment in audio}) == len(audio), "Audio segment ID reused across connections")
-    coverage = capture_coverage(packets)
+    source_kind = "capture" if replay_samples is None else "wav"
+    coordinate = source_kind + "_first"
+    other_coordinate = "wav_first" if replay_samples is None else "capture_first"
+    coverage = capture_coverage(packets) if replay_samples is None else {}
     sizes = Counter()
     for (_, segment), events in audio.items():
         if segment not in plans:
@@ -45,34 +48,36 @@ def reconcile_audio_plans(plans, packets, windows, audio, digesting, received_au
         for event in events:
             if event["event"] in {"queued", "sent", "staged", "legacy_sent"}:
                 require(event["samples"] == plans[segment]["samples"] and
-                        event["qpc_ticks"] >= plans[segment]["qpc_ticks"], "Audio write differs from its capture plan")
+                        event["qpc_ticks"] >= plans[segment]["qpc_ticks"], "Audio write differs from its source plan")
     for plan in plans.values():
         expected = 0
-        previous_capture_end = 0
+        previous_source_end = 0
+        ranges = coverage.get(plan["generation"], []) if replay_samples is None else [(0, replay_samples)]
         for span in plan["spans"]:
             count = span["samples"]
             kind = span["kind"]
             require(type(count) is int and count > 0 and type(span["chunk_offset"]) is int
-                    and span["chunk_offset"] == expected and kind in {"capture", "silence", "unmapped"},
-                    "Capture spans do not partition the audio request")
-            if kind == "capture":
-                first = span["capture_first"]
+                    and span["chunk_offset"] == expected and kind in {source_kind, "silence", "unmapped"},
+                    "Source spans do not partition the audio request")
+            if kind == source_kind:
+                first = span[coordinate]
+                require(other_coordinate not in span, "Audio span mixes capture and replay coordinates")
                 require(type(first) is int and first >= 0 and any(
-                    a <= first and first + count <= b for a, b in coverage.get(plan["generation"], [])),
-                    "Audio request cites samples outside admitted capture coverage")
-                require(first >= previous_capture_end, "Audio request repeats or reorders source samples")
-                previous_capture_end = first + count
+                    a <= first and first + count <= b for a, b in ranges),
+                    "Audio request cites samples outside admitted capture coverage or the replay WAV")
+                require(first >= previous_source_end, "Audio request repeats or reorders source samples")
+                previous_source_end = first + count
                 window_id = span["window_id"]
                 window = windows.get(window_id) if type(window_id) is int else None
                 require(window and window["generation"] == plan["generation"] and
                         window["padded_first"] <= first and first + count <= window["padded_end"],
                         "Audio request cites samples outside its VAD window")
             else:
-                require("capture_first" not in span and "window_id" not in span,
+                require(not {"capture_first", "wav_first", "window_id"}.intersection(span),
                         "Inserted or unmapped audio was labelled as captured")
             sizes[kind] += count
             expected += count
-        require(expected == plan["samples"], "Capture spans do not cover the whole audio request")
+        require(expected == plan["samples"], "Source spans do not cover the whole audio request")
     if received_audio is not None:
         require(digesting and isinstance(received_audio, list) and received_audio,
                 "Actual audio receiver verification requires opted-in digests and nonempty observations")
@@ -84,9 +89,11 @@ def reconcile_audio_plans(plans, packets, windows, audio, digesting, received_au
             observed[chunk["segment"]] = chunk
         require(observed == expected, "Actual receiver audio differs from the planned PCM")
     complete = bool(plans) and set(plans) == {segment for _, segment in audio} and not sizes["unmapped"]
-    return dict(audio_plans=len(plans), captured_samples=sizes["capture"], inserted_silence_samples=sizes["silence"],
-                unmapped_samples=sizes["unmapped"], complete_audio_span_coverage=complete,
-                audio_receiver_matches=received_audio is not None)
+    report = dict(audio_plans=len(plans), inserted_silence_samples=sizes["silence"],
+                  unmapped_samples=sizes["unmapped"], complete_audio_span_coverage=complete,
+                  audio_receiver_matches=received_audio is not None)
+    report["captured_samples" if replay_samples is None else "wav_span_samples"] = sizes[source_kind]
+    return report
 
 
 def reconcile(records, received=None, received_audio=None):
@@ -103,7 +110,12 @@ def reconcile(records, received=None, received_audio=None):
     digesting = bool(header["content_hashes"])
     provenance = header.get("audio_provenance", 0)
     require(type(provenance) is int and provenance in {0, 1}, "Invalid audio provenance format")
-    require(provenance or received_audio is None, "Audio audit does not contain capture plans")
+    replay_spans = header.get("replay_spans", 0)
+    require(type(replay_spans) is int and replay_spans in {0, 1} and
+            (not replay_spans or (header.get("input") == "realtime_wav" and digesting and not provenance)),
+            "Replay spans require hashed WAV input without capture provenance")
+    source_audit = provenance or replay_spans
+    require(source_audit or received_audio is None, "Audio audit does not contain capture plans")
     audio, fragments, stable = defaultdict(list), defaultdict(list), {}
     datagrams, packets, plans, windows = [], [], {}, {}
     replay_progress = []
@@ -141,7 +153,8 @@ def reconcile(records, received=None, received_audio=None):
                     "Invalid replay resource observation")
             replay_resources.append(row)
             continue
-        if kind == "vad_window" and provenance:
+        if (kind == "vad_window" and provenance) or kind == "replay_vad_window":
+            require(kind != "replay_vad_window" or replay_spans, "Missing replay span declaration")
             identifier, generation, padded_first, speech_first, speech_end, padded_end = (
                 row[key] for key in ("window_id", "generation", "padded_first", "speech_first", "speech_end", "padded_end")
             )
@@ -161,8 +174,9 @@ def reconcile(records, received=None, received_audio=None):
                     "Invalid negotiated audio event identity")
             if row["segment"]:
                 audio[row["connection"], row["segment"]].append(row)
-        elif kind == "audio_plan":
-            require(provenance and row["segment"] > 0 and row["segment"] not in plans
+        elif kind in {"audio_plan", "replay_audio_plan"}:
+            require((provenance if kind == "audio_plan" else replay_spans)
+                    and row["segment"] > 0 and row["segment"] not in plans
                     and type(row["generation"]) is int and row["generation"] >= 0
                     and type(row["samples"]) is int and row["samples"] > 0
                     and isinstance(row["spans"], list), "Invalid or repeated audio capture plan")
@@ -195,6 +209,9 @@ def reconcile(records, received=None, received_audio=None):
                 "Replay audit lacks measured progress or contains WASAPI provenance")
         if replay_source is not None:
             require(replay_source["samples"] == replay_progress[-1]["samples"], "Replay source was not fully consumed")
+        if replay_spans:
+            require(replay_source is not None and all(row["padded_end"] <= replay_source["samples"]
+                    for row in windows.values()), "Replay VAD window exceeds the WAV or the source is missing")
         if replay_resources:
             require(len(replay_resources) == 2
                     and records[-2] is replay_resources[1]
@@ -267,10 +284,12 @@ def reconcile(records, received=None, received_audio=None):
             sequence = [marks[event] for event in required[:-1]] + [stable[segment]["qpc_ticks"], marks["text"]]
             closed_audio += sequence == sorted(sequence)
     unresolved = len(admitted.keys() - resolved - covered)
-    mapping = reconcile_audio_plans(plans, packets, windows, audio, digesting, received_audio) if provenance else {}
+    replay_samples = replay_source["samples"] if replay_spans else None
+    mapping = reconcile_audio_plans(plans, packets, windows, audio, digesting, received_audio,
+                                    replay_samples) if source_audit else {}
     complete = (bool(audio and successful) and closed_audio == len(audio)
                 and not unresolved and not resolved and not unconfirmed_completions
-                and (not provenance or mapping["complete_audio_span_coverage"]))
+                and (not source_audit or mapping["complete_audio_span_coverage"]))
     return dict(scope="PC delivery observations; independent localhost receipt does not prove VRChat display",
                 content_hashes=digesting, pc_audio_events=dict(audio_states), audio_requests=len(audio),
                 stable_commits=len(stable), admitted_fragments=len(admitted),

@@ -185,7 +185,7 @@ def reconcile(rows):
             (audio if kind == "audio_flow" else text).append(row)
         else:
             require(kind in {"packet", "vad_window", "stage", "audio_plan", "stable_text", "replay_progress",
-                             "replay_resource", "replay_source"},
+                             "replay_resource", "replay_source", "replay_vad_window", "replay_audio_plan"},
                     "Unknown or repeated PC audit boundary")
     for group in (audio, text):
         require(all(left["qpc_ticks"] <= right["qpc_ticks"] for left, right in zip(group, group[1:])),

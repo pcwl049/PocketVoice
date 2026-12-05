@@ -27,12 +27,13 @@ public:
         if (contentHashes && BCryptOpenAlgorithmProvider(&m_sha, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0) return false;
         if (_wfopen_s(&m_file, path.c_str(), L"wbx") != 0) return false;
         m_audioProvenance = !realtimeReplay;
+        m_replaySpans = realtimeReplay && contentHashes;
         std::setvbuf(m_file, nullptr, _IOFBF, 64 * 1024);
         return std::fprintf(m_file, "{\"type\":\"header\",\"schema_version\":3,"
                             "\"input\":\"%s\",\"qpc_frequency_hz\":%lld,\"target_rate\":16000,\"content_hashes\":%d,"
-                            "\"audio_provenance\":%d}\n",
+                            "\"audio_provenance\":%d,\"replay_spans\":%d}\n",
                             realtimeReplay ? "realtime_wav" : loopback ? "wasapi_loopback" : "wasapi_input",
-                            static_cast<long long>(frequency.QuadPart), contentHashes, m_audioProvenance) > 0;
+                            static_cast<long long>(frequency.QuadPart), contentHashes, m_audioProvenance, m_replaySpans) > 0;
     }
 
     ~CaptureTimingAudit() {
@@ -42,7 +43,7 @@ public:
 
     bool enabled() const { return m_file != nullptr; }
     bool contentHashes() const { return m_sha != nullptr; }
-    bool audioProvenance() const { return enabled() && m_audioProvenance; }
+    bool sourceSpans() const { return enabled() && (m_audioProvenance || m_replaySpans); }
 
     bool replayOpened() {
         m_replayResourceOpened = replayMemory("opening");
@@ -105,16 +106,18 @@ public:
         std::lock_guard lock(m_mutex);
         // These are the same little-endian float bytes used by the PC wire format.
         const auto hash = sha256({reinterpret_cast<const uint8_t*>(pcm.data()), pcm.size_bytes()});
-        std::fprintf(m_file, "{\"type\":\"audio_plan\",\"generation\":%llu,\"segment\":%u,"
+        std::fprintf(m_file, "{\"type\":\"%s\",\"generation\":%llu,\"segment\":%u,"
                      "\"samples\":%zu,\"pcm_sha256\":\"%s\",\"qpc_ticks\":%lld,\"spans\":[",
-                     number(generation), segment, pcm.size(), hash.data(), static_cast<long long>(time.QuadPart));
+                     m_replaySpans ? "replay_audio_plan" : "audio_plan", number(generation), segment,
+                     pcm.size(), hash.data(), static_cast<long long>(time.QuadPart));
         const char* delimiter = "";
         for (const auto& span : spans) {
-            const char* kind = span.inserted_silence ? "silence" : span.capture_first ? "capture" : "unmapped";
+            const char* source = m_replaySpans ? "wav" : "capture";
+            const char* kind = span.inserted_silence ? "silence" : span.capture_first ? source : "unmapped";
             std::fprintf(m_file, "%s{\"kind\":\"%s\",\"chunk_offset\":%zu,\"samples\":%zu",
                          delimiter, kind, span.chunk_offset, span.samples);
-            if (span.capture_first) std::fprintf(m_file, ",\"capture_first\":%zu,\"window_id\":%llu",
-                                                  *span.capture_first, number(span.source_window));
+            if (span.capture_first) std::fprintf(m_file, ",\"%s_first\":%zu,\"window_id\":%llu",
+                                                  source, *span.capture_first, number(span.source_window));
             std::fputs("}", m_file);
             delimiter = ",";
         }
@@ -158,9 +161,10 @@ public:
                        size_t paddedStart, size_t paddedEnd) {
         std::lock_guard lock(m_mutex);
         const auto window = ++m_vadWindows;
-        std::fprintf(m_file, "{\"type\":\"vad_window\",\"generation\":%llu,\"window_id\":%llu,"
+        std::fprintf(m_file, "{\"type\":\"%s\",\"generation\":%llu,\"window_id\":%llu,"
                      "\"speech_first\":%zu,\"speech_end\":%zu,\"padded_first\":%zu,\"padded_end\":%zu}\n",
-                     number(generation), number(window), speechStart, speechEnd, paddedStart, paddedEnd);
+                     m_replaySpans ? "replay_vad_window" : "vad_window", number(generation), number(window),
+                     speechStart, speechEnd, paddedStart, paddedEnd);
         return window;
     }
 
@@ -216,6 +220,7 @@ private:
     uint64_t m_vadWindows = 0;
     bool m_hashFailed = false;
     bool m_audioProvenance = false;
+    bool m_replaySpans = false;
     bool m_replayResourceOpened = false;
     std::mutex m_mutex;
 };

@@ -1068,7 +1068,7 @@ static int runWavVadMode(const std::string& wavPath, bool simulateLivePadding, b
 
 void addPaddedSegmentToBuffer(const stt::SpeechSegment& segment, const float* samples, size_t numSamples,
                               size_t sourceStart) {
-    const uint64_t window = g_captureTiming.audioProvenance()
+    const uint64_t window = g_captureTiming.sourceSpans()
         ? g_captureTiming.vadWindow(g_captureGeneration.load(), segment.start_sample,
                                    segment.start_sample + segment.samples.size(),
                                    sourceStart, sourceStart + numSamples)
@@ -1104,7 +1104,7 @@ static void sendBufferedAudio(bool force) {
         const auto preferred = g_networkClient.preferredAudioCapacity();
         const auto limit = preferred.value_or(capacity.value_or(0));
         std::vector<std::vector<stt::AudioSourceSpan>> sources;
-        const bool audit = g_captureTiming.audioProvenance();
+        const bool audit = g_captureTiming.sourceSpans();
         auto chunks = g_buffer.getMergedAudioChunks(limit, limit ? stt::minimumRecognitionSamples : 0,
                                                     audit ? &sources : nullptr);
         g_buffer.clear();
