@@ -22,6 +22,10 @@ static int cpuStops, streamStarts, streamStops;
 static bool failCpuInit, cancelCpuInit, failCpuResult;
 static std::atomic<bool> running{true};
 static fs::path cpu;
+#if defined(PV_TEST_JNI_STOP)
+static fs::path senseVoice;
+static int senseVoiceStarts;
+#endif
 static void require(bool x) {
     if (!x)
         throw std::runtime_error("routing assertion failed: " + mode);
@@ -29,6 +33,7 @@ static void require(bool x) {
 int __android_log_print(int, const char *, const char *format, ...) {
 #if defined(PV_TEST_JNI_STOP)
     if (std::strcmp(format, "Server listening on port 27000") == 0) ++readinessLogCount;
+    if (std::strcmp(format, "Server started on port %d") == 0) ++listenerLogCount;
     if (std::strncmp(format, "PV_QUEUE", 8) == 0 && std::getenv("PV_TEST_QUEUE_LOG")) {
         char message[256];
         std::va_list arguments;
@@ -82,9 +87,16 @@ struct SherpaOnnxOfflineRecognizer {};
 struct SherpaOnnxOfflineStream {};
 const SherpaOnnxOfflineRecognizer *
 SherpaOnnxCreateOfflineRecognizer(const SherpaOnnxOfflineRecognizerConfig *cfg) {
+#if defined(PV_TEST_JNI_STOP)
+    if (std::strcmp(cfg->model_config.provider, "qnn") == 0) {
+        ++senseVoiceStarts;
+        require(fs::path(cfg->model_config.sense_voice.qnn_context_binary) == senseVoice / "model.bin");
+        return mode == "jni-stop-firered-fallback" && controlledStartup() ? new SherpaOnnxOfflineRecognizer : nullptr;
+    }
+#endif
     ++cpuStarts;
     require(std::string(cfg->model_config.provider) == "cpu");
-    if (mode == "firered-cpu") {
+    if (mode == "firered-cpu" || mode == "jni-start-firered-fallback" || mode == "jni-stop-firered-fallback") {
         require(fs::path(cfg->model_config.fire_red_asr_ctc.model) == cpu / "model.int8.onnx" &&
                 fs::path(cfg->model_config.tokens) == cpu / "tokens.txt");
     } else {
@@ -139,6 +151,39 @@ int main(int argc, char **argv) try {
         fs::create_directories(f.parent_path());
         std::ofstream(f).put(' ');
     };
+#if defined(PV_TEST_JNI_STOP)
+    if (mode == "jni-start-firered-fallback" || mode == "jni-stop-firered-fallback") {
+        senseVoice = root / "sensevoice";
+        touch(senseVoice / "model.bin");
+        touch(senseVoice / "tokens.txt");
+        cpu = root / "fire-red-asr2-ctc";
+        touch(cpu / "model.int8.onnx");
+        touch(cpu / "tokens.txt");
+        g_fallbackFireRedCpuDir = cpu.string();
+        if (mode == "jni-stop-firered-fallback") {
+            runStartupLifecycle(senseVoice.string(), false, true, 0);
+            require(cpuStarts == 0 && senseVoiceStarts == 2 && listenerLogCount == 1 && readinessLogCount == 1);
+        } else {
+            g_modelDir = senseVoice.string();
+            startJniWorker();
+            require(getBackendSnapshot() == std::pair(std::string("fire_red_asr2_ctc"), cpu.string()));
+            Client client(0);
+            client.sendPacket(wire::encodeControl(wire::ControlKind::ProfileRequest, 0));
+            const auto [header, body] = client.receive();
+            const auto profile = wire::decodeProfileOffer(header, wire::asBytes(body));
+            require(profile && profile->backend == "fire_red_asr2_ctc");
+            client.sendAudio(1);
+            client.expectControl(wire::ControlKind::Accepted, 1);
+            client.expectText(1);
+            Java_com_stt_mobile_MainActivity_nativeStop(nullptr, nullptr);
+            client.expectClosed();
+            require(cpuStarts == 1 && cpuStops == 1 && senseVoiceStarts == 1 &&
+                    listenerLogCount == 1 && readinessLogCount == 1);
+        }
+        std::cout << mode << ": " << cpuStarts << " CPU initialization(s)\n";
+        return 0;
+    }
+#endif
     if (mode == "firered-cpu") {
         cpu = root / "fire-red-asr2-ctc";
         for (const auto* file : {"model.int8.onnx", "tokens.txt", "model.onnx", "libmodel.so", "qwen3_ar1.txt"}) {

@@ -30,6 +30,7 @@ bool startupEntered = false;
 bool releaseStartup = false;
 bool failStartup = false;
 std::atomic<int> readinessLogCount{0};
+std::atomic<int> listenerLogCount{0};
 
 bool controlledStartup() {
     std::unique_lock lock(startupMutex);
@@ -53,7 +54,7 @@ void busyStopDecode() {
 struct Client {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
 
-    Client() {
+    explicit Client(uint32_t expectedCapacity = 128000) {
         assert(fd >= 0);
         sockaddr_in address{};
         address.sin_family = AF_INET;
@@ -63,7 +64,7 @@ struct Client {
         assert(setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
         assert(connect(fd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0);
         sendPacket(wire::encodeControl(wire::ControlKind::CapacityRequest, 0));
-        expectControl(wire::ControlKind::CapacityReply, 128000);
+        expectControl(wire::ControlKind::CapacityReply, expectedCapacity);
         sendPacket(wire::encodeControl(wire::ControlKind::TerminalDetailsRequest, 0));
     }
 
@@ -129,10 +130,11 @@ void startJniWorker() {
     assert(g_serverReady && getStatusString() == "running");
 }
 
-void runStartupLifecycle(const std::string& modelPath, bool fail) {
+void runStartupLifecycle(const std::string& modelPath, bool fail, bool failWhileStopping = false,
+                         uint32_t expectedCapacity = 128000) {
     g_modelDir = modelPath;
     holdStartup = true;
-    failStartup = fail;
+    failStartup = fail || failWhileStopping;
     Java_com_stt_mobile_MainActivity_nativeStart(nullptr, nullptr);
     {
         std::unique_lock lock(startupMutex);
@@ -165,7 +167,7 @@ void runStartupLifecycle(const std::string& modelPath, bool fail) {
         assert(getStatusString() == "stopped" && !g_serverReady);
     }
     startJniWorker();
-    Client client;
+    Client client(expectedCapacity);
     Java_com_stt_mobile_MainActivity_nativeStop(nullptr, nullptr);
     client.expectClosed();
     assert(getStatusString() == "stopped");

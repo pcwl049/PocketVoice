@@ -44,7 +44,8 @@ if [[ ${PV_TEST_JNI_STOP:-0} == 1 ]]; then
         "$native/audio_job_queue.cpp" "$native/runtime_state.cpp" "$native/text_postprocess.cpp" \
         "$native/local_history.cpp" ./engine.so -Wl,--allow-shlib-undefined -o jni_stop_test
     # The real JNI worker binds the normal service port, so isolate its loopback.
-    for mode in jni-stop-cold jni-stop-warm jni-start-failure jni-start-bind-failure jni-start-stop jni-start-stop-after-bind; do
+    for mode in jni-stop-cold jni-stop-warm jni-start-failure jni-start-bind-failure jni-start-stop jni-start-stop-after-bind \
+                jni-start-firered-fallback jni-stop-firered-fallback; do
         timeout 20s unshare -Urn sh -c 'ip link set lo up && exec "$@"' sh \
             ./jni_stop_test "$mode" "$work/fixture-$mode"
     done

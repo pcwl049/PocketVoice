@@ -220,9 +220,13 @@ public class SttForegroundService extends Service {
             traceStartup(runNs, "model_resolved");
             traceStartup(runNs, "model_files_preparing");
             String modelDir = selectedModel;
+            String fallbackFireRedCpuDir = "";
+            if (ordinary && POLICY_AUTO.equals(policy) && new File(selectedModel).getName().equals("sensevoice")) {
+                String candidate = resolveModelDir(this, POLICY_FIRERED);
+                if (hasFireRedCpuModel(candidate)) fallbackFireRedCpuDir = candidate;
+            }
             if (fireRedCpuOnly) {
-                File model = new File(selectedModel);
-                if (!new File(model, "model.int8.onnx").isFile() || !new File(model, "tokens.txt").isFile()) {
+                if (!hasFireRedCpuModel(selectedModel)) {
                     throw new IOException("请先导入 FireRed CPU 模型包");
                 }
                 runtimeDir = "";
@@ -236,7 +240,7 @@ public class SttForegroundService extends Service {
             }
             traceStartup(runNs, "runtime_ready");
             traceStartup(runNs, "native_init_requested");
-            if (!MainActivity.nativeInit(modelDir, runtimeDir, fireRedCpuOnly)) {
+            if (!MainActivity.nativeInit(modelDir, runtimeDir, fireRedCpuOnly, fallbackFireRedCpuDir)) {
                 throw new IOException("无法初始化识别引擎");
             }
             traceStartup(runNs, "native_init_complete");
@@ -250,6 +254,11 @@ public class SttForegroundService extends Service {
         } finally {
             ModelPackImport.endReading();
         }
+    }
+
+    private static boolean hasFireRedCpuModel(String modelDir) {
+        File directory = new File(modelDir);
+        return new File(directory, "model.int8.onnx").isFile() && new File(directory, "tokens.txt").isFile();
     }
 
     private String prepareModelFiles(String modelDir) throws IOException {

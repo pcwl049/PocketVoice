@@ -22,6 +22,7 @@
 
 #define LOG_TAG "STT_Native"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
 static std::thread g_engineThread;
@@ -35,9 +36,11 @@ static std::mutex g_errorMutex;
 static std::mutex g_backendMutex;
 static std::string g_modelDir;
 static bool g_fireRedCpuOnly = false;
+static std::string g_fallbackFireRedCpuDir;
 static std::string g_nativeLibraryDir;
 static std::string g_lastError;
 static std::string g_backendName = "unknown";
+static std::string g_activeModelDir;
 static stt::RuntimeState g_runtimeState;
 static stt::LocalHistory g_localHistory;
 static std::atomic<bool> g_recognitionCacheEnabled{false};
@@ -214,14 +217,15 @@ static void setLastError(const char* message) {
     g_lastError = message;
 }
 
-static void setBackendSnapshot(const std::string& backendName) {
+static void setBackendSnapshot(const std::string& backendName, const std::string& modelDir) {
     std::lock_guard<std::mutex> lock(g_backendMutex);
     g_backendName = backendName.empty() ? "unknown" : backendName;
+    g_activeModelDir = modelDir;
 }
 
-static std::string getBackendSnapshot() {
+static std::pair<std::string, std::string> getBackendSnapshot() {
     std::lock_guard<std::mutex> lock(g_backendMutex);
-    return g_backendName;
+    return {g_backendName, g_activeModelDir};
 }
 
 static std::string getStatusString() {
@@ -257,10 +261,11 @@ static std::string escapeJson(const std::string& value) {
 
 static std::string buildRuntimeSnapshotJson() {
     auto snapshot = g_runtimeState.snapshot();
-    std::string backendName = getBackendSnapshot();
+    const auto [backendName, modelDir] = getBackendSnapshot();
     std::ostringstream os;
     os << "{";
     os << "\"backend\":\"" << escapeJson(backendName) << "\",";
+    os << "\"modelDir\":\"" << escapeJson(modelDir) << "\",";
     os << "\"cpuFallback\":" << (isCpuFallbackBackend(backendName) ? "true" : "false") << ",";
     os << "\"lastText\":\"" << escapeJson(snapshot.lastText) << "\",";
     os << "\"lastAudioMs\":" << snapshot.lastAudioMs << ",";
@@ -308,19 +313,26 @@ static void runEngine() {
     g_starting = true;
 
     stt::SttEngine engine;
-    if (!engine.init(g_modelDir, g_nativeLibraryDir, g_fireRedCpuOnly)) {
+    std::string modelDir = g_modelDir;
+    bool initialized = engine.init(modelDir, g_nativeLibraryDir, g_fireRedCpuOnly);
+    if (!initialized && g_running && !g_fallbackFireRedCpuDir.empty()) {
+        LOGW("Primary recognizer failed to initialize; trying FireRed CPU");
+        modelDir = g_fallbackFireRedCpuDir;
+        initialized = engine.init(modelDir, "", true);
+    }
+    if (!g_running) return;
+    if (!initialized) {
         LOGE("Failed to init engine");
         setLastError("engine init failed");
         g_running = false;
         g_starting = false;
         return;
     }
-    if (!g_running) return;
     // AR1 may fall back to the CPU per request, but the effective route is not
     // exposed by recognize(). A cached result must not mask route recovery.
     g_runtimeState.beginRecognizer(engine.backendType() != stt::BackendType::Qwen3Ar1Qnn);
     const std::string configuredBackend = engine.backendName();
-    setBackendSnapshot(configuredBackend);
+    setBackendSnapshot(configuredBackend, modelDir);
     LOGI("Recognizer backend: %s", configuredBackend.c_str());
 
     stt::NetworkServer server;
@@ -331,7 +343,7 @@ static void runEngine() {
 #if STT_STAGE_AUDIO_TRIAL
     std::error_code markerError;
     server.setStagedAudioEnabled(std::filesystem::is_regular_file(
-        std::filesystem::path(g_modelDir) / "ar1-stage-audio.txt", markerError));
+        std::filesystem::path(modelDir) / "ar1-stage-audio.txt", markerError));
 #endif
     if (!server.setProfileOffer({configuredBackend, budget.modelWidth, budget.contextTokens, budget.maxNewTokens})) {
         LOGE("Recognizer profile unavailable");
@@ -426,7 +438,7 @@ Java_com_stt_mobile_MainActivity_nativeSupportsQwenAr1(JNIEnv*, jclass) {
 
 JNIEXPORT jboolean JNICALL
 Java_com_stt_mobile_MainActivity_nativeInit(JNIEnv* env, jobject /*thiz*/, jstring modelDir, jstring nativeLibraryDir,
-                                           jboolean fireRedCpuOnly) {
+                                           jboolean fireRedCpuOnly, jstring fallbackFireRedCpuDir) {
     const char* dir = env->GetStringUTFChars(modelDir, nullptr);
     g_modelDir = dir;
     env->ReleaseStringUTFChars(modelDir, dir);
@@ -435,6 +447,9 @@ Java_com_stt_mobile_MainActivity_nativeInit(JNIEnv* env, jobject /*thiz*/, jstri
     g_nativeLibraryDir = libDir;
     env->ReleaseStringUTFChars(nativeLibraryDir, libDir);
     g_fireRedCpuOnly = fireRedCpuOnly == JNI_TRUE;
+    const char* fallback = env->GetStringUTFChars(fallbackFireRedCpuDir, nullptr);
+    g_fallbackFireRedCpuDir = g_fireRedCpuOnly ? "" : fallback;
+    env->ReleaseStringUTFChars(fallbackFireRedCpuDir, fallback);
 
     if (!g_nativeLibraryDir.empty()) {
         std::string dspPath = g_nativeLibraryDir + ";" + g_modelDir
@@ -444,7 +459,7 @@ Java_com_stt_mobile_MainActivity_nativeInit(JNIEnv* env, jobject /*thiz*/, jstri
         LOGI("ADSP_LIBRARY_PATH: %s", dspPath.c_str());
     }
     setLastError("");
-    setBackendSnapshot("unknown");
+    setBackendSnapshot("unknown", "");
     LOGI("nativeInit: %s", g_modelDir.c_str());
     return JNI_TRUE;
 }

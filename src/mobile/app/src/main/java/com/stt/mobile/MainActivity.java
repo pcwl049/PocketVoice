@@ -363,7 +363,8 @@ public class MainActivity extends ComponentActivity {
                     ? new JSONObject(nativeGetRuntimeSnapshot())
                     : new JSONObject();
             json.put("status", status);
-            String displayedModelDir = SttForegroundService.getActiveModelDir();
+            String displayedModelDir = status.equals("running") ? runtime.optString("modelDir", "") : "";
+            if (displayedModelDir.isEmpty()) displayedModelDir = SttForegroundService.getActiveModelDir();
             if (displayedModelDir.isEmpty()) displayedModelDir = modelDir;
             String fallbackBackend = "unknown";
             if (displayedModelDir.contains("sensevoice")) {
@@ -478,7 +479,8 @@ public class MainActivity extends ComponentActivity {
     }
 
     private static native boolean nativeSupportsQwenAr1();
-    static native boolean nativeInit(String modelDir, String nativeLibraryDir, boolean fireRedCpuOnly);
+    static native boolean nativeInit(String modelDir, String nativeLibraryDir, boolean fireRedCpuOnly,
+                                     String fallbackFireRedCpuDir);
     static native void nativeStart();
     static native void nativeStop();
     static native String nativeGetStatus();
