@@ -3,6 +3,7 @@ import argparse
 from collections import Counter
 from pathlib import Path
 
+from pv_next_android_overload import METHOD as RAW_OVERLOAD, reconcile as android_overload
 from pv_next_android_queue import reconcile as android_queue
 from pv_next_bounded_resources import METHOD as RAW_RESOURCES, observe as observe_raw_resources
 from pv_next_clock_probe import SERIAL
@@ -12,7 +13,7 @@ from pv_next_decisions import (
 )
 from pv_next_eval import clean, load_jsonl, require, valid_hash
 from pv_next_pc_queues import reconcile as pc_queues
-from pv_next_queue_clock import reconcile as align_queues
+from pv_next_queue_clock import anchors, map_event, reconcile as align_queues
 from pv_next_replay_workload import RATE, verify as verify_replay
 from pv_next_response import timestamp
 
@@ -149,6 +150,11 @@ def queue_coverage(rows, opened, closed, limits, final, *, interval_clock=False)
 
 
 def observed_queues(root, record, settings, context, opened, closed, limits, final):
+    overload_method = settings.get("overload_capture")
+    require(overload_method in (None, RAW_OVERLOAD) and ("overload_peer" in record) == (overload_method == RAW_OVERLOAD),
+            "Freeze and supply a negotiated Android burst capture before evaluating it")
+    require(overload_method is None or ("queue_clock" in settings and settings["overload_queue"] == "android_audio_jobs"),
+            "Android burst capture requires the same raw Android queue run and clock bounds")
     if "queue_clock" not in settings:
         require("queue_clock_audit" not in record, "Freeze the queue clock bounds before interval evaluation")
         evidence = record["queue_events"]
@@ -180,10 +186,25 @@ def observed_queues(root, record, settings, context, opened, closed, limits, fin
                   maximum_clock_event_width_ns=projection["maximum_observed_event_width_ns"])
     trace = dict(pc_queue_log_sha256=audit["pc_log"]["sha256"], android_queue_log_sha256=audit["android_log"]["sha256"],
                  queue_clock_capture_sha256=clock_sha, android_queue_run_us=audit["android_run_us"])
+    if overload_method == RAW_OVERLOAD:
+        peer = record["overload_peer"]
+        require(all(peer[key] == audit[key] for key in ("run_id", "configuration_sha256", "pc_instance",
+                                                       "android_instance", "android_boot_id", "android_pid",
+                                                       "android_run_us")), "Overload peer capture belongs to another run")
+        overload = android_overload(list(receipt_records(root, peer)), android, peer["connection"])
+        clock_limits = settings["queue_clock"]
+        skew = clock_limits["maximum_relative_skew_ppb"]
+        points, bounds, _ = anchors(clock, skew, clock_limits["maximum_anchor_gap_ns"])
+        for tick in overload["android_rejected_ns"]:
+            low, high = map_event(tick, points, bounds, skew)
+            require(opened <= low <= high <= closed and high - low <= clock_limits["maximum_event_width_ns"],
+                    "Overload rejection lies outside the frozen window or clock width")
+        report["raw_overload_observation"] = overload
+        trace.update(overload_peer_log_sha256=peer["sha256"], overload_android_connection=peer["connection"])
     return report, trace
 
 
-def overload_observation(record, context, settings, limits):
+def overload_observation(record, context, settings, limits, queues):
     require(all(record[key] == context[key] for key in ("run_id", "configuration_sha256", "device_id",
                                                        "pc_sha256", "android_sha256")),
             "Overload was not exercised on the same ordinary pair")
@@ -197,6 +218,12 @@ def overload_observation(record, context, settings, limits):
             and record["pending_at_close"].keys() == limits.keys()
             and all(nonnegative(value) for value in record["pending_at_close"].values()),
             "Missing valid overload, backpressure or recovery observations")
+    if "raw_overload_observation" in queues:
+        raw = queues["raw_overload_observation"]
+        require(all(raw[key] == record[key] for key in ("queue", "capacity_units", "offered_units",
+                                                        "rejected_units", "deferred_units", "recovered"))
+                and record["pending_at_close"] == queues["final_pending"],
+                "Overload summary disagrees with the negotiated burst and closed queues")
     return not (rejected + deferred > 0 and record["recovered"] and not any(record["pending_at_close"].values()))
 
 
@@ -304,8 +331,8 @@ def decide_bounded(gate, policy, policy_sha, evidence, root, result, *,
     limits = dict(pc_audio_samples=audio * NANOSECONDS, android_audio_jobs=audio * NANOSECONDS,
                   pc_text_fragments=text * NANOSECONDS)
     queues, queue_trace = observed_queues(root, record, settings, context, opened, closed, limits, final)
-    overload, overload_sha = read_json(receipt(root, record["overload"]))
-    overload_failed = overload_observation(overload, context, settings, limits)
+    overload, overload_sha = receipt_json(root, record["overload"])
+    overload_failed = overload_observation(overload, context, settings, limits, queues)
     for key, value in queues["peaks"].items():
         peaks["queues"][key] = max(value, peaks["queues"][key])
     violations = [f"{category}.{key}" for category, values in peaks.items()

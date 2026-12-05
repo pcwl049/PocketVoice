@@ -4,7 +4,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from pv_next_bounded import NANOSECONDS, observed_queues
+from pv_next_android_overload import METHOD
+from pv_next_bounded import NANOSECONDS, observed_queues, overload_observation
 from test_pv_next_android_queue import event, log
 from test_pv_next_pc_queues import audio, header, text
 from test_pv_next_queue_clock import probe
@@ -90,6 +91,49 @@ class BoundedQueueClockTests(unittest.TestCase):
         self.record["queue_events"] = {}
         with self.assertRaisesRegex(ValueError, "Use original queue and clock"):
             self.verify()
+
+    def test_binds_android_burst_into_the_same_sustained_capture(self):
+        base = NANOSECONDS
+        self.settings.update(overload_capture=METHOD, overload_queue="android_audio_jobs", overload_capacity_units=1)
+        with self.assertRaisesRegex(ValueError, "supply a negotiated Android burst"):
+            self.verify()
+        device = [
+            log("PV_QUEUE_BEGIN run_us=100 capacity=1"),
+            event(1, 1, "enqueued", 1, segment=10, tick=base + 1000),
+            event(2, 2, "rejected", 1, segment=11, tick=base + 1100),
+            event(3, 1, "dequeued", 0, segment=10, tick=base + 1300),
+            event(4, 3, "enqueued", 1, segment=12, tick=base + 1600),
+            event(5, 3, "dequeued", 0, segment=12, tick=base + 1700),
+            log("PV_QUEUE_END run_us=100 events=5 pending=0"),
+        ]
+        self.audit["android_log"] = self.put("queue.log", "\n".join(device).encode())
+        peer = [dict(kind="capacity", segment=0, samples=160000)]
+        samples = dict(samples=8000, pcm_sha256="0" * 64)
+        text_hash = dict(body_sha256="1" * 64)
+        peer.extend([dict(kind="offered", segment=10, **samples), dict(kind="offered", segment=11, **samples),
+                     dict(kind="accepted", segment=10), dict(kind="busy", segment=11),
+                     dict(kind="text", segment=10, **text_hash), dict(kind="offered", segment=12, **samples),
+                     dict(kind="accepted", segment=12), dict(kind="text", segment=12, **text_hash)])
+        peer_receipt = self.put("peer.jsonl", b"".join(
+            json.dumps(dict(row, clock_ns=i)).encode() + b"\n" for i, row in enumerate(peer)))
+        self.record["overload_peer"] = dict(**peer_receipt, **self.context, android_run_us=100, connection=4)
+        self.record["overload_peer"]["android_boot_id"] = "different-boot"
+        with self.assertRaisesRegex(ValueError, "peer capture belongs to another run"):
+            self.verify()
+        self.record["overload_peer"]["android_boot_id"] = self.context["android_boot_id"]
+        report, trace = self.verify()
+        self.assertEqual(trace["overload_peer_log_sha256"], self.record["overload_peer"]["sha256"])
+        self.assertEqual(trace["overload_android_connection"], 4)
+        self.assertEqual(report["raw_overload_observation"]["busy_segments"], [11])
+        assets = dict(device_id="onyx-fixture", pc_sha256="2" * 64, android_sha256="3" * 64)
+        summary = dict(run_id=self.context["run_id"], configuration_sha256=self.context["configuration_sha256"],
+                       **assets, queue="android_audio_jobs", capacity_units=1, offered_units=2, rejected_units=1,
+                       deferred_units=0, recovered=True, pending_at_close=self.final)
+        self.assertFalse(overload_observation(summary, dict(self.context, **assets), self.settings,
+                                              self.limits, report))
+        summary["rejected_units"] = 2
+        with self.assertRaisesRegex(ValueError, "summary disagrees"):
+            overload_observation(summary, dict(self.context, **assets), self.settings, self.limits, report)
 
 
 if __name__ == "__main__":
